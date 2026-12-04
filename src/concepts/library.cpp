@@ -303,6 +303,20 @@ constexpr const char *kTechniques[] = {
 };
 
 constexpr app::TourStep kTour[] = {
+    {0.8f, 0, Direction::none, "hub"},
+    {0.4f, action_bit(Action::confirm)},
+    {0.8f, 0, Direction::none, "platform-library"},
+    {0.4f, action_bit(Action::back)},
+    {0.4f, action_bit(Action::north)},
+    {0.6f, 0, Direction::none, "hub-search"},
+    {0.4f, action_bit(Action::back)},
+    {0.4f, action_bit(Action::back)},
+    // Enter Manage Games, then exercise the established library tour.
+    {0.2f, 0, Direction::down},
+    {0.2f, 0, Direction::down},
+    {0.2f, 0, Direction::right},
+    {0.2f, 0, Direction::right},
+    {0.4f, action_bit(Action::confirm)},
     // The background as it is; with a picture of the player's
     // (HUI_BACKGROUND) and an effect (HUI_PREFS), the weather twice, moving.
     {0.3f, 0, Direction::none, "wallpaper"},
@@ -1115,7 +1129,8 @@ class Library final : public app::Concept
             restyle();
         }
 
-        const bool browsing = hub_mode_ == -2 && typing_ == Typing::none && !menu_.is_open() && !settings_.is_open() &&
+        const bool browsing = hub_mode_ == -1 && typing_ == Typing::none &&
+                              !menu_.is_open() && !settings_.is_open() &&
                               !setup_.is_open() && !dialog_.is_open();
         const bool back_held = (input.held & action_bit(Action::back)) != 0;
         if (browsing && input.is_pressed(Action::back))
@@ -1139,7 +1154,24 @@ class Library final : public app::Concept
         // of them but a question or the keyboard.
         poll_preview(feedback);
         activity_.set_jobs(jobs());
-        if (activity_.is_open())
+        if (!hub_launch_id_.empty())
+        {
+            if (input.is_pressed(Action::back))
+            {
+                hub_launch_id_.clear();
+                feedback.play(audio::Cue::back);
+            }
+            else
+            {
+                hub_launch_time_ -= dt;
+                if (hub_launch_time_ <= 0.0f)
+                {
+                    const std::string id = std::exchange(hub_launch_id_, std::string());
+                    launch(id, feedback);
+                }
+            }
+        }
+        else if (activity_.is_open())
         {
             if (activity_.handle(input, feedback))
                 activity_.close(feedback);
@@ -1327,6 +1359,10 @@ class Library final : public app::Concept
             frame.backdrop.mode = gfx::BackdropMode::gradient;
             frame.backdrop.colors[0] = Color::rgb(0x030a21);
             frame.backdrop.colors[1] = Color::rgb(0x102d72);
+            // Subtle orbital light ribbons, behind the platform cards.
+            frame.scene.arc(1220, -410, 905, 3, 0.12f, 2.98f, Color::rgb(0x168eff, 0.45f));
+            frame.scene.arc(1260, -465, 1000, 1.5f, 0.1f, 3.0f, Color::rgb(0x35baff, 0.32f));
+            frame.scene.arc(850, 1840, 1010, 3, -3.05f, -0.12f, Color::rgb(0x7841ed, 0.35f));
         }
 
         gfx::DrawList &list = frame.overlay;
@@ -1387,6 +1423,7 @@ class Library final : public app::Concept
         else if (keyboard_shown_.value <= 0.01f && hub_mode_ == -2)
             draw_hints(list, paint);
         draw_launch_card(list, paint);
+        draw_hub_launch(list);
         draw_hold_to_exit(list, paint);
         details_.draw(canvas);
         settings_.draw(canvas);
@@ -1569,7 +1606,7 @@ class Library final : public app::Concept
             if (title != nullptr)
             {
                 if (input.is_pressed(Action::confirm))
-                    launch(title->id, feedback);
+                    queue_hub_launch(title->id, feedback);
                 else if (input.is_pressed(Action::west) || input.is_pressed(Action::menu) ||
                          input.nav == Direction::right)
                     open_details(title->id, feedback);
@@ -1628,6 +1665,43 @@ class Library final : public app::Concept
             open_hub(kHubSearch, feedback);
             start_typing(Typing::search, "");
         }
+    }
+
+    // The animation finishes before the existing launch helper is sent.
+    // It can be cancelled without having started the game.
+    void queue_hub_launch(const std::string &id, app::Feedback &feedback)
+    {
+        if (launch_pending_ > 0.0f || !hub_launch_id_.empty())
+            return;
+        hub_launch_id_ = id;
+        hub_launch_time_ = context_.settings.reduced_motion ? 0.15f : 0.8f;
+        feedback.play(audio::Cue::select);
+    }
+
+    void draw_hub_launch(gfx::DrawList &list) const
+    {
+        if (hub_launch_id_.empty())
+            return;
+        const Title *title = find_title(hub_launch_id_);
+        const ui::Fonts &fonts = context_.fonts;
+        const Color blue = Color::rgb(0x35baff);
+        const float duration = context_.settings.reduced_motion ? 0.15f : 0.8f;
+        const float progress = std::clamp(1.0f - hub_launch_time_ / duration, 0.0f, 1.0f);
+        list.rounded_rect({0, 0, gfx::kVirtualWidth, gfx::kVirtualHeight}, 0, Color::rgb(0x03091d));
+        const float radius = context_.settings.reduced_motion ? 160.0f :
+            150.0f + tween::cubic_out(progress) * 50.0f;
+        const Rect ring{960.0f - radius, 460.0f - radius, 2.0f * radius, 2.0f * radius};
+        list.glow(ring, radius, 40, blue.with_alpha(0.48f));
+        list.ring(960, 460, radius, 3, blue.with_alpha(0.25f));
+        list.arc(960, 460, radius, 6, -1.5707963f,
+                 -1.5707963f + 6.2831853f * progress, blue);
+        ui::text(list, fonts.display, "ORION", 960, 480, 72, Color::rgb(0xf2f6ff),
+                 gfx::Align::center, 7);
+        const std::string name = fonts.semibold.font->fit(
+            title != nullptr ? title->name : std::string("Game"), 32, 1500);
+        ui::text(list, fonts.semibold, name.c_str(), 960, 752, 32, Color::rgb(0xf2f6ff),
+                 gfx::Align::center);
+        ui::text(list, fonts.regular, "Launching game", 960, 805, 24, blue, gfx::Align::center);
     }
 
     static void hub_panel(gfx::DrawList &list, const Rect &r, bool focused,
@@ -2062,7 +2136,12 @@ class Library final : public app::Concept
     void update_cases(float dt)
     {
         std::vector<std::string> sharp;
-        if (view() == View::cases && grid_.count() > 0)
+        if (hub_mode_ != -2)
+        {
+            if (const Title *title = hub_title())
+                sharp.push_back(title->id);
+        }
+        else if (view() == View::cases && grid_.count() > 0)
         {
             if (static_cast<int>(cases_.items().size()) != grid_.count())
                 cases_.set_items(grid_.items());
@@ -5474,9 +5553,11 @@ class Library final : public app::Concept
                                    details_.is_open() || typing_ != Typing::none))
             return;
         std::string want;
-        if (prefs_.title_music && !view_.empty() && !setup_.is_open() && !previewing())
+        const Title *current = hub_mode_ == -2 ? (view_.empty() ? nullptr : &focused()) :
+                                                hub_title();
+        if (prefs_.title_music && current != nullptr && !setup_.is_open() && !previewing())
         {
-            const Title &title = focused();
+            const Title &title = *current;
             if (title.id != music_focus_)
             {
                 music_focus_ = title.id;
@@ -6692,7 +6773,8 @@ class Library final : public app::Concept
                 items.push_back(item);
             }
             menu_.set_items(std::move(items));
-            menu_.open(grid_.cell_rect(grid_.focus()), feedback);
+            menu_.open(hub_mode_ == -2 ? grid_.cell_rect(grid_.focus()) :
+                       Rect{728, 876, 300, 64}, feedback);
             show_note(true,
                       trf("Which emulator for {0}? ORION remembers; Options, Play with… changes it",
                           {title->name}));
@@ -7497,13 +7579,25 @@ class Library final : public app::Concept
             context_.wanted_icons.push_back(title.id);
             asked = true;
         };
-        for (int i = first; i < last; ++i)
-            want(view_[static_cast<std::size_t>(i)]);
-        // The Continue playing row is in view whenever it shows.
-        if (continue_shown())
+        if (hub_mode_ == -2)
         {
-            for (int index : continue_view_)
-                want(index);
+            for (int i = first; i < last; ++i)
+                want(view_[static_cast<std::size_t>(i)]);
+            if (continue_shown())
+                for (int index : continue_view_)
+                    want(index);
+        }
+        else if (hub_mode_ >= 0)
+        {
+            const int start = std::max(0, hub_row_ - 6);
+            const int end = std::min(static_cast<int>(hub_rows_.size()), hub_row_ + 12);
+            for (int i = start; i < end; ++i)
+            {
+                const auto &id = hub_rows_[static_cast<std::size_t>(i)];
+                const Title *title = find_title(id);
+                if (title != nullptr)
+                    want(static_cast<int>(title - titles().data()));
+            }
         }
         if (asked)
             art_sweep_ = std::max(art_sweep_, 2);
@@ -8591,7 +8685,10 @@ class Library final : public app::Concept
         {
         case orion::TitleDetails::Choice::play:
             details_.close(feedback);
-            launch(details_id_, feedback);
+            if (hub_mode_ == -2)
+                launch(details_id_, feedback);
+            else
+                queue_hub_launch(details_id_, feedback);
             break;
         case orion::TitleDetails::Choice::favourite:
             toggle_favourite(details_id_, feedback);
@@ -10503,6 +10600,8 @@ class Library final : public app::Concept
     app::Context &context_;
     orion::ThemeLibrary themes_; // before the look, which is read through it
     orion::LanguageLibrary languages_;
+    std::string hub_launch_id_;
+    float hub_launch_time_ = 0.0f;
     int hub_mode_ = -1; // home; -2 is the existing management library
     int hub_focus_ = 0;
     int hub_row_ = 0;
