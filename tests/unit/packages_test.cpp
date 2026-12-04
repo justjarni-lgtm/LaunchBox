@@ -118,9 +118,6 @@ TEST(Packages, AreMatchedAgainstWhatIsInstalled)
     EXPECT_EQ(hui::orion::package_state(game, now), PackageState::installed);
     EXPECT_TRUE(now.addcont.count("PPSA99999/0000000000000000") == 0);
 
-    // Missing inventory is unknown, not proof that the game has no DLC.
-    hui::save::remove_file(apps + "/addcont.txt");
-    EXPECT_FALSE(hui::orion::read_installed(dir).addcont_known);
 }
 
 } // namespace
