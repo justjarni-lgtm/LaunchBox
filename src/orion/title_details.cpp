@@ -49,6 +49,7 @@ ui::DetailItem header(std::string label)
 std::vector<ui::DetailItem> title_detail_rows(const TitleFacts &facts, const std::string &size)
 {
     std::vector<ui::DetailItem> items;
+    items.push_back(header(tr("Launch")));
     ui::DetailItem play = row(tr("Play"), "", kDetailsPlay);
     play.focusable = true;
     items.push_back(play);
@@ -83,7 +84,6 @@ std::vector<ui::DetailItem> title_detail_rows(const TitleFacts &facts, const std
         facts.update_version.empty() ? tr("Unknown") : facts.update_version);
     items.push_back(header(tr("Media")));
     items.push_back(row(tr("Artwork"), facts.texture != 0 ? tr("Available") : tr("Unavailable")));
-    items.push_back(row(tr("Gameplay / trailer preview"), tr("Not available yet")));
     items.push_back(header(tr("Where it is")));
     add(i18n::marked("Kept as"), facts.kept_as);
     add(i18n::marked("Drive"), facts.drive);
