@@ -23,7 +23,12 @@ struct TitleFacts
     std::string name;
     std::string id;          // a console title's ID ("PPSA01234")
     std::string file;        // a game for an emulator: its file's name
-    std::string version;     // "01.000.010"
+    std::string version;     // base title metadata version, not necessarily the installed patch
+    std::string description; // metadata description, empty when unavailable
+    std::string platform;    // PS5, PS4, or the emulator system
+    std::string update_version; // installed patch version, "Unknown" when the system has not supplied it
+    std::vector<std::string> dlc; // installed add-on labels for this title
+    bool dlc_known = false;  // false when the system's add-on list is unavailable
     std::string kind;        // "Game", "Homebrew", "Media", or the system ("GBA")
     std::string plays_with;  // "PS5", or the emulator ("RetroArch, mGBA")
     std::string kept_as;     // "Folder", "Image", "Installed"
