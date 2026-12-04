@@ -1986,15 +1986,15 @@ class Library final : public app::Concept
                 !context_.gameplay_preview_path.empty() &&
                 context_.gameplay_preview_path == context_.gameplay_preview_shown &&
                 context_.gameplay_preview_texture != 0;
-            const std::uint32_t texture =
-                preview ? context_.gameplay_preview_texture
-                        : (title->sharp_texture != 0 ? title->sharp_texture : title->texture);
+            const std::uint32_t artwork =
+                title->sharp_texture != 0 ? title->sharp_texture : title->texture;
+            const std::uint32_t texture = preview ? context_.gameplay_preview_texture : artwork;
+            const int w = title->sharp_texture != 0 ? title->sharp_width : title->icon_width;
+            const int h = title->sharp_texture != 0 ? title->sharp_height : title->icon_height;
+            const float artwork_aspect = w > 0 && h > 0 ? static_cast<float>(w) / h : 1.0f;
             if (texture != 0)
             {
-                const int w = title->sharp_texture != 0 ? title->sharp_width : title->icon_width;
-                const int h = title->sharp_texture != 0 ? title->sharp_height : title->icon_height;
-                const float aspect = preview ? context_.gameplay_preview_aspect
-                                             : (w > 0 && h > 0 ? static_cast<float>(w) / h : 1.0f);
+                const float aspect = preview ? context_.gameplay_preview_aspect : artwork_aspect;
                 const float width = std::min(art.w - 20, (art.h - 20) * aspect);
                 const float height = width / aspect;
                 list.image(texture, {art.cx() - width / 2, art.cy() - height / 2, width, height},
@@ -2005,15 +2005,25 @@ class Library final : public app::Concept
                          gfx::Align::center);
 
             hub_panel(list, {699, 610, 1161, 358}, false);
-            const std::string name = fonts.display.font->fit(title->name, 38, 1110);
+            const bool show_cover = preview && artwork != 0;
+            if (show_cover)
+            {
+                const float width = std::min(190.0f, 190.0f * artwork_aspect);
+                const float height = width / artwork_aspect;
+                list.image(artwork, {1737 - width / 2, 729 - height / 2, width, height},
+                           {0, 0, 1, 1}, ink, 8);
+            }
+            const float text_width = show_cover ? 890.0f : 1090.0f;
+            const std::string name = fonts.display.font->fit(title->name, 38, text_width);
             ui::text(list, fonts.display, name.c_str(), 726, 665, 38, ink);
             const std::string platform = title->is_rom() ? library::short_system_name(title->system)
                                                          : library::platform_name(title->platform);
             const std::string meta = platform + "  /  " + title->id;
             ui::text(list, fonts.regular, meta.c_str(), 728, 706, 22, muted);
             const std::string description =
-                title->description.empty() ? tr("Unavailable")
-                                           : fonts.regular.font->fit(title->description, 24, 1090);
+                title->description.empty()
+                    ? tr("Unavailable")
+                    : fonts.regular.font->fit(title->description, 24, text_width);
             ui::text(list, fonts.regular, description.c_str(), 728, 751, 24, muted);
             const std::string drive = orion::drive_name(orion::drive_of(title->path));
             const std::string location =
