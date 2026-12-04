@@ -22,9 +22,9 @@ renamed, forked or withdrawn; check the upstream release before installing.
 | PS5SX2 | PlayStation 2 | Integrated | [Swordpdf/PS5SX2](https://github.com/Swordpdf/PS5SX2) |
 | Crux2 | PlayStation 2 | Catalogue — standalone alternative | [RecompStore listing](https://www.recompstore.com/emulators) |
 | PSXS5 | PlayStation 1 | Catalogue | [SynoPiia/PSXS5](https://github.com/SynoPiia/PSXS5) |
-| SwanStationPS5 | PlayStation 1 | Catalogue | [RecompStore listing](https://www.recompstore.com/emulators) |
+| SwanStationPS5 | PlayStation 1 | Integrated | [darkxex/SwanStationPS5](https://github.com/darkxex/SwanStationPS5) |
 | PSwanStation | PlayStation 1 | Integrated | [RecompStore listing](https://www.recompstore.com/emulators) |
-| PSP5 / PPSSPP | PlayStation Portable | Catalogue — check the current PS5 port/build | [RecompStore listing](https://www.recompstore.com/emulators) |
+| PSP5 / PPSSPP | PlayStation Portable | Scanning and emulator handoff | [tsuramatsu1/psp5](https://github.com/tsuramatsu1/psp5) |
 
 ## Nintendo
 
@@ -34,7 +34,7 @@ renamed, forked or withdrawn; check the upstream release before installing.
 | PS5-ECAM | Wii U, 3DS, DS, Switch | Integrated | [premohq/PS5-ECAM](https://github.com/premohq/PS5-ECAM) |
 | ProsperoEden | Switch | Integrated | [Swordpdf/ProsperoEden](https://github.com/Swordpdf/ProsperoEden) |
 | ForgeNX | Switch | Catalogue — experimental | [RecompStore listing](https://www.recompstore.com/emulators) |
-| EglantinePS5 | Switch 2 | Catalogue — very experimental | [RecompStore listing](https://www.recompstore.com/emulators) |
+| EglantinePS5 | Switch and Switch 2 | Integrated for supported files | [heydemoura/EglantinePS5](https://github.com/heydemoura/EglantinePS5) |
 | PS5GBAX | Game Boy Advance | Catalogue | [RecompStore listing](https://www.recompstore.com/emulators) |
 
 ## Microsoft
@@ -53,8 +53,8 @@ renamed, forked or withdrawn; check the upstream release before installing.
 | --- | --- | --- | --- |
 | PSFlyCast | Dreamcast, Naomi, Naomi 2, Atomiswave | Catalogue | [RecompStore listing](https://www.recompstore.com/emulators) |
 | YmirPS5 / YmirStation-PS5 | Sega Saturn | Catalogue | [RecompStore listing](https://www.recompstore.com/emulators) |
-| Genesis Plus GX PS5 | Mega Drive/Genesis and related Sega systems | Catalogue | [RecompStore listing](https://www.recompstore.com/emulators) |
-| MegaStation | Multi-system Sega | Catalogue | [RecompStore listing](https://www.recompstore.com/emulators) |
+| Genesis Plus GX PS5 | Mega Drive/Genesis and related Sega systems | Integrated | [MisterTemaki/genplusgxPS5](https://github.com/MisterTemaki/genplusgxPS5) |
+| MegaStation | Mega Drive/Genesis, Sega CD, 32X | Integrated | [JJBurtenshaw/MegaStation-PS5](https://github.com/JJBurtenshaw/MegaStation-PS5) |
 | TurboStation-PS5 | PC Engine/TurboGrafx-16, CD-ROM², SuperGrafx | Catalogue | [RecompStore listing](https://www.recompstore.com/emulators) |
 | CycleStation-PS5 | Super Nintendo/Super Famicom | Catalogue | [RecompStore listing](https://www.recompstore.com/emulators) |
 | Snes9x PS5 | Super Nintendo | Catalogue | [RecompStore listing](https://www.recompstore.com/emulators) |
@@ -78,15 +78,15 @@ game folders and direct launch need a separate integration.
 | App | Release title ID | ORION support |
 | --- | --- | --- |
 | Trinity 360 | `PPSA83600` | Detection only |
-| PSP5 | `PPSA99131` | Detection only |
+| PSP5 | `PPSA99131` | Scanning and opening the emulator |
 | PS5SX2 | `PPSA99203` | Scanning and launch handoff |
-| SwanStationPS5 | `PPSA98510` | Detection only |
+| SwanStationPS5 | `PPSA98510` | Scanning and launch handoff |
 | PS5SX3 | `PPSA99303` | Detection only |
 | Porpoise | `PPSA99764` | Scanning and launch handoff |
-| Genesis Plus GX PS5 | `PPSA99921` | Detection only |
-| MegaStation | `PPSA98645` | Detection only |
+| Genesis Plus GX PS5 | `PPSA99921` | Scanning and launch handoff |
+| MegaStation | `PPSA98645` | Scanning and launch handoff |
 | XPSemu | `PPSA97358` | Single-file scanning and launch handoff |
-| EglantinePS5 | `PPSA98515` | Detection only |
+| EglantinePS5 | `PPSA98515` | Scanning and launch handoff |
 | PS5-ECAM | `PPSA99360` | Scanning and launch handoff |
 
 Existing integrations for PSwanStation and PS5X360 retain their separate release
@@ -94,10 +94,9 @@ IDs and launch paths.
 
 ## Integration notes
 
-ORION's existing scanner and direct-launch code currently integrates RetroArch,
-Porpoise, PS5SX2, PSwanStation, ProsperoEden, PS5-ECAM, PS5X360 and XPSemu. The other
-entries above are included in the discovery catalogue, not falsely advertised
-as already scanned or directly launchable. In particular, PS5SX3 has its own
+The detection table lists the support available for each supplied ID.
+RetroArch, PSwanStation, ProsperoEden and PS5X360 also retain their existing
+integrations. In particular, PS5SX3 has its own
 PS3 game/firmware/helper requirements and must not be launched using the PS2
 or generic emulator argument format.
 
@@ -118,6 +117,35 @@ target once an integration has been verified.
 Use only game dumps, firmware, BIOS and keys that you are legally entitled to
 use. Never bundle copyrighted games, console firmware, BIOS files or encryption
 keys with ORION.
+
+## Launches and controller options
+
+- [SwanStationPS5](https://github.com/darkxex/SwanStationPS5/blob/HEAD/src/main.c)
+  and [MegaStation](https://github.com/JJBurtenshaw/MegaStation-PS5/blob/HEAD/src/main.c)
+  accept `--rom` and `--exit-after-game`. ORION scans known file formats in
+  their default game folders and in folders added through Settings.
+- [EglantinePS5](https://github.com/heydemoura/EglantinePS5/blob/HEAD/docs/FORWARDER.md)
+  accepts the same arguments. ORION scans NSP and XCI titles. Put a NUP in a
+  folder assigned to the appropriate Switch generation in emulator settings.
+  Extracted folder layouts still need scanning support.
+- [Genesis Plus GX PS5](https://github.com/MisterTemaki/genplusgxPS5/blob/HEAD/ps5/coreorbis/main-boot.cpp)
+  accepts the ROM as its first argument. ORION lists unambiguous extensions
+  for the systems supported by the port.
+- [PSP5](https://github.com/tsuramatsu1/psp5/blob/HEAD/src/PS5Main.cpp)
+  currently opens its own library. Its PS5 entry point does not consume
+  a ROM argument. For a PBP with a valid DISC_ID and an existing compatible
+  CWCheat file, ORION can edit PSP5's per-disc cheat switch.
+- In Settings → System, **RetroArch controller shortcuts** adds L3 + R3
+  for the menu and L1 + R1 + Start + Select to quit to the options for that
+  launch. **Return to ORION after a game** controls the return. Where ORION
+  finds a sibling IPS, BPS or UPS patch for a RetroArch title, Details offers
+  a per-game switch. Off passes RetroArch's `--no-patch` argument.
+
+These launch and configuration interfaces were checked against upstream source.
+Console execution and library formats beyond the listed ones still need testing.
+PS5SX3 and Trinity 360 still need a verified game handoff. In-game controls in
+other titles belong to those titles. The PS button's Close Game remains the
+system-wide way to end a title and use ORION's return helper.
 
 ## Native recompilations
 

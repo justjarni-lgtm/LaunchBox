@@ -966,3 +966,8 @@ author = Svenska ORION-bidragsgivare
 "Artwork" = "Omslagsbild"
 "Available" = "Tillgänglig"
 "Game scanning unavailable" = "Spelsökning är inte tillgänglig"
+
+"RetroArch controller shortcuts" = "Handkontrollgenvägar för RetroArch"
+"L3 + R3 opens the menu. L1 + R1 + Start + Select quits." = "L3 + R3 öppnar menyn. L1 + R1 + Start + Select avslutar spelet."
+"RetroArch soft patches" = "RetroArch-patchar"
+"PSP5 cheats" = "PSP5-fusk"

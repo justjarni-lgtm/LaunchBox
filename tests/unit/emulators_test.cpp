@@ -7,6 +7,7 @@
 // core takes. Starfall Racer has RetroArch box art, Moon Garden an ES-DE
 // cover, Comet Post none.
 
+#include "core/save_file.hpp"
 #include "library/emulators.hpp"
 #include "library/library.hpp"
 
@@ -351,6 +352,9 @@ TEST(Emulators, TellsRetroArchsLauncherWhichGame)
                                       "/app0/orion-continue.cfg"),
               "# ORION 1-2: this start only\n-L\n/app0/cores/mgba_libretro.so\n"
               "--appendconfig\n/app0/orion-continue.cfg\n/mnt/usb0/gba/a.gba\n");
+    EXPECT_EQ(library::retroarch_args("mgba_libretro.so", "/mnt/usb0/gba/a.gba", "1-2", "", true),
+              "# ORION 1-2: this start only\n-L\n/app0/cores/mgba_libretro.so\n"
+              "--no-patch\n/mnt/usb0/gba/a.gba\n");
 }
 
 // A network drive's files are games only where a core of their system takes
@@ -986,11 +990,11 @@ TEST(Emulators, DetectsSuppliedReleaseIdsAfterTheirTilesAreRenamed)
         bool starts_games;
     };
     constexpr Release releases[] = {
-        {"PPSA83600", "trinity360", false},    {"PPSA99131", "psp5", false},
-        {"PPSA99203", "ps5sx2", true},         {"PPSA98510", "swanstationps5", false},
-        {"PPSA99303", "ps5sx3", false},        {"PPSA99764", "porpoise", true},
-        {"PPSA99921", "genesisplusgx", false}, {"PPSA98645", "megastation", false},
-        {"PPSA97358", "xpsemu", true},         {"PPSA98515", "eglantineps5", false},
+        {"PPSA83600", "trinity360", false},   {"PPSA99131", "psp5", false},
+        {"PPSA99203", "ps5sx2", true},        {"PPSA98510", "swanstationps5", true},
+        {"PPSA99303", "ps5sx3", false},       {"PPSA99764", "porpoise", true},
+        {"PPSA99921", "genesisplusgx", true}, {"PPSA98645", "megastation", true},
+        {"PPSA97358", "xpsemu", true},        {"PPSA98515", "eglantineps5", true},
         {"PPSA99360", "ecam", true},
     };
     std::vector<library::Title> titles;
@@ -1012,6 +1016,77 @@ TEST(Emulators, DetectsSuppliedReleaseIdsAfterTheirTilesAreRenamed)
         EXPECT_EQ(app->title_id, release.id);
         EXPECT_EQ(app->starts_games, release.starts_games) << release.id;
     }
+}
+
+TEST(Emulators, ScansSwanStationPlaylistsAndEglantineGameFolders)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "orion-new-emulators";
+    fs::remove_all(root);
+    write_file(root / "ps1/Quiet Bay.m3u",
+               "#EXTM3U\nQuiet Bay (Disc 1).chd\nQuiet Bay (Disc 2).chd\n");
+    write_file(root / "ps1/Quiet Bay (Disc 1).chd", "first disc");
+    write_file(root / "ps1/Quiet Bay (Disc 2).chd", "second disc");
+    write_file(root / "switch/Harbor.nsp", "game");
+    write_file(root / "switch/Harbor [UPD].nsp", "update");
+    write_file(root / "switch2/Valley.nup", "game");
+    const std::vector<library::Title> titles = {
+        app_title("PPSA98510", "Renamed PS1 emulator", (root / "swan").string()),
+        app_title("PPSA98515", "Renamed Switch emulator", (root / "eglantine").string()),
+    };
+    const std::vector<library::GameFolder> folders = {
+        {(root / "ps1").string(), "", "swanstationps5"},
+        {(root / "switch").string(), "", "eglantineps5"},
+        {(root / "switch2").string(), "Nintendo - Switch 2", "eglantineps5"},
+    };
+    std::vector<library::Title> games;
+    const auto emulator = library::scan_emulators(titles, folders, &games);
+    ASSERT_EQ(games.size(), 3u);
+    EXPECT_EQ(games[0].rom, (root / "ps1/Quiet Bay.m3u").string());
+    EXPECT_EQ(games[1].system, "Nintendo - Switch");
+    EXPECT_EQ(games[2].system, "Nintendo - Switch 2");
+    for (const auto &game : games)
+    {
+        const auto players = library::players_for(emulator, game);
+        ASSERT_EQ(players.size(), 1u);
+        EXPECT_EQ(players[0].app->title_id, game.launcher);
+        EXPECT_EQ(players[0].rom, game.path);
+    }
+    fs::remove_all(root);
+}
+
+TEST(Emulators, KeepsPsp5CheatsScopedToThePbpDiscId)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "orion-psp-cheats";
+    const fs::path game = root / "game.pbp";
+    std::string pbp(40 + 54, '\0');
+    pbp.replace(0, 4, std::string("\0PBP", 4));
+    put_little(pbp, 8, 40, 4);
+    put_little(pbp, 12, static_cast<std::uint32_t>(pbp.size()), 4);
+    pbp.replace(40, 4, std::string("\0PSF", 4));
+    put_little(pbp, 48, 36, 4);
+    put_little(pbp, 52, 44, 4);
+    put_little(pbp, 56, 1, 4);
+    put_little(pbp, 60, 0x02040000, 4);
+    put_little(pbp, 64, 10, 4);
+    pbp.replace(76, 7, "DISC_ID");
+    pbp.replace(84, 9, "ULUS12345");
+    write_file(game, pbp);
+    const std::string initial = "soundset=off\ncheats=ULUS54321\n";
+    write_file(root / "config/psp5.txt", initial);
+    EXPECT_TRUE(library::psp5_cheat_disc_id(game.string(), root.string()).empty());
+    write_file(root / "memstick/PSP/Cheats/ULUS12345.ini",
+               "_S ULUS-12345\n_C0 Test code\n_L 0x00000000 0x00000000\n");
+    EXPECT_EQ(library::psp5_cheat_disc_id(game.string(), root.string()), "ULUS12345");
+    EXPECT_FALSE(library::psp5_cheats_enabled(root.string(), "ULUS12345"));
+    ASSERT_TRUE(library::set_psp5_cheats(root.string(), "ULUS12345", true));
+    EXPECT_TRUE(library::psp5_cheats_enabled(root.string(), "ULUS12345"));
+    ASSERT_TRUE(library::set_psp5_cheats(root.string(), "ULUS12345", false));
+    std::string config;
+    ASSERT_TRUE(save::read_file((root / "config/psp5.txt").string(), &config));
+    EXPECT_EQ(config, initial);
+    fs::remove_all(root);
 }
 
 TEST(Emulators, DetectsXPSemuByReleaseIdAndScansItsGameFolder)

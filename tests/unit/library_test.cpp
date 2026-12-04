@@ -92,6 +92,24 @@ TEST(Library, PrefersTheDefaultLanguage)
     EXPECT_EQ(title->name, "Ciel Ouvert");
 }
 
+TEST(Library, KeepsLocalDescriptionsAndBaseVersionsInTheRegisteredCache)
+{
+    library::Title title;
+    ASSERT_TRUE(library::read_param_json(R"({
+        "titleId":"PPSA90101","contentVersion":"01.002.000",
+        "localizedParameters":{"defaultLanguage":"es",
+            "es":{"titleName":"Estrella","titleDescription":"Una historia."},
+            "en-US":{"titleName":"Star","titleDescription":"A story."}}
+    })",
+                                         &title));
+    EXPECT_EQ(title.description, "Una historia.");
+    library::Library titles;
+    ASSERT_EQ(library::merge_registered(titles, library::registered_line(title), "", ""), 1);
+    EXPECT_EQ(titles.titles[0].version, "01.002.000");
+    EXPECT_EQ(titles.titles[0].description, "Una historia.");
+    EXPECT_EQ(titles.titles[0].name, "Estrella");
+}
+
 TEST(Library, ReadsPs4ParamSfo)
 {
     const std::vector<Title> titles = scan_fixture();

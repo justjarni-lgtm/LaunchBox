@@ -58,6 +58,20 @@ std::vector<ui::DetailItem> title_detail_rows(const TitleFacts &facts, const std
             kDetailsFavourite);
     star.focusable = true;
     items.push_back(star);
+    if (facts.has_soft_patch)
+    {
+        auto patch = row(tr("RetroArch soft patches"),
+                         facts.soft_patches_enabled ? tr("On") : tr("Off"), kDetailsSoftPatch);
+        patch.focusable = true;
+        items.push_back(std::move(patch));
+    }
+    if (facts.has_psp5_cheats)
+    {
+        auto cheat = row(tr("PSP5 cheats"), facts.psp5_cheats_enabled ? tr("On") : tr("Off"),
+                         kDetailsPspCheat);
+        cheat.focusable = true;
+        items.push_back(std::move(cheat));
+    }
     const auto add = [&](const char *label, const std::string &value, int tag = 0)
     {
         if (!value.empty())
@@ -205,6 +219,22 @@ void TitleDetails::set_favourite(bool favourite)
     }
 }
 
+void TitleDetails::set_soft_patches_enabled(bool enabled)
+{
+    facts_.soft_patches_enabled = enabled;
+    for (int i = 0; i < static_cast<int>(rows_.items().size()); ++i)
+        if (rows_.items()[static_cast<std::size_t>(i)].tag == kDetailsSoftPatch)
+            rows_.item(i).value = enabled ? tr("On") : tr("Off");
+}
+
+void TitleDetails::set_psp5_cheats_enabled(bool enabled)
+{
+    facts_.psp5_cheats_enabled = enabled;
+    for (int i = 0; i < static_cast<int>(rows_.items().size()); ++i)
+        if (rows_.items()[static_cast<std::size_t>(i)].tag == kDetailsPspCheat)
+            rows_.item(i).value = enabled ? tr("On") : tr("Off");
+}
+
 void TitleDetails::layout()
 {
     const gfx::Rect area = sheet_.content_rect();
@@ -226,6 +256,8 @@ TitleDetails::Choice TitleDetails::handle(const InputFrame &input, ui::Feedback 
     const int tag = rows_.items()[static_cast<std::size_t>(focus)].tag;
     return tag == kDetailsPlay        ? Choice::play
            : tag == kDetailsFavourite ? Choice::favourite
+           : tag == kDetailsSoftPatch ? Choice::soft_patch
+           : tag == kDetailsPspCheat  ? Choice::psp_cheats
                                       : Choice::none;
 }
 

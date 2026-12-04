@@ -1235,6 +1235,12 @@ class Library final : public app::Concept
             }
         }
 
+        if (hub_mode_ != -2 && clock_ >= next_network_check_)
+        {
+            next_network_check_ = clock_ + 3.0f;
+            hub_network_ = sys::network_status();
+        }
+
         tabs_.update(dt);
         subtabs_.update(dt);
         grid_.set_active(!header_focus_ && !continue_focus_);
@@ -1487,7 +1493,7 @@ class Library final : public app::Concept
         {"Xbox", "Microsoft - Xbox", true},
         {"Xbox 360", "Microsoft - Xbox 360", true},
         {"Switch", "Nintendo - Switch", true},
-        {"Switch 2", "Nintendo - Switch 2", false},
+        {"Switch 2", "Nintendo - Switch 2", true},
         {"Wii U", "Nintendo - Wii U", true},
         {"3DS", "Nintendo - Nintendo 3DS", true},
         {"Wii", "Nintendo - Wii", true},
@@ -1539,6 +1545,7 @@ class Library final : public app::Concept
                                      ? hub_rows_[static_cast<std::size_t>(hub_row_)]
                                      : std::string();
         hub_counts_.fill(0);
+        hub_art_.fill({});
         hub_rows_.clear();
         std::vector<const Title *> matches;
         const std::string needle = folded(query_);
@@ -1546,7 +1553,12 @@ class Library final : public app::Concept
         {
             const int category = hub_category(title);
             if (category >= 0)
-                ++hub_counts_[static_cast<std::size_t>(category)];
+            {
+                const auto tile = static_cast<std::size_t>(category);
+                ++hub_counts_[tile];
+                if (hub_art_[tile].empty() && (title.texture != 0 || !title.icon.empty()))
+                    hub_art_[tile] = title.id;
+            }
             const bool local_game = removed_ids_.count(title.id) == 0 &&
                                     !prefs_.title_hidden(title.id) &&
                                     (title.remote.empty() || file_exists(title.path)) &&
@@ -1794,6 +1806,25 @@ class Library final : public app::Concept
             x += 240.0f;
         }
         ui::text(list, fonts.semibold, hub_time_.c_str(), 1824, 58, 25, ink, gfx::Align::right);
+        const char *network = "";
+        switch (hub_network_)
+        {
+        case sys::NetworkStatus::wifi:
+            network = "Wi-Fi";
+            break;
+        case sys::NetworkStatus::online:
+            network = "Network online";
+            break;
+        case sys::NetworkStatus::connecting:
+            network = "Connecting";
+            break;
+        case sys::NetworkStatus::offline:
+            network = "Offline";
+            break;
+        case sys::NetworkStatus::unknown:
+            break;
+        }
+        ui::text(list, fonts.regular, network, 1824, 86, 18, muted, gfx::Align::right);
         const Rect search{1500, 29, 180, 55};
         hub_panel(list, search, hub_mode_ == -1 && hub_focus_ == kHubSearchButton);
         ui::text(list, fonts.semibold, "Search", search.cx(), 65, 22, ink, gfx::Align::center);
@@ -1811,8 +1842,24 @@ class Library final : public app::Concept
                 const HubTile &tile = kHubTiles[static_cast<std::size_t>(i)];
                 const Color accent = Color::rgb(accents[i % std::size(accents)]);
                 hub_panel(list, r, hub_focus_ == i, accent);
-                list.arc(r.cx(), r.y + 92, 43, 2, 0.25f, 5.4f, accent.with_alpha(0.65f));
-                list.arc(r.cx(), r.y + 92, 51, 1, 2.1f, 6.15f, accent.with_alpha(0.35f));
+                const Title *art = find_title(hub_art_[static_cast<std::size_t>(i)]);
+                if (art != nullptr && art->texture != 0)
+                {
+                    const float aspect =
+                        art->icon_width > 0 && art->icon_height > 0
+                            ? static_cast<float>(art->icon_width) / art->icon_height
+                            : 1.0f;
+                    const float width = std::min(r.w - 26, 112.0f * aspect);
+                    const float height = width / aspect;
+                    list.image(art->texture,
+                               {r.cx() - width / 2, r.y + 83 - height / 2, width, height},
+                               {0, 0, 1, 1}, ink, 9);
+                }
+                else
+                {
+                    list.arc(r.cx(), r.y + 92, 43, 2, 0.25f, 5.4f, accent.with_alpha(0.65f));
+                    list.arc(r.cx(), r.y + 92, 51, 1, 2.1f, 6.15f, accent.with_alpha(0.35f));
+                }
                 const float size =
                     fonts.display.font->measure(tile.label, 26) <= r.w - 18 ? 26 : 21;
                 ui::text(list, fonts.display, tile.label, r.cx(), r.y + 168, size, ink,
@@ -1910,7 +1957,10 @@ class Library final : public app::Concept
                                                          : library::platform_name(title->platform);
             const std::string meta = platform + "  /  " + title->id;
             ui::text(list, fonts.regular, meta.c_str(), 728, 706, 22, muted);
-            ui::text(list, fonts.regular, "Description unavailable", 728, 751, 24, muted);
+            const std::string description =
+                title->description.empty() ? tr("Unavailable")
+                                           : fonts.regular.font->fit(title->description, 24, 1090);
+            ui::text(list, fonts.regular, description.c_str(), 728, 751, 24, muted);
             const std::string drive = orion::drive_name(orion::drive_of(title->path));
             const std::string location =
                 "Location: " + (drive.empty() ? std::string("Unknown") : drive);
@@ -1928,8 +1978,11 @@ class Library final : public app::Concept
             ui::text(list, fonts.regular, "Installed update: Unknown", 1175, 840, 23, ink);
             hub_panel(list, {728, 876, 300, 64}, false);
             ui::draw_button(list, fonts, ui::GlyphStyle::dark(), confirm, 782, 907, 28);
-            ui::text(list, fonts.semibold, results ? "Game Details" : "Play Game", 897, 916, 24,
-                     ink, gfx::Align::center);
+            const auto *emulator = context_.library.emulator.app_of(*title);
+            const char *action = results                                          ? "Game Details"
+                                 : emulator != nullptr && !emulator->starts_games ? "Open Emulator"
+                                                                                  : "Play Game";
+            ui::text(list, fonts.semibold, action, 897, 916, 24, ink, gfx::Align::center);
             const std::string size =
                 hub_title_bytes_ > 0 ? orion::format_bytes(hub_title_bytes_) : "Unknown";
             const std::string size_label = "Size: " + size;
@@ -5024,7 +5077,7 @@ class Library final : public app::Concept
     // Continue: the newest state as the one RetroArch loads by itself at the
     // start (<stem>.state.auto, written where it stays), and a config for
     // this start only that turns that loading on (put in place by the helper).
-    bool prepare_continue(const library::Player &player, std::string *request)
+    bool prepare_continue(const library::Player &player)
     {
         const std::string folder = retroarch_folder(player, "savestates");
         const std::string stem = orion::retroarch_stem(player.rom);
@@ -5040,8 +5093,25 @@ class Library final : public app::Concept
                 !save::write_atomic(automatic, bytes).empty())
                 return false;
         }
+        return true;
+    }
+
+    bool stage_retroarch_config(const library::Player &player, bool continuing,
+                                std::string *request)
+    {
+        std::string config;
+        if (continuing)
+            config = "savestate_auto_load = \"true\"\n";
+        if (prefs_.retroarch_shortcuts)
+        {
+            // RetroArch's input_combo_type: L3+R3 opens the menu. The
+            // four-button quit combo avoids dropping out while using L/R.
+            config += "input_menu_toggle_gamepad_combo = \"2\"\n"
+                      "input_quit_gamepad_combo = \"3\"\n"
+                      "config_save_on_exit = \"false\"\n";
+        }
         const std::string staged = context_.library.state_dir + "/retroarch-continue.cfg";
-        if (!write_shared(staged, "savestate_auto_load = \"true\"\n"))
+        if (!write_shared(staged, config))
             return false;
         *request += "@install " + staged + "\t" + player.app->root + "/orion-continue.cfg\n";
         return true;
@@ -7434,13 +7504,15 @@ class Library final : public app::Concept
         if (retroarch)
             request = launcher + "\n@install " + staged_args + "\t" + args + "\n@install " +
                       staged_test_run + "\t" + test_run + "\n";
-        else if (app != nullptr && (app->key == "porpoise" || app->key == "ecam" ||
-                                    app->key == "psswanstation" || app->key == "eden"))
+        else if (app != nullptr &&
+                 (app->key == "porpoise" || app->key == "ecam" || app->key == "psswanstation" ||
+                  app->key == "swanstationps5" || app->key == "eden" ||
+                  app->key == "eglantineps5" || app->key == "megastation"))
             // These start a game from their command line, as their own home-screen
             // tiles do, and close when it ends, so ORION comes back.
             request = launcher + "\n" +
                       library::porpoise_arguments(launcher, player.rom, prefs_.return_on_close);
-        else if (app != nullptr && app->key == "ps5x360")
+        else if (app != nullptr && (app->key == "ps5x360" || app->key == "genesisplusgx"))
             // The game is its first argument, as a file it can open.
             request = launcher + "\n" + library::game_arguments(player.rom);
         else if (xpsemu)
@@ -7463,6 +7535,7 @@ class Library final : public app::Concept
         const std::string &self_path = context_.library.self_path;
         if (!self_path.empty())
             request += "@record " + title->id + "\t" + self_path + "/play-log.txt\n";
+        const bool retroarch_config = retroarch && (continuing || prefs_.retroarch_shortcuts);
         if (title->is_rom() && app == nullptr)
             why = tr("the emulator for it is not installed (Settings, Emulators: Scan)");
         else if (retroarch && core.empty())
@@ -7473,12 +7546,16 @@ class Library final : public app::Concept
             why = tr("its path is longer than RetroArch reads");
         else if (title->is_rom() && player.rom.size() > kMaxRequestPath)
             why = tr("its path is too long");
-        else if (retroarch && !write_shared(staged_args, library::retroarch_args(
-                                                             core, player.rom, token,
-                                                             continuing ? kContinueConfig : "")))
+        else if (retroarch &&
+                 !write_shared(staged_args,
+                               library::retroarch_args(core, player.rom, token,
+                                                       retroarch_config ? kContinueConfig : "",
+                                                       !soft_patches_enabled(title->id))))
             why = trf("could not write {0}", {staged_args});
-        else if (continuing && !prepare_continue(player, &request))
+        else if (continuing && !prepare_continue(player))
             why = tr("its last save state could not be made ready");
+        else if (retroarch_config && !stage_retroarch_config(player, continuing, &request))
+            why = trf("could not write {0}", {kContinueConfig});
         else if (retroarch && !write_shared(staged_test_run, "ORION " + token + "\n"))
             why = trf("could not write {0}", {staged_test_run});
         else if (xpsemu && (player.rom.empty() || player.rom.front() != '/' ||
@@ -7679,6 +7756,12 @@ class Library final : public app::Concept
                 if (title != nullptr)
                     want(static_cast<int>(title - titles().data()));
             }
+        }
+        else
+        {
+            for (const std::string &id : hub_art_)
+                if (const Title *title = find_title(id))
+                    want(static_cast<int>(title - titles().data()));
         }
         if (asked)
             art_sweep_ = std::max(art_sweep_, 2);
@@ -8519,9 +8602,11 @@ class Library final : public app::Concept
 
     const Title *find_title(const std::string &id) const
     {
+        if (id.empty())
+            return nullptr;
         for (const Title &title : titles())
         {
-            if (!id.empty() && title.id == id)
+            if (title.id == id)
                 return &title;
         }
         return nullptr;
@@ -8690,6 +8775,29 @@ class Library final : public app::Concept
             settings_.refresh(look_, prefs_);
     }
 
+    bool soft_patches_enabled(const std::string &id) const
+    {
+        const auto &disabled = prefs_.soft_patches_disabled;
+        return std::find(disabled.begin(), disabled.end(), id) == disabled.end();
+    }
+
+    bool has_local_soft_patch(const Title &title) const
+    {
+        if (!title.is_rom() || player_of(title).key.rfind("retroarch:", 0) != 0)
+            return false;
+        const auto dot = title.path.rfind('.');
+        if (dot == std::string::npos || dot < title.path.rfind('/'))
+            return false;
+        const std::string stem = title.path.substr(0, dot);
+        for (const char *ext : {".ips", ".bps", ".ups"})
+        {
+            struct stat info = {};
+            if (::stat((stem + ext).c_str(), &info) == 0 && S_ISREG(info.st_mode))
+                return true;
+        }
+        return false;
+    }
+
     // ---- details ----
 
     // A title's page (orion/title_details.hpp): what it is, where it lives,
@@ -8704,10 +8812,8 @@ class Library final : public app::Concept
         facts.name = title->name;
         facts.platform = title->is_rom() ? library::short_system_name(title->system)
                                          : library::platform_name(title->platform);
-        // Descriptions and active patch versions are not in the metadata ORION
-        // currently reads. Keep those fields explicit rather than presenting
-        // the base contentVersion as an installed update.
-        facts.description = tr("Unavailable");
+        // Keep the installed patch version independent of the base version.
+        facts.description = title->description.empty() ? tr("Unavailable") : title->description;
         facts.update_version = tr("Unknown");
         if (title->is_rom())
         {
@@ -8754,6 +8860,20 @@ class Library final : public app::Concept
         if (title->added > 0)
             facts.added = orion::ago_text(title->added, now);
         facts.favourite = favourite_of(title->id);
+        const auto player = title->is_rom() ? player_of(*title) : library::Player();
+        details_psp_disc_.clear();
+        details_psp_root_.clear();
+        if (player.app != nullptr && player.app->key == "psp5")
+        {
+            details_psp_root_ = player.app->root;
+            details_psp_disc_ = library::psp5_cheat_disc_id(title->path, details_psp_root_);
+            facts.has_psp5_cheats = !details_psp_disc_.empty();
+            facts.psp5_cheats_enabled =
+                facts.has_psp5_cheats &&
+                library::psp5_cheats_enabled(details_psp_root_, details_psp_disc_);
+        }
+        facts.has_soft_patch = has_local_soft_patch(*title);
+        facts.soft_patches_enabled = soft_patches_enabled(title->id);
         facts.texture = title->sharp_texture != 0 ? title->sharp_texture : title->texture;
         const int w = title->sharp_texture != 0 ? title->sharp_width : title->icon_width;
         const int h = title->sharp_texture != 0 ? title->sharp_height : title->icon_height;
@@ -8776,6 +8896,42 @@ class Library final : public app::Concept
             toggle_favourite(details_id_, feedback);
             details_.set_favourite(favourite_of(details_id_));
             break;
+        case orion::TitleDetails::Choice::soft_patch:
+        {
+            auto &disabled = prefs_.soft_patches_disabled;
+            const bool was_enabled = soft_patches_enabled(details_id_);
+            if (was_enabled)
+                disabled.push_back(details_id_);
+            else
+                std::erase(disabled, details_id_);
+            if (orion::save_prefs(context_.library.state_dir, prefs_))
+            {
+                details_.set_soft_patches_enabled(!was_enabled);
+                feedback.play(audio::Cue::saved);
+            }
+            else
+            {
+                if (was_enabled)
+                    disabled.pop_back();
+                else
+                    disabled.push_back(details_id_);
+                feedback.play(audio::Cue::error);
+            }
+            break;
+        }
+        case orion::TitleDetails::Choice::psp_cheats:
+        {
+            const bool enabled =
+                !library::psp5_cheats_enabled(details_psp_root_, details_psp_disc_);
+            if (library::set_psp5_cheats(details_psp_root_, details_psp_disc_, enabled))
+            {
+                details_.set_psp5_cheats_enabled(enabled);
+                feedback.play(audio::Cue::saved);
+            }
+            else
+                feedback.play(audio::Cue::error);
+            break;
+        }
         case orion::TitleDetails::Choice::closed:
         case orion::TitleDetails::Choice::none:
             break;
@@ -10689,8 +10845,11 @@ class Library final : public app::Concept
     int hub_row_ = 0;
     float hub_open_ = 1.0f;
     std::string hub_time_;
+    sys::NetworkStatus hub_network_ = sys::NetworkStatus::unknown;
+    float next_network_check_ = 0.0f;
     std::uint64_t hub_title_bytes_ = 0;
     std::array<int, 17> hub_counts_{};
+    std::array<std::string, 17> hub_art_{};
     std::vector<std::string> hub_rows_;
     std::vector<orion::Drive> hub_drives_;
     orion::Installed hub_installed_;
@@ -10961,6 +11120,8 @@ class Library final : public app::Concept
     std::time_t apps_time_ = 0;     // when the payload's list of installed apps was
     float last_dt_ = 0.0f;
     std::string details_id_; // the title it shows
+    std::string details_psp_disc_;
+    std::string details_psp_root_;
     std::string info_title_; // a message waiting to be shown
     std::string info_body_;
 };

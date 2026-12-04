@@ -63,6 +63,11 @@ bool on_console()
     return false;
 }
 
+NetworkStatus network_status()
+{
+    return NetworkStatus::unknown;
+}
+
 std::string system_language()
 {
     const char *language = std::getenv("HUI_LANG");

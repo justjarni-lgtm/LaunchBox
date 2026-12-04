@@ -192,9 +192,13 @@ TEST(OrionPrefs, GamesBringOrionBackUnlessToldNot)
     orion::LibraryPrefs prefs;
     EXPECT_TRUE(prefs.return_on_close);
     prefs.return_on_close = false;
+    prefs.retroarch_shortcuts = true;
+    prefs.soft_patches_disabled = {"rom-0123456789ab"};
     ASSERT_TRUE(orion::save_prefs(dir, prefs));
     const orion::LibraryPrefs back = orion::load_prefs(dir);
     EXPECT_FALSE(back.return_on_close);
+    EXPECT_TRUE(back.retroarch_shortcuts);
+    EXPECT_EQ(back.soft_patches_disabled, prefs.soft_patches_disabled);
 }
 
 TEST(OrionPrefs, AGameKeepsTheEmulatorChosenForIt)

@@ -36,6 +36,18 @@ void sleep_us(std::uint32_t microseconds);
 // True on the console, false in the PC builds (tests and pictures).
 bool on_console();
 
+enum class NetworkStatus : std::uint8_t
+{
+    unknown,
+    offline,
+    connecting,
+    online,
+    wifi
+};
+
+// Local connection state. This does not probe an Internet host or expose the SSID.
+NetworkStatus network_status();
+
 // The console's language as a code ORION's language files are named by: "en",
 // "es", "pt-BR", "fr", "de", "ja"... (both Spanish settings are "es", both
 // Portuguese ones "pt-BR"). A PC says what HUI_LANG says, else "en".

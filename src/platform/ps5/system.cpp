@@ -32,6 +32,9 @@ extern "C"
 {
     int sceKernelDebugOutText(int channel, const char *text);
     int sceKernelUsleep(unsigned int microseconds);
+    int sceNetCtlInit();
+    int sceNetCtlGetState(int *state);
+    int sceNetCtlGetInfo(int code, void *info);
     int sceSystemServiceHideSplashScreen(void);
     int sceSystemServiceLoadExec(const char *path, const char **arguments);
     int sceSystemServiceParamGetInt(int param_id, int *value);
@@ -130,6 +133,30 @@ std::string system_language()
 bool on_console()
 {
     return true;
+}
+
+NetworkStatus network_status()
+{
+    // The PS5 NetCtl connection states are also used by Porpoise. The
+    // NetCtl SSID selector is 6. Read into aligned storage for its info union.
+    static const int init_result = sceNetCtlInit();
+    (void)init_result; // It may already have been initialized by the runtime.
+    int states[4] = {-1};
+    if (sceNetCtlGetState(states) != 0)
+        return NetworkStatus::unknown;
+    const int state = states[0];
+    if (state == 0)
+        return NetworkStatus::offline;
+    if (state == 1 || state == 2)
+        return NetworkStatus::connecting;
+    if (state != 3)
+        return NetworkStatus::unknown;
+    constexpr int kSsid = 6;
+    alignas(8) char info[512] = {};
+    if (sceNetCtlGetInfo(kSsid, info) == 0 && info[0] != '\0' &&
+        std::memchr(info, '\0', 33) != nullptr)
+        return NetworkStatus::wifi;
+    return NetworkStatus::online;
 }
 
 int send_payload(const std::string &elf, int port)

@@ -67,6 +67,13 @@ struct KnownEmulator
     const char *plays; // "GameCube, Wii"
 };
 std::span<const KnownEmulator> known_emulators();
+bool supports_emulator_scan(std::string_view key);
+
+// PSP5 reads its per-disc switch from config/psp5.txt. Expose it only when
+// a PBP supplies a valid DISC_ID and the emulator has a matching cheat file.
+std::string psp5_cheat_disc_id(const std::string &game, const std::string &app_root);
+bool psp5_cheats_enabled(const std::string &app_root, const std::string &disc_id);
+bool set_psp5_cheats(const std::string &app_root, const std::string &disc_id, bool enabled);
 // Which of them an installed title is ("porpoise"), or empty.
 std::string emulator_key(const Title &title);
 
@@ -320,7 +327,8 @@ int attach_rom_art(std::vector<Title> &roms, const std::string &root, const std:
 // token (unique to the start) sits in a comment, so the launch helper can tell
 // this start's file from a later one's.
 std::string retroarch_args(const std::string &core_file, const std::string &rom,
-                           const std::string &token, const std::string &append_config = {});
+                           const std::string &token, const std::string &append_config = {},
+                           bool disable_soft_patches = false);
 // Lines RetroArch's launcher reads no longer than this.
 constexpr std::size_t kRetroArchArgMax = 255;
 

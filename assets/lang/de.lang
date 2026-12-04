@@ -972,3 +972,8 @@ author = Deutsche ORION-Mitwirkende
 "Artwork" = "Coverbild"
 "Available" = "Verfügbar"
 "Game scanning unavailable" = "Spielsuche nicht verfügbar"
+
+"RetroArch controller shortcuts" = "RetroArch-Controller-Tastenkombinationen"
+"L3 + R3 opens the menu. L1 + R1 + Start + Select quits." = "L3 + R3 öffnet das Menü. L1 + R1 + Start + Select beendet das Spiel."
+"RetroArch soft patches" = "RetroArch-Softpatches"
+"PSP5 cheats" = "PSP5-Cheats"

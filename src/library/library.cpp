@@ -177,19 +177,28 @@ bool read_param_json(std::string_view text, Title *title)
     // The display name lives under the default language; fall back to
     // English, then to any language that has one.
     const json::Value &names = root["localizedParameters"];
-    std::string name =
-        names[names["defaultLanguage"].string_or("en-US")]["titleName"].string_or("");
-    if (name.empty())
-        name = names["en-US"]["titleName"].string_or("");
-    for (const auto &member : names.members())
+    const auto local_text = [&names](const char *field)
     {
-        if (!name.empty())
-            break;
-        name = member.second["titleName"].string_or("");
-    }
+        std::string value =
+            trim(names[names["defaultLanguage"].string_or("en-US")][field].string_or(""));
+        if (value.empty())
+            value = trim(names["en-US"][field].string_or(""));
+        for (const auto &member : names.members())
+        {
+            if (!value.empty())
+                break;
+            value = trim(member.second[field].string_or(""));
+        }
+        return value;
+    };
 
     title->id = id;
-    title->name = name.empty() ? id : trim(name);
+    title->name = local_text("titleName");
+    if (title->name.empty())
+        title->name = id;
+    title->description = local_text("titleDescription");
+    if (title->description.empty())
+        title->description = trim(root["titleDescription"].string_or(""));
     title->version = root["contentVersion"].string_or("");
     title->platform = Platform::ps5;
     title->homebrew = root["applicationDrmType"].string_or("") == "free";
@@ -328,15 +337,19 @@ bool parse_image_name(std::string_view file_name, Title *title)
 
 std::string registered_line(const Title &title)
 {
-    std::string name = title.name;
-    for (char &c : name)
+    const auto field = [](std::string value)
     {
-        if (c == '\t' || c == '\n' || c == '\r')
-            c = ' ';
-    }
-    return title.id + "\t" + std::to_string(static_cast<int>(title.platform)) + "\t" +
-           std::to_string(static_cast<int>(title.category)) + "\t" + (title.homebrew ? "1" : "0") +
-           "\t" + name + "\n";
+        for (char &c : value)
+            if (c == '\t' || c == '\n' || c == '\r')
+                c = ' ';
+        return value;
+    };
+    std::string line = title.id + "\t" + std::to_string(static_cast<int>(title.platform)) + "\t" +
+                       std::to_string(static_cast<int>(title.category)) + "\t" +
+                       (title.homebrew ? "1" : "0") + "\t" + field(title.name);
+    if (!title.version.empty() || !title.description.empty())
+        line += "\t" + field(title.version) + "\t" + field(title.description);
+    return line + "\n";
 }
 
 int merge_registered(Library &library, std::string_view cache, const std::string &icons,
@@ -364,6 +377,19 @@ int merge_registered(Library &library, std::string_view cache, const std::string
         if (fields.size() != 4 || at >= line.size() || !is_title_id(fields[0]) ||
             fields[0] == skip_id)
             continue;
+        const std::string_view metadata = line.substr(at);
+        const std::size_t name_end = metadata.find('\t');
+        const std::string_view name = metadata.substr(0, name_end);
+        std::string_view version;
+        std::string_view description;
+        if (name_end != std::string_view::npos)
+        {
+            const std::string_view rest = metadata.substr(name_end + 1);
+            const std::size_t version_end = rest.find('\t');
+            version = rest.substr(0, version_end);
+            if (version_end != std::string_view::npos)
+                description = rest.substr(version_end + 1);
+        }
         const std::string id(fields[0]);
         const auto listed = std::find_if(library.titles.begin(), library.titles.end(),
                                          [&](const Title &t) { return t.id == id; });
@@ -372,10 +398,14 @@ int merge_registered(Library &library, std::string_view cache, const std::string
             // An image's name was read from its file name; the system's is
             // the game's own. A name the player gave it stays (apply_names
             // keeps the one it came with in own_name).
-            const std::string_view registered = line.substr(at);
-            if (listed->source == Source::image && has_letters(registered))
-                (listed->own_name.empty() ? listed->name : listed->own_name) =
-                    std::string(registered);
+            if (listed->source == Source::image && has_letters(name))
+                (listed->own_name.empty() ? listed->name : listed->own_name) = std::string(name);
+            if (!version.empty() &&
+                (listed->version.empty() || listed->source == Source::installed))
+                listed->version = version;
+            if (!description.empty() &&
+                (listed->description.empty() || listed->source == Source::installed))
+                listed->description = description;
             continue;
         }
         const auto number = [](std::string_view text, int top)
@@ -389,7 +419,9 @@ int merge_registered(Library &library, std::string_view cache, const std::string
             continue;
         Title title;
         title.id = id;
-        title.name = std::string(line.substr(at));
+        title.name = name;
+        title.version = version;
+        title.description = description;
         title.platform = static_cast<Platform>(platform);
         title.category = static_cast<Category>(category);
         title.homebrew = fields[3] == "1";
