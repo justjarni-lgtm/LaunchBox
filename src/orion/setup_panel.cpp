@@ -327,9 +327,10 @@ void SetupPanel::build(const Look &look, const LibraryPrefs &prefs)
             const library::EmulatorApp &app = emulator_->apps[i];
             form_
                 .add_value(kEmulatorRow + row++, app.name,
-                           i18n::plural(app.games, "{0} game", "{0} games"))
-                .description = app.starts_games ? tr("ORION starts its games")
-                                                : tr("Its games open it; you pick the game there");
+                           app.starts_games ? i18n::plural(app.games, "{0} game", "{0} games")
+                                            : tr("Installed"))
+                .description =
+                app.starts_games ? tr("ORION starts its games") : tr("Game scanning unavailable");
         }
         for (const library::KnownEmulator &known : library::known_emulators())
         {

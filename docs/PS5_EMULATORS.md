@@ -69,6 +69,29 @@ renamed, forked or withdrawn; check the upstream release before installing.
 | PS64 | Commodore 64 Ultimate companion/streaming client | Catalogue — not a conventional local ROM emulator | [RecompStore listing](https://www.recompstore.com/emulators) |
 | RetroArch | Multi-system | Integrated | [mihawk-99/PS5_RetroArch](https://github.com/mihawk-99/PS5_RetroArch) |
 
+## Installed-title detection
+
+ORION recognises these release IDs even if the user renames the app. An app
+listed as detection only appears in Setup and Settings when installed. Its
+game folders and direct launch need a separate integration.
+
+| App | Release title ID | ORION support |
+| --- | --- | --- |
+| Trinity 360 | `PPSA83600` | Detection only |
+| PSP5 | `PPSA99131` | Detection only |
+| PS5SX2 | `PPSA99203` | Scanning and launch handoff |
+| SwanStationPS5 | `PPSA98510` | Detection only |
+| PS5SX3 | `PPSA99303` | Detection only |
+| Porpoise | `PPSA99764` | Scanning and launch handoff |
+| Genesis Plus GX PS5 | `PPSA99921` | Detection only |
+| MegaStation | `PPSA98645` | Detection only |
+| XPSemu | `PPSA97358` | Single-file scanning and launch handoff |
+| EglantinePS5 | `PPSA98515` | Detection only |
+| PS5-ECAM | `PPSA99360` | Scanning and launch handoff |
+
+Existing integrations for PSwanStation and PS5X360 retain their separate release
+IDs and launch paths.
+
 ## Integration notes
 
 ORION's existing scanner and direct-launch code currently integrates RetroArch,

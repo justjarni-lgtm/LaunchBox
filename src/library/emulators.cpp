@@ -606,7 +606,22 @@ constexpr KnownEmulator kKnownEmulators[] = {
     {"ecam", "PS5-ECAM", i18n::marked("Wii U, 3DS, DS, Switch")},
     {"ps5x360", "PS5X360", i18n::marked("Xbox 360")},
     {"xpsemu", "XPSemu", i18n::marked("Xbox")},
+    {"trinity360", "Trinity 360", i18n::marked("Xbox 360")},
+    {"psp5", "PSP5", "PSP"},
+    {"swanstationps5", "SwanStationPS5", i18n::marked("PS1")},
+    {"ps5sx3", "PS5SX3", "PS3"},
+    {"genesisplusgx", "Genesis Plus GX PS5", "Mega Drive / Genesis"},
+    {"megastation", "MegaStation", "Sega"},
+    {"eglantineps5", "EglantinePS5", "Switch, Switch 2"},
 };
+// These integrations have a scanner and a gameplay handoff. The other
+// recognised IDs count as installed apps without claiming those capabilities.
+bool starts_games(std::string_view key)
+{
+    return key == "retroarch" || key == "porpoise" || key == "ps5sx2" || key == "psswanstation" ||
+           key == "eden" || key == "ecam" || key == "ps5x360" || key == "xpsemu";
+}
+
 constexpr const char *kPs1 = "Sony - PlayStation";
 constexpr const char *kGameCube = "Nintendo - GameCube";
 constexpr const char *kWii = "Nintendo - Wii";
@@ -1393,20 +1408,25 @@ std::string emulator_key(const Title &title)
     // install them so): only RetroArch needs its folder (its cores).
     if (title.source != Source::folder && title.source != Source::installed)
         return "";
-    if (is_retroarch(title))
-        return "retroarch";
     // The title IDs they ship with, for a tile renamed or a build named
     // otherwise: ProsperoEden's two (the original and its Switch UI, one data
     // folder between them) and the others as their releases have them.
     static constexpr std::pair<std::string_view, const char *> kShippedIds[] = {
-        {"PPSA99008", "eden"},    {"PPSA99186", "eden"},          {"PPSA99764", "porpoise"},
-        {"PPSA99203", "ps5sx2"},  {"PPSA99248", "psswanstation"}, {"PPSA99360", "ecam"},
-        {"PPSA50011", "ps5x360"}, {"PPSA97358", "xpsemu"}};
+        {"PPSA99008", "eden"},           {"PPSA99186", "eden"},
+        {"PPSA99764", "porpoise"},       {"PPSA99203", "ps5sx2"},
+        {"PPSA99248", "psswanstation"},  {"PPSA99360", "ecam"},
+        {"PPSA50011", "ps5x360"},        {"PPSA97358", "xpsemu"},
+        {"PPSA83600", "trinity360"},     {"PPSA99131", "psp5"},
+        {"PPSA98510", "swanstationps5"}, {"PPSA99303", "ps5sx3"},
+        {"PPSA99921", "genesisplusgx"},  {"PPSA98645", "megastation"},
+        {"PPSA98515", "eglantineps5"}};
     for (const auto &[id, key] : kShippedIds)
     {
         if (title.id == id)
             return key;
     }
+    if (is_retroarch(title))
+        return "retroarch";
     const std::string name = lower(title.name);
     if (name.find("porpoise") != std::string::npos || name.find("dolphin") != std::string::npos ||
         is_folder(title.path + "/porpoise"))
@@ -1415,6 +1435,8 @@ std::string emulator_key(const Title &title)
         return "ps5sx2";
     if (name.find("ecam") != std::string::npos || name.find("ps5cemu") != std::string::npos)
         return "ecam";
+    if (name.find("swanstationps5") != std::string::npos)
+        return "swanstationps5";
     if (name.find("swanstation") != std::string::npos)
         return "psswanstation";
     if (name.find("prosperoeden") != std::string::npos)
@@ -1617,6 +1639,20 @@ std::vector<std::string> known_systems(const Emulator &emulator, std::string_vie
         return {kXbox360};
     if (key == "xpsemu")
         return {kXbox};
+    if (key == "trinity360")
+        return {kXbox360};
+    if (key == "psp5")
+        return {"Sony - PlayStation Portable"};
+    if (key == "swanstationps5")
+        return {kPs1};
+    if (key == "ps5sx3")
+        return {"Sony - PlayStation 3"};
+    if (key == "megastation")
+        return {};
+    if (key == "genesisplusgx")
+        return {"Sega - Mega Drive - Genesis"};
+    if (key == "eglantineps5")
+        return {kSwitch, "Nintendo - Switch 2"};
     return known_systems(emulator);
 }
 
@@ -1955,6 +1991,8 @@ int scan_game_folder(Emulator &emulator, const GameFolder &folder, std::vector<T
     {
         if (emulator.apps[i].key != key)
             continue;
+        if (!starts_games(key))
+            return 0;
         if (key == "retroarch")
         {
             const std::size_t before = roms->size();
@@ -2011,7 +2049,7 @@ Emulator scan_emulators(const std::vector<Title> &titles, const std::vector<Game
             app.title_id = title.id;
             app.root = title.path;
             app.systems = known_systems(emulator, known.key);
-            app.starts_games = app.key != "retroarch";
+            app.starts_games = starts_games(app.key);
             app.folders = distinct_folders(own_folders(app.key, app.root));
             emulator.apps.push_back(std::move(app));
             const std::size_t index = emulator.apps.size() - 1;

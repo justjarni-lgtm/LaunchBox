@@ -50,6 +50,7 @@ TEST_F(OrionSettings, TheFolderBrowserPicksAGameFolder)
     porpoise.key = "porpoise";
     porpoise.name = "Porpoise";
     porpoise.title_id = "PPSA90130";
+    porpoise.starts_games = true;
     emulator.apps.push_back(porpoise);
 
     SettingsPanel panel;

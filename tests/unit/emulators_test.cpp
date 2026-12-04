@@ -977,6 +977,43 @@ TEST(Emulators, ListsPSwanStationAndProsperoEdenGames)
     fs::remove_all(root);
 }
 
+TEST(Emulators, DetectsSuppliedReleaseIdsAfterTheirTilesAreRenamed)
+{
+    struct Release
+    {
+        const char *id;
+        const char *key;
+        bool starts_games;
+    };
+    constexpr Release releases[] = {
+        {"PPSA83600", "trinity360", false},    {"PPSA99131", "psp5", false},
+        {"PPSA99203", "ps5sx2", true},         {"PPSA98510", "swanstationps5", false},
+        {"PPSA99303", "ps5sx3", false},        {"PPSA99764", "porpoise", true},
+        {"PPSA99921", "genesisplusgx", false}, {"PPSA98645", "megastation", false},
+        {"PPSA97358", "xpsemu", true},         {"PPSA98515", "eglantineps5", false},
+        {"PPSA99360", "ecam", true},
+    };
+    std::vector<library::Title> titles;
+    for (const Release &release : releases)
+    {
+        library::Title title = app_title(release.id, "Renamed tile", "/missing");
+        EXPECT_EQ(library::emulator_key(title), release.key);
+        title.source = library::Source::installed;
+        EXPECT_EQ(library::emulator_key(title), release.key);
+        titles.push_back(std::move(title));
+    }
+    std::vector<library::Title> games;
+    const library::Emulator found = library::scan_emulators(titles, {}, &games);
+    ASSERT_EQ(found.apps.size(), std::size(releases));
+    for (const Release &release : releases)
+    {
+        const auto *app = found.app(release.key);
+        ASSERT_NE(app, nullptr);
+        EXPECT_EQ(app->title_id, release.id);
+        EXPECT_EQ(app->starts_games, release.starts_games) << release.id;
+    }
+}
+
 TEST(Emulators, DetectsXPSemuByReleaseIdAndScansItsGameFolder)
 {
     namespace fs = std::filesystem;
