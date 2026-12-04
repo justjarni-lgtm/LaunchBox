@@ -21,23 +21,29 @@ namespace hui::orion
 struct TitleFacts
 {
     std::string name;
-    std::string id;          // a console title's ID ("PPSA01234")
-    std::string file;        // a game for an emulator: its file's name
+    std::string id;   // a console title's ID ("PPSA01234")
+    std::string file; // a game for an emulator: its file's name
+    std::string installed_version;
     std::string version;     // base title metadata version, not necessarily the installed patch
     std::string description; // metadata description, empty when unavailable
     std::string platform;    // PS5, PS4, or the emulator system
-    std::string update_version; // installed patch version, "Unknown" when the system has not supplied it
+    std::string
+        update_version; // installed patch version, "Unknown" when the system has not supplied it
     std::vector<std::string> dlc; // installed add-on labels for this title
-    bool dlc_known = false;  // false when the system's add-on list is unavailable
-    std::string kind;        // "Game", "Homebrew", "Media", or the system ("GBA")
-    std::string plays_with;  // "PS5", or the emulator ("RetroArch, mGBA")
-    std::string kept_as;     // "Folder", "Image", "Installed"
-    std::string drive;       // "USB drive 2"
-    std::string path;        // the folder, image or game file
-    std::string play_time;   // "12 h 4 m"; empty: not played yet
-    std::string last_played; // "yesterday"
-    std::string added;       // "3 weeks ago"
+    bool dlc_known = false;       // false when the system's add-on list is unavailable
+    std::string kind;             // "Game", "Homebrew", "Media", or the system ("GBA")
+    std::string plays_with;       // "PS5", or the emulator ("RetroArch, mGBA")
+    std::string kept_as;          // "Folder", "Image", "Installed"
+    std::string drive;            // "USB drive 2"
+    std::string path;             // the folder, image or game file
+    std::string play_time;        // "12 h 4 m"; empty: not played yet
+    std::string last_played;      // "yesterday"
+    std::string added;            // "3 weeks ago"
     bool favourite = false;
+    bool has_soft_patch = false;
+    bool has_psp5_cheats = false;
+    bool psp5_cheats_enabled = false;
+    bool soft_patches_enabled = true;
     bool folder = false;       // path is a folder: its size is added up when the details open
     std::uint32_t texture = 0; // the cover
     float aspect = 1.0f;       // its width over its height
@@ -49,6 +55,8 @@ struct TitleFacts
 inline constexpr int kDetailsPlay = 1;
 inline constexpr int kDetailsFavourite = 2;
 inline constexpr int kDetailsSize = 3;
+inline constexpr int kDetailsSoftPatch = 4;
+inline constexpr int kDetailsPspCheat = 5;
 std::vector<ui::DetailItem> title_detail_rows(const TitleFacts &facts, const std::string &size);
 
 // The bytes under a folder, its folders included, at most max_entries files
@@ -72,6 +80,8 @@ class TitleDetails
         none,
         play,
         favourite,
+        soft_patch,
+        psp_cheats,
         closed,
     };
 
@@ -89,6 +99,8 @@ class TitleDetails
     }
     // The favourite row follows the title's star after a change.
     void set_favourite(bool favourite);
+    void set_soft_patches_enabled(bool enabled);
+    void set_psp5_cheats_enabled(bool enabled);
 
     Choice handle(const InputFrame &input, ui::Feedback &feedback);
     void update(float dt);

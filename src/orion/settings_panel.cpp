@@ -82,6 +82,7 @@ enum : int
     kNewTab,
     kArtAuto,
     kReturn,
+    kRetroArchShortcuts,
     kGameBackgrounds,
     kBlurredCovers,
     kBackgroundStrength,
@@ -761,6 +762,10 @@ void SettingsPanel::build_system(const LibraryPrefs &prefs)
     }
     form_.add_toggle(kReturn, tr("Return to ORION after a game"), prefs.return_on_close)
         .description = tr("Close a game from the PS button menu and ORION opens again");
+    form_
+        .add_toggle(kRetroArchShortcuts, tr("RetroArch controller shortcuts"),
+                    prefs.retroarch_shortcuts)
+        .description = tr("L3 + R3 opens the menu. L1 + R1 + Start + Select quits.");
     form_.add_toggle(kReopenAfterRest, tr("Open ORION after rest mode"), prefs.reopen_after_rest)
         .description = tr("When the console wakes on the home screen, ORION opens; a game left "
                           "running stays in front");
@@ -1155,24 +1160,23 @@ void SettingsPanel::build_emulators(const LibraryPrefs &prefs)
     form_.add_header(tr("Emulators"));
     form_.add_action(kScanEmulators, tr("Scan for emulators")).description =
         scan_status_.empty()
-            ? trf("Finds {0}, and their games",
-                  {"RetroArch, Porpoise, PS5SX2, PSwanStation, ProsperoEden, PS5-ECAM"})
+            ? trf("Finds {0}, and their games", {"RetroArch, Porpoise, PS5SX2, PS5-ECAM, XPSemu"})
             : scan_status_;
     for (std::size_t i = 0; emulator_ != nullptr && i < emulator_->apps.size(); ++i)
     {
         const library::EmulatorApp &app = emulator_->apps[i];
         ui::FormRow &row = form_.add_action(kEmulatorRow + static_cast<int>(i), app.name);
         row.chevron = true;
-        row.text = i18n::plural(app.games, "{0} game", "{0} games");
+        row.text = library::supports_emulator_scan(app.key)
+                       ? i18n::plural(app.games, "{0} game", "{0} games")
+                       : tr("Installed");
         std::string plays;
         for (const library::KnownEmulator &known : library::known_emulators())
         {
             if (app.key == known.key)
                 plays = tr(known.plays);
         }
-        row.description = app.starts_games
-                              ? trf("{0}. ORION starts its games", {plays})
-                              : trf("{0}. Its games open it; you pick the game there", {plays});
+        row.description = app.starts_games ? trf("{0}. ORION starts its games", {plays}) : plays;
     }
     int missing = 0;
     for (const library::KnownEmulator &known : library::known_emulators())
@@ -1253,9 +1257,13 @@ void SettingsPanel::build_emulator_page(const library::EmulatorApp &app, const L
 {
     form_.add_header(tr("Emulators") + "  ·  " + app.name);
     form_.add_value(kAppInfo, tr("App"), app.title_id).description = app.root;
+    if (!library::supports_emulator_scan(app.key))
+    {
+        form_.add_value(kAppStarts, tr("Games"), tr("Game scanning unavailable"));
+        return;
+    }
     form_.add_value(kAppStarts, tr("Games"), std::to_string(app.games)).description =
-        app.starts_games ? trf("Cross on a game starts it in {0}", {app.name})
-                         : trf("Cross on a game opens {0}; pick the game there", {app.name});
+        app.starts_games ? trf("Cross on a game starts it in {0}", {app.name}) : app.name;
 
     form_.add_header(tr("Game folders"));
     ui::FormRow &add = form_.add_action(kAddRomFolder, tr("Add a game folder"));
@@ -2058,6 +2066,9 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
         return Change::prefs;
     case kReturn:
         prefs->return_on_close = form_.toggle_value(kReturn);
+        return Change::prefs;
+    case kRetroArchShortcuts:
+        prefs->retroarch_shortcuts = form_.toggle_value(kRetroArchShortcuts);
         return Change::prefs;
     case kGameBackgrounds:
         prefs->game_backgrounds = form_.toggle_value(kGameBackgrounds);

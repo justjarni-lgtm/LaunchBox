@@ -48,7 +48,8 @@ struct Title
     bool kind_set = false;
     bool own_homebrew = false;
     Category own_category = Category::game;
-    std::string version; // "01.000.010"; empty when unknown
+    std::string description; // from local title metadata when available
+    std::string version;     // "01.000.010"; empty when unknown
     Category category = Category::game;
     Platform platform = Platform::unknown;
     Source source = Source::folder;

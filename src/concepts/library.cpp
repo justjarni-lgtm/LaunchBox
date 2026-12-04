@@ -16,6 +16,7 @@
 #include "core/save_file.hpp"
 #include "core/tween.hpp"
 #include "library/animation.hpp"
+#include "library/recompiled.hpp"
 #include "library/art_match.hpp"
 #include "library/case_templates.hpp"
 #include "library/emulators.hpp"
@@ -309,6 +310,8 @@ constexpr app::TourStep kTour[] = {
     {0.4f, action_bit(Action::back)},
     {0.4f, action_bit(Action::north)},
     {0.6f, 0, Direction::none, "hub-search"},
+    {0.4f, action_bit(Action::back)},
+    {0.7f, action_bit(Action::confirm), Direction::none, "hub-search-details"},
     {0.4f, action_bit(Action::back)},
     {0.4f, action_bit(Action::back)},
     // Enter Manage Games, then exercise the established library tour.
@@ -1067,6 +1070,8 @@ class Library final : public app::Concept
     void enter() override
     {
         age_ = 0.0f;
+        gameplay_focus_.clear();
+        gameplay_dwell_ = 0.0f;
         grid_.enter();
     }
 
@@ -1129,9 +1134,8 @@ class Library final : public app::Concept
             restyle();
         }
 
-        const bool browsing = hub_mode_ == -1 && typing_ == Typing::none &&
-                              !menu_.is_open() && !settings_.is_open() &&
-                              !setup_.is_open() && !dialog_.is_open();
+        const bool browsing = hub_mode_ == -1 && typing_ == Typing::none && !menu_.is_open() &&
+                              !settings_.is_open() && !setup_.is_open() && !dialog_.is_open();
         const bool back_held = (input.held & action_bit(Action::back)) != 0;
         if (browsing && input.is_pressed(Action::back))
             hold_armed_ = true;
@@ -1204,8 +1208,8 @@ class Library final : public app::Concept
             update_settings(input, feedback);
         else if (hub_mode_ != -2)
             update_hub(input, dt, feedback);
-        else if (input.is_pressed(Action::back) && query_.empty() && !selecting_ &&
-                 !arranging_ && !header_focus_ && !sort_.is_open() && !view_pick_.is_open())
+        else if (input.is_pressed(Action::back) && query_.empty() && !selecting_ && !arranging_ &&
+                 !header_focus_ && !sort_.is_open() && !view_pick_.is_open())
         {
             hub_mode_ = -1;
             feedback.play(audio::Cue::back);
@@ -1213,6 +1217,32 @@ class Library final : public app::Concept
         else
             update_browse(input, feedback);
         hub_open_ = std::min(1.0f, hub_open_ + dt * 4.5f);
+        update_gameplay_preview(dt);
+        if (hub_mode_ >= 0)
+        {
+            const Title *title = hub_title();
+            hub_title_bytes_ = title != nullptr ? size_of(*title) : 0;
+        }
+        if (hub_mode_ != -2 &&
+            (hub_time_.empty() || static_cast<int>(clock_) != static_cast<int>(clock_ - dt)))
+        {
+            const std::time_t now = std::time(nullptr);
+            std::tm local{};
+            if (::localtime_r(&now, &local) != nullptr)
+            {
+                char text[8];
+                std::snprintf(text, sizeof(text), "%02u:%02u",
+                              static_cast<unsigned>(local.tm_hour) % 24,
+                              static_cast<unsigned>(local.tm_min) % 60);
+                hub_time_ = text;
+            }
+        }
+
+        if (hub_mode_ != -2 && clock_ >= next_network_check_)
+        {
+            next_network_check_ = clock_ + 3.0f;
+            hub_network_ = sys::network_status();
+        }
 
         tabs_.update(dt);
         subtabs_.update(dt);
@@ -1396,22 +1426,22 @@ class Library final : public app::Concept
             draw_hub(list);
         else
         {
-        draw_header(list, paint);
-        sort_.draw(canvas);
-        view_pick_.draw(canvas);
-        tabs_.draw(canvas);
-        draw_tab_edges(list, paint, tabs_, ui::Button::l1, ui::Button::r1, 40.0f, false);
-        if (has_subrow())
-        {
-            subtabs_.draw(canvas);
-            draw_tab_edges(list, paint, subtabs_, ui::Button::l2, ui::Button::r2, 34.0f, true);
-        }
-        draw_tab_sheen(list);
-        draw_query(list, paint);
-        if (grid_.count() > 0)
-            draw_details(list, paint);
-        else
-            draw_empty(list, paint);
+            draw_header(list, paint);
+            sort_.draw(canvas);
+            view_pick_.draw(canvas);
+            tabs_.draw(canvas);
+            draw_tab_edges(list, paint, tabs_, ui::Button::l1, ui::Button::r1, 40.0f, false);
+            if (has_subrow())
+            {
+                subtabs_.draw(canvas);
+                draw_tab_edges(list, paint, subtabs_, ui::Button::l2, ui::Button::r2, 34.0f, true);
+            }
+            draw_tab_sheen(list);
+            draw_query(list, paint);
+            if (grid_.count() > 0)
+                draw_details(list, paint);
+            else
+                draw_empty(list, paint);
         }
         // A keyboard Settings asked for (a folder to type) goes over it: the
         // sheet covers the whole screen.
@@ -1454,27 +1484,26 @@ class Library final : public app::Concept
     {
         const char *label;
         const char *system;
-        const char *player;
         bool integrated;
     };
     static constexpr std::array<HubTile, 17> kHubTiles{{
-        {"PS5", "", "", true},
-        {"PS4", "", "", true},
-        {"PS5SX3", "Sony - PlayStation 3", "ps5sx3", false},
-        {"PS5SX2", "Sony - PlayStation 2", "ps5sx2", true},
-        {"SwanStationPS5", "Sony - PlayStation", "psswanstation", true},
-        {"PSP5", "Sony - PlayStation Portable", "psp5", false},
-        {"XPSEMU", "Microsoft - Xbox", "xpsemu", false},
-        {"Trinity360", "Microsoft - Xbox 360", "trinity360", false},
-        {"ElegantePS5 / Switch", "Nintendo - Switch", "eleganteps5", false},
-        {"ElegantePS5 / Switch 2", "Nintendo - Switch 2", "eleganteps5", false},
-        {"PS5-ECAM / Wii U", "Nintendo - Wii U", "ecam", true},
-        {"PS5-ECAM / 3DS", "Nintendo - Nintendo 3DS", "ecam", true},
-        {"Porpoise / Wii", "Nintendo - Wii", "porpoise", true},
-        {"GameCube", "Nintendo - GameCube", "porpoise", true},
-        {"N64", "Nintendo - Nintendo 64", "", true},
-        {"SEGA Genesis", "Sega - Mega Drive - Genesis", "", true},
-        {"Recomp Games", "", "", false},
+        {"PS5", "", true},
+        {"PS4", "", true},
+        {"PS3", "Sony - PlayStation 3", false},
+        {"PS2", "Sony - PlayStation 2", true},
+        {"PS1", "Sony - PlayStation", true},
+        {"PSP", "Sony - PlayStation Portable", true},
+        {"Original Xbox", "Microsoft - Xbox", true},
+        {"Xbox 360", "Microsoft - Xbox 360", true},
+        {"Switch", "Nintendo - Switch", true},
+        {"Switch 2", "Nintendo - Switch 2", true},
+        {"Wii U", "Nintendo - Wii U", true},
+        {"3DS", "Nintendo - Nintendo 3DS", true},
+        {"Wii", "Nintendo - Wii", true},
+        {"GameCube", "Nintendo - GameCube", true},
+        {"N64", "Nintendo - Nintendo 64", true},
+        {"SEGA Genesis", "Sega - Mega Drive - Genesis", true},
+        {"Recomp Games", "", true},
     }};
     static constexpr int kHubSearch = 17;
     static constexpr int kHubFavourites = 18;
@@ -1489,17 +1518,18 @@ class Library final : public app::Concept
             return -1;
         if (!title.is_rom())
         {
+            if (library::is_recompiled_game(title))
+                return static_cast<int>(kHubTiles.size()) - 1;
             if (library::shelf_of(title) != library::Shelf::games)
                 return -1;
-            return title.platform == library::Platform::ps5 ? 0 :
-                   title.platform == library::Platform::ps4 ? 1 : -1;
+            return title.platform == library::Platform::ps5   ? 0
+                   : title.platform == library::Platform::ps4 ? 1
+                                                              : -1;
         }
-        const library::EmulatorApp *app = context_.library.emulator.app_of(title);
         for (int i = 2; i < static_cast<int>(kHubTiles.size()) - 1; ++i)
         {
             const HubTile &tile = kHubTiles[static_cast<std::size_t>(i)];
-            if (title.system == tile.system &&
-                (tile.player[0] == '\0' || (app != nullptr && app->key == tile.player)))
+            if (title.system == tile.system)
                 return i;
         }
         return -1;
@@ -1508,14 +1538,62 @@ class Library final : public app::Concept
     const Title *hub_title() const
     {
         return hub_row_ >= 0 && hub_row_ < static_cast<int>(hub_rows_.size())
-                   ? find_title(hub_rows_[static_cast<std::size_t>(hub_row_)]) : nullptr;
+                   ? find_title(hub_rows_[static_cast<std::size_t>(hub_row_)])
+                   : nullptr;
+    }
+
+    void update_gameplay_preview(float dt)
+    {
+        const Title *title = hub_mode_ >= 0 && !context_.settings.reduced_motion &&
+                                     !settings_.is_open() && !details_.is_open() &&
+                                     !setup_.is_open() && typing_ == Typing::none &&
+                                     hub_launch_id_.empty() && launch_pending_ <= 0.0f
+                                 ? hub_title()
+                                 : nullptr;
+        const std::string id = title != nullptr ? title->id : std::string();
+        if (gameplay_focus_ != id)
+        {
+            gameplay_focus_ = id;
+            gameplay_dwell_ = 0.0f;
+            context_.gameplay_preview_path.clear();
+        }
+        if (title == nullptr || context_.library.state_dir.empty() || gameplay_dwell_ >= 0.6f)
+            return;
+        gameplay_dwell_ += dt;
+        if (gameplay_dwell_ < 0.6f)
+            return;
+        const std::string root = context_.library.state_dir + "/videos/";
+        // Search every local clip first, then user-configured HTTPS sources.
+        for (const bool remote : {false, true})
+        {
+            for (const std::string *stem : {&title->id, &title->name, &title->own_name})
+            {
+                if (stem->empty() || *stem == "." || *stem == ".." ||
+                    stem->find_first_of("/\\\r\n") != std::string::npos)
+                    continue;
+                for (const char *ext : {".webp", ".gif", ".url"})
+                {
+                    if (remote != (std::string_view(ext) == ".url"))
+                        continue;
+                    const std::string path = root + *stem + ext;
+                    struct stat info = {};
+                    if (::stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode))
+                    {
+                        context_.gameplay_preview_path = path;
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     void rebuild_hub()
     {
         const std::string keep = hub_row_ >= 0 && hub_row_ < static_cast<int>(hub_rows_.size())
-                                     ? hub_rows_[static_cast<std::size_t>(hub_row_)] : std::string();
+                                     ? hub_rows_[static_cast<std::size_t>(hub_row_)]
+                                     : std::string();
         hub_counts_.fill(0);
+        hub_art_.fill({});
         hub_rows_.clear();
         std::vector<const Title *> matches;
         const std::string needle = folded(query_);
@@ -1523,27 +1601,32 @@ class Library final : public app::Concept
         {
             const int category = hub_category(title);
             if (category >= 0)
-                ++hub_counts_[static_cast<std::size_t>(category)];
+            {
+                const auto tile = static_cast<std::size_t>(category);
+                ++hub_counts_[tile];
+                if (hub_art_[tile].empty() && (title.texture != 0 || !title.icon.empty()))
+                    hub_art_[tile] = title.id;
+            }
             const bool local_game = removed_ids_.count(title.id) == 0 &&
-                !prefs_.title_hidden(title.id) &&
-                (title.remote.empty() || file_exists(title.path)) &&
-                (title.is_rom() || library::shelf_of(title) == library::Shelf::games);
-            const bool in = hub_mode_ >= 0 && hub_mode_ < kHubSearch
-                                ? category == hub_mode_
-                            : hub_mode_ == kHubSearch ? local_game
+                                    !prefs_.title_hidden(title.id) &&
+                                    (title.remote.empty() || file_exists(title.path)) &&
+                                    (title.is_rom() || category >= 0);
+            const bool in = hub_mode_ >= 0 && hub_mode_ < kHubSearch ? category == hub_mode_
+                            : hub_mode_ == kHubSearch                ? local_game
                             : hub_mode_ == kHubFavourites ? local_game && favourite_of(title.id)
-                            : hub_mode_ == kHubRecent ? local_game && played(title).sessions > 0
-                            : false;
+                            : hub_mode_ == kHubRecent     ? local_game && played(title).sessions > 0
+                                                          : false;
             if (in && (needle.empty() || folded(title.name).find(needle) != std::string::npos ||
                        folded(title.id).find(needle) != std::string::npos))
                 matches.push_back(&title);
         }
-        std::stable_sort(matches.begin(), matches.end(), [this](const Title *a, const Title *b)
-        {
-            if (hub_mode_ == kHubRecent && played(*a).last != played(*b).last)
-                return played(*a).last > played(*b).last;
-            return folded(a->name) < folded(b->name);
-        });
+        std::stable_sort(matches.begin(), matches.end(),
+                         [this](const Title *a, const Title *b)
+                         {
+                             if (hub_mode_ == kHubRecent && played(*a).last != played(*b).last)
+                                 return played(*a).last > played(*b).last;
+                             return folded(a->name) < folded(b->name);
+                         });
         hub_row_ = 0;
         for (const Title *title : matches)
         {
@@ -1551,7 +1634,6 @@ class Library final : public app::Concept
                 hub_row_ = static_cast<int>(hub_rows_.size());
             hub_rows_.push_back(title->id);
         }
-        hub_installed_ = orion::read_installed(context_.library.state_dir);
     }
 
     void open_hub(int mode, app::Feedback &feedback)
@@ -1562,6 +1644,8 @@ class Library final : public app::Concept
         hub_row_ = 0;
         query_.clear();
         rebuild_hub();
+        if (mode >= 0)
+            hub_installed_ = orion::read_installed(context_.library.state_dir);
         feedback.play(audio::Cue::select);
     }
 
@@ -1596,8 +1680,8 @@ class Library final : public app::Concept
             const int count = static_cast<int>(hub_rows_.size());
             if (count > 0 && (input.nav == Direction::up || input.nav == Direction::down))
             {
-                const int next = std::clamp(hub_row_ + (input.nav == Direction::down ? 1 : -1),
-                                            0, count - 1);
+                const int next =
+                    std::clamp(hub_row_ + (input.nav == Direction::down ? 1 : -1), 0, count - 1);
                 if (next != hub_row_)
                     feedback.play(audio::Cue::focus);
                 hub_row_ = next;
@@ -1606,7 +1690,12 @@ class Library final : public app::Concept
             if (title != nullptr)
             {
                 if (input.is_pressed(Action::confirm))
-                    queue_hub_launch(title->id, feedback);
+                {
+                    if (hub_mode_ == kHubSearch || !query_.empty())
+                        open_details(title->id, feedback);
+                    else
+                        queue_hub_launch(title->id, feedback);
+                }
                 else if (input.is_pressed(Action::west) || input.is_pressed(Action::menu) ||
                          input.nav == Direction::right)
                     open_details(title->id, feedback);
@@ -1618,23 +1707,34 @@ class Library final : public app::Concept
         const Direction nav = input.nav;
         if (hub_focus_ < 8)
         {
-            if (nav == Direction::left) next = std::max(0, hub_focus_ - 1);
-            if (nav == Direction::right) next = std::min(7, hub_focus_ + 1);
-            if (nav == Direction::down) next = 8 + hub_focus_;
-            if (nav == Direction::up) next = kHubSearchButton;
+            if (nav == Direction::left)
+                next = std::max(0, hub_focus_ - 1);
+            if (nav == Direction::right)
+                next = std::min(7, hub_focus_ + 1);
+            if (nav == Direction::down)
+                next = 8 + hub_focus_;
+            if (nav == Direction::up)
+                next = kHubSearchButton;
         }
         else if (hub_focus_ < 17)
         {
-            if (nav == Direction::left) next = std::max(8, hub_focus_ - 1);
-            if (nav == Direction::right) next = std::min(16, hub_focus_ + 1);
-            if (nav == Direction::up) next = std::min(7, hub_focus_ - 8);
-            if (nav == Direction::down) next = 17 + std::min(3, (hub_focus_ - 8) * 4 / 9);
+            if (nav == Direction::left)
+                next = std::max(8, hub_focus_ - 1);
+            if (nav == Direction::right)
+                next = std::min(16, hub_focus_ + 1);
+            if (nav == Direction::up)
+                next = std::min(7, hub_focus_ - 8);
+            if (nav == Direction::down)
+                next = 17 + std::min(3, (hub_focus_ - 8) * 4 / 9);
         }
         else if (hub_focus_ < kHubSearchButton)
         {
-            if (nav == Direction::left) next = std::max(17, hub_focus_ - 1);
-            if (nav == Direction::right) next = std::min(20, hub_focus_ + 1);
-            if (nav == Direction::up) next = 8 + (hub_focus_ - 17) * 2;
+            if (nav == Direction::left)
+                next = std::max(17, hub_focus_ - 1);
+            if (nav == Direction::right)
+                next = std::min(20, hub_focus_ + 1);
+            if (nav == Direction::up)
+                next = 8 + (hub_focus_ - 17) * 2;
         }
         else if (nav == Direction::down)
             next = 0;
@@ -1688,13 +1788,12 @@ class Library final : public app::Concept
         const float duration = context_.settings.reduced_motion ? 0.15f : 0.8f;
         const float progress = std::clamp(1.0f - hub_launch_time_ / duration, 0.0f, 1.0f);
         list.rounded_rect({0, 0, gfx::kVirtualWidth, gfx::kVirtualHeight}, 0, Color::rgb(0x03091d));
-        const float radius = context_.settings.reduced_motion ? 160.0f :
-            150.0f + tween::cubic_out(progress) * 50.0f;
+        const float radius =
+            context_.settings.reduced_motion ? 160.0f : 150.0f + tween::cubic_out(progress) * 50.0f;
         const Rect ring{960.0f - radius, 460.0f - radius, 2.0f * radius, 2.0f * radius};
         list.glow(ring, radius, 40, blue.with_alpha(0.48f));
         list.ring(960, 460, radius, 3, blue.with_alpha(0.25f));
-        list.arc(960, 460, radius, 6, -1.5707963f,
-                 -1.5707963f + 6.2831853f * progress, blue);
+        list.arc(960, 460, radius, 6, -1.5707963f, -1.5707963f + 6.2831853f * progress, blue);
         ui::text(list, fonts.display, "ORION", 960, 480, 72, Color::rgb(0xf2f6ff),
                  gfx::Align::center, 7);
         const std::string name = fonts.semibold.font->fit(
@@ -1721,6 +1820,10 @@ class Library final : public app::Concept
         const Color ink = Color::rgb(0xf2f6ff);
         const Color muted = Color::rgb(0xa7bbd7);
         const Color cyan = Color::rgb(0x39baff);
+        const ui::Button confirm =
+            context_.settings.swap_confirm ? ui::Button::circle : ui::Button::cross;
+        const ui::Button back =
+            context_.settings.swap_confirm ? ui::Button::cross : ui::Button::circle;
         ui::text(list, fonts.display, "ORION", 56, 68, 48, ink, gfx::Align::left, 5.0f);
         ui::text(list, fonts.semibold, "MEDIA CENTER", 59, 93, 17, cyan, gfx::Align::left, 5.0f);
         // Real drive values only. The same helper supplies internal and USB totals.
@@ -1729,70 +1832,120 @@ class Library final : public app::Concept
         {
             if (drive.space.capacity == 0 || x > 1440.0f)
                 continue;
-            const std::uint64_t used = drive.space.capacity -
-                std::min(drive.space.free, drive.space.capacity);
-            const std::string label = drive.kind == orion::DriveKind::console ? "Internal" :
-                drive.kind == orion::DriveKind::usb ? "USB " + std::to_string(drive.number + 1) :
-                "Extended " + std::to_string(drive.number + 1);
-            const std::string amount = orion::format_bytes(used) + " / " +
-                                       orion::format_bytes(drive.space.capacity);
+            const std::uint64_t used =
+                drive.space.capacity - std::min(drive.space.free, drive.space.capacity);
+            const std::string label = drive.kind == orion::DriveKind::console ? "Internal"
+                                      : drive.kind == orion::DriveKind::usb
+                                          ? "USB " + std::to_string(drive.number + 1)
+                                          : "Extended " + std::to_string(drive.number + 1);
+            const std::string amount =
+                orion::format_bytes(used) + " used / " + orion::format_bytes(drive.space.capacity);
+            const std::string free = orion::format_bytes(drive.space.free) + " free";
             ui::text(list, fonts.semibold, label.c_str(), x, 43, 18, muted);
             ui::text(list, fonts.regular, amount.c_str(), x, 66, 17, ink);
             list.rounded_rect({x, 77, 225, 5}, 2.5f, Color::rgb(0x233450));
-            list.rounded_rect({x, 77, 225.0f * static_cast<float>(
-                static_cast<double>(used) / static_cast<double>(drive.space.capacity)), 5},
+            list.rounded_rect(
+                {x, 77,
+                 225.0f * static_cast<float>(static_cast<double>(used) /
+                                             static_cast<double>(drive.space.capacity)),
+                 5},
                 2.5f, cyan);
+            ui::text(list, fonts.regular, free.c_str(), x, 105, 17, muted);
             x += 240.0f;
         }
-        const Rect search{1655, 30, 205, 55};
+        ui::text(list, fonts.semibold, hub_time_.c_str(), 1824, 58, 25, ink, gfx::Align::right);
+        const char *network = "";
+        switch (hub_network_)
+        {
+        case sys::NetworkStatus::wifi:
+            network = "Wi-Fi";
+            break;
+        case sys::NetworkStatus::online:
+            network = "Network online";
+            break;
+        case sys::NetworkStatus::connecting:
+            network = "Connecting";
+            break;
+        case sys::NetworkStatus::offline:
+            network = "Offline";
+            break;
+        case sys::NetworkStatus::unknown:
+            break;
+        }
+        ui::text(list, fonts.regular, network, 1824, 86, 18, muted, gfx::Align::right);
+        const Rect search{1500, 29, 180, 55};
         hub_panel(list, search, hub_mode_ == -1 && hub_focus_ == kHubSearchButton);
         ui::text(list, fonts.semibold, "Search", search.cx(), 65, 22, ink, gfx::Align::center);
 
         if (hub_mode_ == -1)
         {
-            ui::text(list, fonts.semibold, "Emulator Hub", 57, 510, 30, ink);
+            ui::text(list, fonts.display, "Emulator Hub", 96, 208, 54, ink);
+            constexpr std::uint32_t accents[] = {0x428dff, 0x6966ff, 0xa06bff, 0x36bbdc};
             for (int i = 0; i < 17; ++i)
             {
                 const int row = i < 8 ? 0 : 1;
                 const int col = i < 8 ? i : i - 8;
-                const float width = row == 0 ? 213.0f : 188.0f;
-                const Rect r{56.0f + col * (width + 14.0f), 530.0f + row * 125.0f,
-                             width, 108.0f};
+                const float width = row == 0 ? 203.0f : 179.0f;
+                const Rect r{96.0f + col * (width + 14.0f), 245.0f + row * 253.0f, width, 230.0f};
                 const HubTile &tile = kHubTiles[static_cast<std::size_t>(i)];
-                hub_panel(list, r, hub_focus_ == i);
-                const std::string name = fonts.semibold.font->fit(tile.label, 23, r.w - 24);
-                ui::text(list, fonts.semibold, name.c_str(), r.cx(), r.y + 52, 23, ink,
+                const Color accent = Color::rgb(accents[i % std::size(accents)]);
+                hub_panel(list, r, hub_focus_ == i, accent);
+                const Title *art = find_title(hub_art_[static_cast<std::size_t>(i)]);
+                if (art != nullptr && art->texture != 0)
+                {
+                    const float aspect =
+                        art->icon_width > 0 && art->icon_height > 0
+                            ? static_cast<float>(art->icon_width) / art->icon_height
+                            : 1.0f;
+                    const float width = std::min(r.w - 26, 112.0f * aspect);
+                    const float height = width / aspect;
+                    list.image(art->texture,
+                               {r.cx() - width / 2, r.y + 83 - height / 2, width, height},
+                               {0, 0, 1, 1}, ink, 9);
+                }
+                else
+                {
+                    list.arc(r.cx(), r.y + 92, 43, 2, 0.25f, 5.4f, accent.with_alpha(0.65f));
+                    list.arc(r.cx(), r.y + 92, 51, 1, 2.1f, 6.15f, accent.with_alpha(0.35f));
+                }
+                const float size =
+                    fonts.display.font->measure(tile.label, 26) <= r.w - 18 ? 26 : 21;
+                ui::text(list, fonts.display, tile.label, r.cx(), r.y + 168, size, ink,
                          gfx::Align::center);
-                const std::string count = tile.integrated || hub_counts_[i] > 0
-                    ? std::to_string(hub_counts_[i]) : "—";
-                ui::text(list, fonts.semibold, count.c_str(), r.x + r.w - 14, r.y + r.h - 13,
-                         18, cyan, gfx::Align::right);
+                const std::string count =
+                    tile.integrated || hub_counts_[i] > 0 ? std::to_string(hub_counts_[i]) : "—";
+                ui::text(list, fonts.semibold, count.c_str(), r.x + r.w - 14, r.y + r.h - 13, 18,
+                         cyan, gfx::Align::right);
             }
             constexpr const char *labels[] = {"Favourites", "Recently Played", "Manage Games",
-                                               "Game Settings"};
+                                              "Game Settings"};
             constexpr std::uint32_t colours[] = {0xc450ff, 0x339aff, 0x15dba8, 0xffa23f};
             for (int i = 0; i < 4; ++i)
             {
-                const Rect r{56.0f + i * 340.0f, 935, 326, 79};
+                const Rect r{96.0f + i * 436.0f, 803, 416, 93};
                 const Color accent = Color::rgb(colours[i]);
                 hub_panel(list, r, hub_focus_ == 17 + i, accent);
                 ui::text(list, fonts.semibold, labels[i], r.cx(), r.y + 46, 25, ink,
                          gfx::Align::center);
             }
-            ui::text(list, fonts.regular, "X Enter   △ Search   R3 Settings", 1860, 1043,
-                     20, muted, gfx::Align::right);
+            const ui::Hint hints[] = {{confirm, "Enter"},
+                                      {ui::Button::triangle, "Search"},
+                                      {ui::Button::right_stick, "Settings"}};
+            ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, std::size(hints), 1824, true,
+                           {.size = 32, .text_size = 22, .cy = 1004});
             return;
         }
 
-        const char *heading = hub_mode_ < kHubSearch ? kHubTiles[hub_mode_].label :
-            hub_mode_ == kHubSearch ? "Search all games" :
-            hub_mode_ == kHubFavourites ? "Favourites" : "Recently Played";
+        const char *heading = hub_mode_ < kHubSearch        ? kHubTiles[hub_mode_].label
+                              : hub_mode_ == kHubSearch     ? "Search all games"
+                              : hub_mode_ == kHubFavourites ? "Favourites"
+                                                            : "Recently Played";
         const float shown = context_.settings.reduced_motion ? 1.0f : tween::cubic_out(hub_open_);
         list.push_transform(1.0f, 0.0f, 0.0f, -680.0f * (1.0f - shown), 0.0f);
         hub_panel(list, {45, 137, 610, 831}, false);
         ui::text(list, fonts.display, heading, 67, 193, 34, ink);
-        const std::string summary = std::to_string(hub_rows_.size()) + " games" +
-            (query_.empty() ? "" : "  /  " + query_);
+        const std::string summary =
+            std::to_string(hub_rows_.size()) + " games" + (query_.empty() ? "" : "  /  " + query_);
         const std::string fitted = fonts.regular.font->fit(summary, 20, 555);
         ui::text(list, fonts.regular, fitted.c_str(), 68, 228, 20, muted);
         const int count = static_cast<int>(hub_rows_.size());
@@ -1809,8 +1962,9 @@ class Library final : public app::Concept
             const std::string name = fonts.semibold.font->fit(title->name, 23, 370);
             ui::text(list, fonts.semibold, name.c_str(), r.x + 67, r.y + 36, 23, ink);
             const std::string drive = orion::drive_of(title->path);
-            const char *location = drive.empty() ? "Unknown" :
-                drive == "/data" ? "Internal" : "External";
+            const char *location = drive.empty()      ? "Unknown"
+                                   : drive == "/data" ? "Internal"
+                                                      : "External";
             ui::text(list, fonts.regular, location, r.x + r.w - 12, r.y + 36, 17, muted,
                      gfx::Align::right);
         }
@@ -1822,54 +1976,92 @@ class Library final : public app::Concept
         }
         list.pop_transform();
 
+        const bool results = hub_mode_ == kHubSearch || !query_.empty();
         const Title *title = hub_title();
         if (title != nullptr)
         {
             const Rect art{699, 145, 1161, 440};
             hub_panel(list, art, false);
-            const std::uint32_t texture = title->sharp_texture != 0 ?
-                title->sharp_texture : title->texture;
+            const bool preview =
+                !context_.gameplay_preview_path.empty() &&
+                context_.gameplay_preview_path == context_.gameplay_preview_shown &&
+                context_.gameplay_preview_texture != 0;
+            const std::uint32_t artwork =
+                title->sharp_texture != 0 ? title->sharp_texture : title->texture;
+            const std::uint32_t texture = preview ? context_.gameplay_preview_texture : artwork;
+            const int w = title->sharp_texture != 0 ? title->sharp_width : title->icon_width;
+            const int h = title->sharp_texture != 0 ? title->sharp_height : title->icon_height;
+            const float artwork_aspect = w > 0 && h > 0 ? static_cast<float>(w) / h : 1.0f;
             if (texture != 0)
             {
-                const int w = title->sharp_texture != 0 ? title->sharp_width : title->icon_width;
-                const int h = title->sharp_texture != 0 ? title->sharp_height : title->icon_height;
-                const float aspect = w > 0 && h > 0 ? static_cast<float>(w) / h : 1.0f;
+                const float aspect = preview ? context_.gameplay_preview_aspect : artwork_aspect;
                 const float width = std::min(art.w - 20, (art.h - 20) * aspect);
                 const float height = width / aspect;
                 list.image(texture, {art.cx() - width / 2, art.cy() - height / 2, width, height},
                            {0, 0, 1, 1}, ink, 8);
             }
             else
-                ui::text(list, fonts.regular, "Artwork unavailable", art.cx(), art.cy(),
-                         26, muted, gfx::Align::center);
+                ui::text(list, fonts.regular, "Artwork unavailable", art.cx(), art.cy(), 26, muted,
+                         gfx::Align::center);
 
             hub_panel(list, {699, 610, 1161, 358}, false);
-            const std::string name = fonts.display.font->fit(title->name, 38, 1110);
+            const bool show_cover = preview && artwork != 0;
+            if (show_cover)
+            {
+                const float width = std::min(190.0f, 190.0f * artwork_aspect);
+                const float height = width / artwork_aspect;
+                list.image(artwork, {1737 - width / 2, 729 - height / 2, width, height},
+                           {0, 0, 1, 1}, ink, 8);
+            }
+            const float text_width = show_cover ? 890.0f : 1090.0f;
+            const std::string name = fonts.display.font->fit(title->name, 38, text_width);
             ui::text(list, fonts.display, name.c_str(), 726, 665, 38, ink);
-            const std::string platform = title->is_rom() ? library::short_system_name(title->system) :
-                library::platform_name(title->platform);
+            const std::string platform = title->is_rom() ? library::short_system_name(title->system)
+                                                         : library::platform_name(title->platform);
             const std::string meta = platform + "  /  " + title->id;
             ui::text(list, fonts.regular, meta.c_str(), 728, 706, 22, muted);
-            ui::text(list, fonts.regular, "Description unavailable", 728, 751, 24, muted);
+            const std::string description =
+                title->description.empty()
+                    ? tr("Unavailable")
+                    : fonts.regular.font->fit(title->description, 24, text_width);
+            ui::text(list, fonts.regular, description.c_str(), 728, 751, 24, muted);
             const std::string drive = orion::drive_name(orion::drive_of(title->path));
-            const std::string location = "Location: " + (drive.empty() ? std::string("Unknown") : drive);
+            const std::string location =
+                "Location: " + (drive.empty() ? std::string("Unknown") : drive);
             ui::text(list, fonts.regular, location.c_str(), 728, 798, 23, ink);
             int dlc = 0;
             const std::string prefix = title->id + "/";
             for (const std::string &entry : hub_installed_.addcont)
                 if (entry.compare(0, prefix.size(), prefix) == 0)
                     ++dlc;
-            const std::string installed = "DLC: " + (title->is_rom() || !hub_installed_.addcont_known
-                ? std::string("Unknown") : std::to_string(dlc) + " reported");
+            const std::string installed =
+                "DLC: " + (title->is_rom() || !hub_installed_.addcont_known
+                               ? std::string("Unknown")
+                               : std::to_string(dlc) + " reported");
             ui::text(list, fonts.regular, installed.c_str(), 728, 840, 23, ink);
-            ui::text(list, fonts.regular, "Installed update: Unknown", 1175, 840, 23, ink);
+            const auto version = hub_installed_.versions.find(title->id);
+            const std::string installed_version =
+                tr("Installed version") + ": " +
+                (version == hub_installed_.versions.end() ? tr("Unknown") : version->second);
+            ui::text(list, fonts.regular, installed_version.c_str(), 1175, 840, 23, ink);
             hub_panel(list, {728, 876, 300, 64}, false);
-            ui::text(list, fonts.semibold, "X Play Game", 878, 916, 24, ink, gfx::Align::center);
-            ui::text(list, fonts.regular, "□ Details   •   Cheats / patches not integrated",
-                     1050, 916, 21, muted);
+            ui::draw_button(list, fonts, ui::GlyphStyle::dark(), confirm, 782, 907, 28);
+            const auto *emulator = context_.library.emulator.app_of(*title);
+            const char *action = results                                          ? "Game Details"
+                                 : emulator != nullptr && !emulator->starts_games ? "Open Emulator"
+                                                                                  : "Play Game";
+            ui::text(list, fonts.semibold, action, 897, 916, 24, ink, gfx::Align::center);
+            const std::string size =
+                hub_title_bytes_ > 0 ? orion::format_bytes(hub_title_bytes_) : "Unknown";
+            const std::string size_label = "Size: " + size;
+            ui::text(list, fonts.regular, size_label.c_str(), 1050, 916, 21, muted);
         }
-        ui::text(list, fonts.regular, "X Play   ○ Back   △ Search   □ Details", 1860, 1043,
-                 22, muted, gfx::Align::right);
+        const ui::Hint hints[] = {{confirm, results ? "Details" : "Play"},
+                                  {back, "Back"},
+                                  {ui::Button::triangle, "Search"},
+                                  {ui::Button::square, "Details"}};
+        ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, results ? 3 : 4, 1824, true,
+                       {.size = 32, .text_size = 22, .cy = 1004});
     }
 
     // ---- styling ----
@@ -4953,7 +5145,7 @@ class Library final : public app::Concept
     // Continue: the newest state as the one RetroArch loads by itself at the
     // start (<stem>.state.auto, written where it stays), and a config for
     // this start only that turns that loading on (put in place by the helper).
-    bool prepare_continue(const library::Player &player, std::string *request)
+    bool prepare_continue(const library::Player &player)
     {
         const std::string folder = retroarch_folder(player, "savestates");
         const std::string stem = orion::retroarch_stem(player.rom);
@@ -4969,8 +5161,25 @@ class Library final : public app::Concept
                 !save::write_atomic(automatic, bytes).empty())
                 return false;
         }
+        return true;
+    }
+
+    bool stage_retroarch_config(const library::Player &player, bool continuing,
+                                std::string *request)
+    {
+        std::string config;
+        if (continuing)
+            config = "savestate_auto_load = \"true\"\n";
+        if (prefs_.retroarch_shortcuts)
+        {
+            // RetroArch's input_combo_type: L3+R3 opens the menu. The
+            // four-button quit combo avoids dropping out while using L/R.
+            config += "input_menu_toggle_gamepad_combo = \"2\"\n"
+                      "input_quit_gamepad_combo = \"3\"\n"
+                      "config_save_on_exit = \"false\"\n";
+        }
         const std::string staged = context_.library.state_dir + "/retroarch-continue.cfg";
-        if (!write_shared(staged, "savestate_auto_load = \"true\"\n"))
+        if (!write_shared(staged, config))
             return false;
         *request += "@install " + staged + "\t" + player.app->root + "/orion-continue.cfg\n";
         return true;
@@ -5553,8 +5762,8 @@ class Library final : public app::Concept
                                    details_.is_open() || typing_ != Typing::none))
             return;
         std::string want;
-        const Title *current = hub_mode_ == -2 ? (view_.empty() ? nullptr : &focused()) :
-                                                hub_title();
+        const Title *current =
+            hub_mode_ == -2 ? (view_.empty() ? nullptr : &focused()) : hub_title();
         if (prefs_.title_music && current != nullptr && !setup_.is_open() && !previewing())
         {
             const Title &title = *current;
@@ -6773,8 +6982,8 @@ class Library final : public app::Concept
                 items.push_back(item);
             }
             menu_.set_items(std::move(items));
-            menu_.open(hub_mode_ == -2 ? grid_.cell_rect(grid_.focus()) :
-                       Rect{728, 876, 300, 64}, feedback);
+            menu_.open(hub_mode_ == -2 ? grid_.cell_rect(grid_.focus()) : Rect{728, 876, 300, 64},
+                       feedback);
             show_note(true,
                       trf("Which emulator for {0}? ORION remembers; Options, Play with… changes it",
                           {title->name}));
@@ -7354,6 +7563,8 @@ class Library final : public app::Concept
         const std::string staged_test_run = dir + "/retroarch-test-run.txt";
         const bool ps5sx2 = app != nullptr && app->key == "ps5sx2";
         const std::string staged_note = dir + "/ps5sx2-launch.txt";
+        const bool xpsemu = app != nullptr && app->key == "xpsemu";
+        const std::string staged_xbox = dir + "/xpsemu-launch.txt";
         // Unique to this start: the helper tells its files from a later start's.
         const std::string token = std::to_string(std::time(nullptr)) + "-" +
                                   std::to_string(sys::monotonic_us() % 1000000);
@@ -7361,15 +7572,20 @@ class Library final : public app::Concept
         if (retroarch)
             request = launcher + "\n@install " + staged_args + "\t" + args + "\n@install " +
                       staged_test_run + "\t" + test_run + "\n";
-        else if (app != nullptr && (app->key == "porpoise" || app->key == "ecam" ||
-                                    app->key == "psswanstation" || app->key == "eden"))
+        else if (app != nullptr &&
+                 (app->key == "porpoise" || app->key == "ecam" || app->key == "psswanstation" ||
+                  app->key == "swanstationps5" || app->key == "eden" ||
+                  app->key == "eglantineps5" || app->key == "megastation"))
             // These start a game from their command line, as their own home-screen
             // tiles do, and close when it ends, so ORION comes back.
             request = launcher + "\n" +
                       library::porpoise_arguments(launcher, player.rom, prefs_.return_on_close);
-        else if (app != nullptr && app->key == "ps5x360")
+        else if (app != nullptr && (app->key == "ps5x360" || app->key == "genesisplusgx"))
             // The game is its first argument, as a file it can open.
             request = launcher + "\n" + library::game_arguments(player.rom);
+        else if (xpsemu)
+            // XPSemu reads and removes its dashboard's one-shot launch file.
+            request = launcher + "\n@install " + staged_xbox + "\t/data/xpsemu/launch.txt\n";
         else if (ps5sx2)
             // The note PS5SX2's disc helper leaves it, written by the helper:
             // /data/PCSX2 is out of ORION's reach.
@@ -7387,6 +7603,7 @@ class Library final : public app::Concept
         const std::string &self_path = context_.library.self_path;
         if (!self_path.empty())
             request += "@record " + title->id + "\t" + self_path + "/play-log.txt\n";
+        const bool retroarch_config = retroarch && (continuing || prefs_.retroarch_shortcuts);
         if (title->is_rom() && app == nullptr)
             why = tr("the emulator for it is not installed (Settings, Emulators: Scan)");
         else if (retroarch && core.empty())
@@ -7397,14 +7614,23 @@ class Library final : public app::Concept
             why = tr("its path is longer than RetroArch reads");
         else if (title->is_rom() && player.rom.size() > kMaxRequestPath)
             why = tr("its path is too long");
-        else if (retroarch && !write_shared(staged_args, library::retroarch_args(
-                                                             core, player.rom, token,
-                                                             continuing ? kContinueConfig : "")))
+        else if (retroarch &&
+                 !write_shared(staged_args,
+                               library::retroarch_args(core, player.rom, token,
+                                                       retroarch_config ? kContinueConfig : "",
+                                                       !soft_patches_enabled(title->id))))
             why = trf("could not write {0}", {staged_args});
-        else if (continuing && !prepare_continue(player, &request))
+        else if (continuing && !prepare_continue(player))
             why = tr("its last save state could not be made ready");
+        else if (retroarch_config && !stage_retroarch_config(player, continuing, &request))
+            why = trf("could not write {0}", {kContinueConfig});
         else if (retroarch && !write_shared(staged_test_run, "ORION " + token + "\n"))
             why = trf("could not write {0}", {staged_test_run});
+        else if (xpsemu && (player.rom.empty() || player.rom.front() != '/' ||
+                            player.rom.find_first_of("\r\n") != std::string::npos))
+            why = tr("its path cannot be passed to XPSemu");
+        else if (xpsemu && !write_shared(staged_xbox, player.rom + "\n"))
+            why = trf("could not write {0}", {staged_xbox});
         else if (ps5sx2 && !write_shared(staged_note, library::ps5sx2_launch_note(player.rom)))
             why = trf("could not write {0}", {staged_note});
         else
@@ -7598,6 +7824,12 @@ class Library final : public app::Concept
                 if (title != nullptr)
                     want(static_cast<int>(title - titles().data()));
             }
+        }
+        else
+        {
+            for (const std::string &id : hub_art_)
+                if (const Title *title = find_title(id))
+                    want(static_cast<int>(title - titles().data()));
         }
         if (asked)
             art_sweep_ = std::max(art_sweep_, 2);
@@ -8438,9 +8670,11 @@ class Library final : public app::Concept
 
     const Title *find_title(const std::string &id) const
     {
+        if (id.empty())
+            return nullptr;
         for (const Title &title : titles())
         {
-            if (!id.empty() && title.id == id)
+            if (title.id == id)
                 return &title;
         }
         return nullptr;
@@ -8609,6 +8843,29 @@ class Library final : public app::Concept
             settings_.refresh(look_, prefs_);
     }
 
+    bool soft_patches_enabled(const std::string &id) const
+    {
+        const auto &disabled = prefs_.soft_patches_disabled;
+        return std::find(disabled.begin(), disabled.end(), id) == disabled.end();
+    }
+
+    bool has_local_soft_patch(const Title &title) const
+    {
+        if (!title.is_rom() || player_of(title).key.rfind("retroarch:", 0) != 0)
+            return false;
+        const auto dot = title.path.rfind('.');
+        if (dot == std::string::npos || dot < title.path.rfind('/'))
+            return false;
+        const std::string stem = title.path.substr(0, dot);
+        for (const char *ext : {".ips", ".bps", ".ups"})
+        {
+            struct stat info = {};
+            if (::stat((stem + ext).c_str(), &info) == 0 && S_ISREG(info.st_mode))
+                return true;
+        }
+        return false;
+    }
+
     // ---- details ----
 
     // A title's page (orion/title_details.hpp): what it is, where it lives,
@@ -8623,10 +8880,8 @@ class Library final : public app::Concept
         facts.name = title->name;
         facts.platform = title->is_rom() ? library::short_system_name(title->system)
                                          : library::platform_name(title->platform);
-        // Descriptions and active patch versions are not in the metadata ORION
-        // currently reads. Keep those fields explicit rather than presenting
-        // the base contentVersion as an installed update.
-        facts.description = tr("Unavailable");
+        // Keep the installed patch version independent of the base version.
+        facts.description = title->description.empty() ? tr("Unavailable") : title->description;
         facts.update_version = tr("Unknown");
         if (title->is_rom())
         {
@@ -8643,8 +8898,12 @@ class Library final : public app::Concept
             facts.version = title->version;
             if (!title->id.empty())
             {
-                const orion::Installed installed = orion::read_installed(context_.library.state_dir);
+                const orion::Installed installed =
+                    orion::read_installed(context_.library.state_dir);
                 facts.dlc_known = installed.addcont_known;
+                if (const auto version = installed.versions.find(title->id);
+                    version != installed.versions.end())
+                    facts.installed_version = version->second;
                 const std::string prefix = title->id + "/";
                 for (const std::string &entry : installed.addcont)
                 {
@@ -8672,6 +8931,20 @@ class Library final : public app::Concept
         if (title->added > 0)
             facts.added = orion::ago_text(title->added, now);
         facts.favourite = favourite_of(title->id);
+        const auto player = title->is_rom() ? player_of(*title) : library::Player();
+        details_psp_disc_.clear();
+        details_psp_root_.clear();
+        if (player.app != nullptr && player.app->key == "psp5")
+        {
+            details_psp_root_ = player.app->root;
+            details_psp_disc_ = library::psp5_cheat_disc_id(title->path, details_psp_root_);
+            facts.has_psp5_cheats = !details_psp_disc_.empty();
+            facts.psp5_cheats_enabled =
+                facts.has_psp5_cheats &&
+                library::psp5_cheats_enabled(details_psp_root_, details_psp_disc_);
+        }
+        facts.has_soft_patch = has_local_soft_patch(*title);
+        facts.soft_patches_enabled = soft_patches_enabled(title->id);
         facts.texture = title->sharp_texture != 0 ? title->sharp_texture : title->texture;
         const int w = title->sharp_texture != 0 ? title->sharp_width : title->icon_width;
         const int h = title->sharp_texture != 0 ? title->sharp_height : title->icon_height;
@@ -8694,6 +8967,42 @@ class Library final : public app::Concept
             toggle_favourite(details_id_, feedback);
             details_.set_favourite(favourite_of(details_id_));
             break;
+        case orion::TitleDetails::Choice::soft_patch:
+        {
+            auto &disabled = prefs_.soft_patches_disabled;
+            const bool was_enabled = soft_patches_enabled(details_id_);
+            if (was_enabled)
+                disabled.push_back(details_id_);
+            else
+                std::erase(disabled, details_id_);
+            if (orion::save_prefs(context_.library.state_dir, prefs_))
+            {
+                details_.set_soft_patches_enabled(!was_enabled);
+                feedback.play(audio::Cue::saved);
+            }
+            else
+            {
+                if (was_enabled)
+                    disabled.pop_back();
+                else
+                    disabled.push_back(details_id_);
+                feedback.play(audio::Cue::error);
+            }
+            break;
+        }
+        case orion::TitleDetails::Choice::psp_cheats:
+        {
+            const bool enabled =
+                !library::psp5_cheats_enabled(details_psp_root_, details_psp_disc_);
+            if (library::set_psp5_cheats(details_psp_root_, details_psp_disc_, enabled))
+            {
+                details_.set_psp5_cheats_enabled(enabled);
+                feedback.play(audio::Cue::saved);
+            }
+            else
+                feedback.play(audio::Cue::error);
+            break;
+        }
         case orion::TitleDetails::Choice::closed:
         case orion::TitleDetails::Choice::none:
             break;
@@ -10606,7 +10915,14 @@ class Library final : public app::Concept
     int hub_focus_ = 0;
     int hub_row_ = 0;
     float hub_open_ = 1.0f;
+    std::string gameplay_focus_;
+    float gameplay_dwell_ = 0.0f;
+    std::string hub_time_;
+    sys::NetworkStatus hub_network_ = sys::NetworkStatus::unknown;
+    float next_network_check_ = 0.0f;
+    std::uint64_t hub_title_bytes_ = 0;
     std::array<int, 17> hub_counts_{};
+    std::array<std::string, 17> hub_art_{};
     std::vector<std::string> hub_rows_;
     std::vector<orion::Drive> hub_drives_;
     orion::Installed hub_installed_;
@@ -10877,6 +11193,8 @@ class Library final : public app::Concept
     std::time_t apps_time_ = 0;     // when the payload's list of installed apps was
     float last_dt_ = 0.0f;
     std::string details_id_; // the title it shows
+    std::string details_psp_disc_;
+    std::string details_psp_root_;
     std::string info_title_; // a message waiting to be shown
     std::string info_body_;
 };
