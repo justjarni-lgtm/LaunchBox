@@ -47,6 +47,7 @@
 #include "orion/console_share.hpp"
 #include "orion/drives.hpp"
 #include "orion/title_details.hpp"
+#include "orion/packages.hpp"
 #include "orion/updates.hpp"
 #include "orion/weather.hpp"
 #include "orion/activity_panel.hpp"
@@ -8116,6 +8117,13 @@ class Library final : public app::Concept
         details_id_ = id;
         orion::TitleFacts facts;
         facts.name = title->name;
+        facts.platform = title->is_rom() ? library::short_system_name(title->system)
+                                         : library::platform_name(title->platform);
+        // Descriptions and active patch versions are not in the metadata ORION
+        // currently reads. Keep those fields explicit rather than presenting
+        // the base contentVersion as an installed update.
+        facts.description = tr("Unavailable");
+        facts.update_version = tr("Unknown");
         if (title->is_rom())
         {
             const std::size_t slash = title->path.rfind('/');
@@ -8129,6 +8137,17 @@ class Library final : public app::Concept
         {
             facts.id = title->id;
             facts.version = title->version;
+            if (!title->id.empty())
+            {
+                const orion::Installed installed = orion::read_installed(context_.library.state_dir);
+                facts.dlc_known = installed.addcont_known;
+                const std::string prefix = title->id + "/";
+                for (const std::string &entry : installed.addcont)
+                {
+                    if (entry.compare(0, prefix.size(), prefix) == 0)
+                        facts.dlc.push_back(entry.substr(prefix.size()));
+                }
+            }
             facts.kind = tr(shelf_name(library::shelf_of(*title)));
             facts.plays_with = library::platform_name(title->platform);
             facts.kept_as = title->source == library::Source::image       ? tr("Image")
