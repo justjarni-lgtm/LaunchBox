@@ -59,6 +59,7 @@ struct Installed
 {
     std::map<std::string, std::string> apps; // title ID -> content ID
     std::set<std::string> addcont;           // "<title ID>/<label>"
+    bool addcont_known = false;              // false when the helper has not supplied addcont.txt
 };
 Installed read_installed(const std::string &state_dir);
 
