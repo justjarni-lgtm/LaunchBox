@@ -89,6 +89,7 @@ TEST(Packages, AreMatchedAgainstWhatIsInstalled)
     hui::save::write_atomic(apps + "/addcont.txt", "PPSA08560\tFULLGAMEUNLOCK00\n");
     const hui::orion::Installed installed = hui::orion::read_installed(dir);
     EXPECT_EQ(installed.apps.at("CUSA00495"), "EP9000-CUSA00495_00-BEYONDTWOSOULS00");
+    EXPECT_TRUE(installed.addcont_known);
 
     const auto state = [&](std::string_view content)
     {
@@ -116,6 +117,10 @@ TEST(Packages, AreMatchedAgainstWhatIsInstalled)
     hui::orion::mark_installed(game, &now);
     EXPECT_EQ(hui::orion::package_state(game, now), PackageState::installed);
     EXPECT_TRUE(now.addcont.count("PPSA99999/0000000000000000") == 0);
+
+    // Missing inventory is unknown, not proof that the game has no DLC.
+    hui::save::remove_file(apps + "/addcont.txt");
+    EXPECT_FALSE(hui::orion::read_installed(dir).addcont_known);
 }
 
 } // namespace
