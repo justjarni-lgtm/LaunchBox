@@ -137,6 +137,7 @@ Installed read_installed(const std::string &state_dir)
     text.clear();
     if (save::read_file(apps + "/addcont.txt", &text, 256u << 10))
     {
+        installed.addcont_known = true;
         for (std::size_t start = 0; start < text.size();)
         {
             std::size_t end = text.find('\n', start);
