@@ -62,12 +62,28 @@ std::vector<ui::DetailItem> title_detail_rows(const TitleFacts &facts, const std
         if (!value.empty())
             items.push_back(row(tr(label), value, tag));
     };
-    items.push_back(header(tr("About")));
+    items.push_back(header(tr("Game information")));
+    add(i18n::marked("Description"), facts.description.empty() ? tr("Unavailable") : facts.description);
+    add(i18n::marked("Platform"), facts.platform);
     add(i18n::marked("Title ID"), facts.id);
     add(i18n::marked("File"), facts.file);
-    add(i18n::marked("Version"), facts.version);
+    add(i18n::marked("Base version"), facts.version);
     add(i18n::marked("Kind"), facts.kind);
     add(i18n::marked("Plays with"), facts.plays_with);
+    items.push_back(header(tr("DLC")));
+    if (!facts.dlc_known)
+        items.push_back(row(tr("Installed DLC"), tr("Unknown")));
+    else if (facts.dlc.empty())
+        items.push_back(row(tr("Installed DLC"), tr("None reported")));
+    else
+        for (const std::string &label : facts.dlc)
+            items.push_back(row(tr("Installed"), label));
+    items.push_back(header(tr("Updates")));
+    add(i18n::marked("Installed update version"),
+        facts.update_version.empty() ? tr("Unknown") : facts.update_version);
+    items.push_back(header(tr("Media")));
+    items.push_back(row(tr("Artwork"), facts.texture != 0 ? tr("Available") : tr("Unavailable")));
+    items.push_back(row(tr("Gameplay / trailer preview"), tr("Not available yet")));
     items.push_back(header(tr("Where it is")));
     add(i18n::marked("Kept as"), facts.kept_as);
     add(i18n::marked("Drive"), facts.drive);
