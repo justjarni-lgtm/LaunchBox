@@ -81,8 +81,9 @@ TEST(Packages, AreMatchedAgainstWhatIsInstalled)
     ASSERT_TRUE(hui::save::ensure_directory(apps + "/PPSA08560"));
     ASSERT_TRUE(hui::save::ensure_directory(apps + "/CUSA00495"));
     hui::save::write_atomic(apps + "/index.txt", "PPSA08560\nCUSA00495\n");
-    hui::save::write_atomic(apps + "/PPSA08560/param.json",
-                            R"({"contentId": "UP0000-PPSA08560_00-0000000000000000"})");
+    hui::save::write_atomic(
+        apps + "/PPSA08560/param.json",
+        R"({"titleId":"PPSA08560","contentVersion":"01.003.000","contentId":"UP0000-PPSA08560_00-0000000000000000"})");
     hui::save::write_atomic(
         apps + "/CUSA00495/param.sfo",
         std::string("\0PSF CONTENT_ID\0EP9000-CUSA00495_00-BEYONDTWOSOULS00\0", 52));
@@ -90,6 +91,8 @@ TEST(Packages, AreMatchedAgainstWhatIsInstalled)
     const hui::orion::Installed installed = hui::orion::read_installed(dir);
     EXPECT_EQ(installed.apps.at("CUSA00495"), "EP9000-CUSA00495_00-BEYONDTWOSOULS00");
     EXPECT_TRUE(installed.addcont_known);
+    EXPECT_EQ(installed.versions.at("PPSA08560"), "01.003.000");
+    EXPECT_EQ(installed.versions.count("CUSA00495"), 0u);
 
     const auto state = [&](std::string_view content)
     {

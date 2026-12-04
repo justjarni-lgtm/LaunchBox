@@ -57,9 +57,10 @@ bool read_ps5_header(std::string_view header, PackageId *id);
 // the add-ons installed (<state>/system-apps/addcont.txt).
 struct Installed
 {
-    std::map<std::string, std::string> apps; // title ID -> content ID
-    std::set<std::string> addcont;           // "<title ID>/<label>"
-    bool addcont_known = false;              // false when the helper has not supplied addcont.txt
+    std::map<std::string, std::string> versions; // reported by registered title metadata
+    std::map<std::string, std::string> apps;     // title ID -> content ID
+    std::set<std::string> addcont;               // "<title ID>/<label>"
+    bool addcont_known = false; // false when the helper has not supplied addcont.txt
 };
 Installed read_installed(const std::string &state_dir);
 

@@ -95,6 +95,7 @@ std::vector<ui::DetailItem> title_detail_rows(const TitleFacts &facts, const std
         for (const std::string &label : facts.dlc)
             items.push_back(row(tr("Installed"), label));
     items.push_back(header(tr("Updates")));
+    add(i18n::marked("Installed version"), facts.installed_version);
     add(i18n::marked("Installed update version"),
         facts.update_version.empty() ? tr("Unknown") : facts.update_version);
     items.push_back(header(tr("Media")));

@@ -205,7 +205,7 @@ class Shell
     // may_move: an animated GIF or WebP plays (the player's own background);
     // otherwise its first frame is the picture.
     void load_picture(PictureLoad &load, const std::string &path, int version, int size,
-                      bool may_move);
+                      bool may_move, bool gameplay_clip = false);
     static bool stream_frames(PictureLoad &load, const std::string &bytes,
                               const library::AnimationPlan &plan, const std::string &wanted,
                               bool bounded);
@@ -242,6 +242,7 @@ class Shell
     // The pictures Context::backdrop_path and wallpaper_path name.
     PictureLoad backdrop_;
     PictureLoad wallpaper_;
+    PictureLoad gameplay_preview_;
 };
 
 } // namespace hui::app

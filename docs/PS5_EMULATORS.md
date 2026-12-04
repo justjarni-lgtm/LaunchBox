@@ -82,12 +82,15 @@ game folders and direct launch need a separate integration.
 | PS5SX2 | `PPSA99203` | Scanning and launch handoff |
 | SwanStationPS5 | `PPSA98510` | Scanning and launch handoff |
 | PS5SX3 | `PPSA99303` | Detection only |
-| Porpoise | `PPSA99764` | Scanning and launch handoff |
+| Porpoise | `PPSA99764` | Wii and GameCube scanning and launch handoff |
+| Porpoise2 | `PPSA99765` | GameCube detection |
 | Genesis Plus GX PS5 | `PPSA99921` | Scanning and launch handoff |
 | MegaStation | `PPSA98645` | Scanning and launch handoff |
 | XPSemu | `PPSA97358` | Single-file scanning and launch handoff |
-| EglantinePS5 | `PPSA98515` | Scanning and launch handoff |
+| EglantinePS5 / Eglantine2PS5 | `PPSA98515` | Shared title ID, Switch and Switch 2 scanning and launch handoff |
 | PS5-ECAM | `PPSA99360` | Scanning and launch handoff |
+| PS5-ECAM2 | `PPSA99361` | Nintendo 3DS detection |
+| PSFlyCast | `PPSA99247` | Dreamcast detection |
 
 Existing integrations for PSwanStation and PS5X360 retain their separate release
 IDs and launch paths.
@@ -133,7 +136,7 @@ keys with ORION.
   for the systems supported by the port.
 - [PSP5](https://github.com/tsuramatsu1/psp5/blob/HEAD/src/PS5Main.cpp)
   currently opens its own library. Its PS5 entry point does not consume
-  a ROM argument. For a PBP with a valid DISC_ID and an existing compatible
+  a ROM argument. For a PBP or uncompressed ISO with a valid DISC_ID and an existing compatible
   CWCheat file, ORION can edit PSP5's per-disc cheat switch.
 - In Settings → System, **RetroArch controller shortcuts** adds L3 + R3
   for the menu and L1 + R1 + Start + Select to quit to the options for that
@@ -143,9 +146,38 @@ keys with ORION.
 
 These launch and configuration interfaces were checked against upstream source.
 Console execution and library formats beyond the listed ones still need testing.
-PS5SX3 and Trinity 360 still need a verified game handoff. In-game controls in
-other titles belong to those titles. The PS button's Close Game remains the
-system-wide way to end a title and use ORION's return helper.
+PS5SX3 and Trinity 360 still need a verified game handoff.
+
+| Emulator | In-game shortcut provided by the emulator |
+| --- | --- |
+| [PS5SX2](https://github.com/Swordpdf/PS5SX2#controls) | Hold L1 + R1 and click the touchpad to return to the emulator shelf. |
+| [SwanStationPS5](https://github.com/darkxex/SwanStationPS5#controls) | Hold L3 + R3 for one second to open the game menu, using the default binding. |
+| [Genesis Plus GX PS5](https://github.com/MisterTemaki/genplusgxPS5) | Press L3 + R3 to open the emulator menu. |
+| [MegaStation](https://github.com/JJBurtenshaw/MegaStation-PS5) | Choose Touchpad + R3, L3 + R3, or Options + Touchpad in the emulator's controls settings to open the game menu. |
+| [EglantinePS5](https://github.com/heydemoura/EglantinePS5/blob/HEAD/docs/FORWARDER.md) | Press Touchpad + L1 to leave the game. A forwarded session launched with `--exit-after-game` closes the emulator. |
+
+The PS button's Close Game action can use ORION's return helper across titles
+when the return setting is enabled.
+
+## Gameplay previews
+
+Copy a short animated WebP or GIF to `/data/orion/videos/` using FTP or a
+file manager. Name it with the game's title ID (for example
+`PPSA90101.webp`) or its displayed title. To use a hosted clip, create a
+matching `.url` text file with one direct HTTPS URL. Local clips take
+priority. ORION plays the clip muted after focus settles and goes back to
+artwork on focus changes, when playback is unavailable, or with reduced
+motion enabled.
+
+For an MP4 or other source, make a short preview with FFmpeg first:
+
+```sh
+ffmpeg -i input.mp4 -t 6 -vf 'fps=10,scale=400:-2' -an -c:v libwebp_anim -loop 0 PPSA90101.webp
+```
+
+Keep encoded clips under 8 MiB and decoded frames within 24 MiB. This
+import path uses ORION's animated-image decoder. The host renderer can
+verify GIF previews. The PS5 build also has the WebP demuxer.
 
 ## Native recompilations
 

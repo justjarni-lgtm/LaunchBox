@@ -89,6 +89,11 @@ bool http_get(const std::string &url, std::size_t limit, std::string *body, std:
     return false;
 }
 
+bool http_preview(const std::string &, std::size_t, std::string *, const std::atomic<bool> &)
+{
+    return false;
+}
+
 bool http_get(const std::string &url, const std::vector<std::string> &headers, std::size_t limit,
               std::string *body, std::string *error)
 {

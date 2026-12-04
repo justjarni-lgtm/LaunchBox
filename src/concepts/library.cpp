@@ -1070,6 +1070,8 @@ class Library final : public app::Concept
     void enter() override
     {
         age_ = 0.0f;
+        gameplay_focus_.clear();
+        gameplay_dwell_ = 0.0f;
         grid_.enter();
     }
 
@@ -1215,6 +1217,7 @@ class Library final : public app::Concept
         else
             update_browse(input, feedback);
         hub_open_ = std::min(1.0f, hub_open_ + dt * 4.5f);
+        update_gameplay_preview(dt);
         if (hub_mode_ >= 0)
         {
             const Title *title = hub_title();
@@ -1490,7 +1493,7 @@ class Library final : public app::Concept
         {"PS2", "Sony - PlayStation 2", true},
         {"PS1", "Sony - PlayStation", true},
         {"PSP", "Sony - PlayStation Portable", true},
-        {"Xbox", "Microsoft - Xbox", true},
+        {"Original Xbox", "Microsoft - Xbox", true},
         {"Xbox 360", "Microsoft - Xbox 360", true},
         {"Switch", "Nintendo - Switch", true},
         {"Switch 2", "Nintendo - Switch 2", true},
@@ -1537,6 +1540,51 @@ class Library final : public app::Concept
         return hub_row_ >= 0 && hub_row_ < static_cast<int>(hub_rows_.size())
                    ? find_title(hub_rows_[static_cast<std::size_t>(hub_row_)])
                    : nullptr;
+    }
+
+    void update_gameplay_preview(float dt)
+    {
+        const Title *title = hub_mode_ >= 0 && !context_.settings.reduced_motion &&
+                                     !settings_.is_open() && !details_.is_open() &&
+                                     !setup_.is_open() && typing_ == Typing::none &&
+                                     hub_launch_id_.empty() && launch_pending_ <= 0.0f
+                                 ? hub_title()
+                                 : nullptr;
+        const std::string id = title != nullptr ? title->id : std::string();
+        if (gameplay_focus_ != id)
+        {
+            gameplay_focus_ = id;
+            gameplay_dwell_ = 0.0f;
+            context_.gameplay_preview_path.clear();
+        }
+        if (title == nullptr || context_.library.state_dir.empty() || gameplay_dwell_ >= 0.6f)
+            return;
+        gameplay_dwell_ += dt;
+        if (gameplay_dwell_ < 0.6f)
+            return;
+        const std::string root = context_.library.state_dir + "/videos/";
+        // Search every local clip first, then user-configured HTTPS sources.
+        for (const bool remote : {false, true})
+        {
+            for (const std::string *stem : {&title->id, &title->name, &title->own_name})
+            {
+                if (stem->empty() || *stem == "." || *stem == ".." ||
+                    stem->find_first_of("/\\\r\n") != std::string::npos)
+                    continue;
+                for (const char *ext : {".webp", ".gif", ".url"})
+                {
+                    if (remote != (std::string_view(ext) == ".url"))
+                        continue;
+                    const std::string path = root + *stem + ext;
+                    struct stat info = {};
+                    if (::stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode))
+                    {
+                        context_.gameplay_preview_path = path;
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     void rebuild_hub()
@@ -1934,13 +1982,19 @@ class Library final : public app::Concept
         {
             const Rect art{699, 145, 1161, 440};
             hub_panel(list, art, false);
+            const bool preview =
+                !context_.gameplay_preview_path.empty() &&
+                context_.gameplay_preview_path == context_.gameplay_preview_shown &&
+                context_.gameplay_preview_texture != 0;
             const std::uint32_t texture =
-                title->sharp_texture != 0 ? title->sharp_texture : title->texture;
+                preview ? context_.gameplay_preview_texture
+                        : (title->sharp_texture != 0 ? title->sharp_texture : title->texture);
             if (texture != 0)
             {
                 const int w = title->sharp_texture != 0 ? title->sharp_width : title->icon_width;
                 const int h = title->sharp_texture != 0 ? title->sharp_height : title->icon_height;
-                const float aspect = w > 0 && h > 0 ? static_cast<float>(w) / h : 1.0f;
+                const float aspect = preview ? context_.gameplay_preview_aspect
+                                             : (w > 0 && h > 0 ? static_cast<float>(w) / h : 1.0f);
                 const float width = std::min(art.w - 20, (art.h - 20) * aspect);
                 const float height = width / aspect;
                 list.image(texture, {art.cx() - width / 2, art.cy() - height / 2, width, height},
@@ -1975,7 +2029,11 @@ class Library final : public app::Concept
                                ? std::string("Unknown")
                                : std::to_string(dlc) + " reported");
             ui::text(list, fonts.regular, installed.c_str(), 728, 840, 23, ink);
-            ui::text(list, fonts.regular, "Installed update: Unknown", 1175, 840, 23, ink);
+            const auto version = hub_installed_.versions.find(title->id);
+            const std::string installed_version =
+                tr("Installed version") + ": " +
+                (version == hub_installed_.versions.end() ? tr("Unknown") : version->second);
+            ui::text(list, fonts.regular, installed_version.c_str(), 1175, 840, 23, ink);
             hub_panel(list, {728, 876, 300, 64}, false);
             ui::draw_button(list, fonts, ui::GlyphStyle::dark(), confirm, 782, 907, 28);
             const auto *emulator = context_.library.emulator.app_of(*title);
@@ -8833,6 +8891,9 @@ class Library final : public app::Concept
                 const orion::Installed installed =
                     orion::read_installed(context_.library.state_dir);
                 facts.dlc_known = installed.addcont_known;
+                if (const auto version = installed.versions.find(title->id);
+                    version != installed.versions.end())
+                    facts.installed_version = version->second;
                 const std::string prefix = title->id + "/";
                 for (const std::string &entry : installed.addcont)
                 {
@@ -10844,6 +10905,8 @@ class Library final : public app::Concept
     int hub_focus_ = 0;
     int hub_row_ = 0;
     float hub_open_ = 1.0f;
+    std::string gameplay_focus_;
+    float gameplay_dwell_ = 0.0f;
     std::string hub_time_;
     sys::NetworkStatus hub_network_ = sys::NetworkStatus::unknown;
     float next_network_check_ = 0.0f;

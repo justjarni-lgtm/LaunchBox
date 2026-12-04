@@ -70,7 +70,7 @@ std::span<const KnownEmulator> known_emulators();
 bool supports_emulator_scan(std::string_view key);
 
 // PSP5 reads its per-disc switch from config/psp5.txt. Expose it only when
-// a PBP supplies a valid DISC_ID and the emulator has a matching cheat file.
+// a PBP or ISO supplies a valid DISC_ID and the emulator has a matching cheat file.
 std::string psp5_cheat_disc_id(const std::string &game, const std::string &app_root);
 bool psp5_cheats_enabled(const std::string &app_root, const std::string &disc_id);
 bool set_psp5_cheats(const std::string &app_root, const std::string &disc_id, bool enabled);

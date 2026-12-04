@@ -413,6 +413,7 @@ struct Target
     std::string pending;                               // a file's bytes not written yet
     const std::vector<std::string> *headers = nullptr; // for the first address only
     const std::string *post = nullptr;                 // a POST's body; nullptr: a GET
+    const std::atomic<bool> *cancel = nullptr;
     std::size_t limit = 0;
     std::size_t written = 0;
     bool over = false;
@@ -472,6 +473,12 @@ std::size_t target_write(char *data, std::size_t size, std::size_t count, void *
     return bytes;
 }
 
+int cancel_transfer(void *user, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+{
+    const auto *target = static_cast<const Target *>(user);
+    return target->cancel->load() ? 1 : 0;
+}
+
 // One https GET into `target`, redirects followed here, each host looked up
 // by resolve_ipv4. `whole` caps the transfer in seconds (0: none, only a
 // stall of 30 s ends it). Empty when it worked, else why not.
@@ -483,6 +490,13 @@ std::string fetch(std::string url, Target *target, long whole)
         // Plain http only to a server at home (net::is_local_host); the
         // internet is asked over https.
         const bool plain = url.rfind("http://", 0) == 0;
+        if (target->cancel != nullptr)
+        {
+            if (target->cancel->load())
+                return "cancelled";
+            if (!url.starts_with("https://"))
+                return "preview requires HTTPS";
+        }
         if (plain && !net::is_local_host(net::url_host(url)))
             return "plain http is only for servers on the local network";
         std::string host;
@@ -498,6 +512,12 @@ std::string fetch(std::string url, Target *target, long whole)
         curl_easy_setopt(curl, CURLOPT_RESOLVE, resolve);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, target_write);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, target);
+        if (target->cancel != nullptr)
+        {
+            curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+            curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, cancel_transfer);
+            curl_easy_setopt(curl, CURLOPT_XFERINFODATA, target);
+        }
         // Mozilla's CA list (THIRD_PARTY_NOTICES.md), built into the app: the
         // file in assets/certs can be missing, as some upload tools skip it.
         curl_blob certificates{const_cast<char *>(ca_bundle().data()), ca_bundle().size(),
@@ -623,6 +643,16 @@ bool http_download(const std::string &url, const std::vector<std::string> &heade
 bool http_get(const std::string &url, std::size_t limit, std::string *body, std::string *error)
 {
     return http_get(url, {}, limit, body, error);
+}
+
+bool http_preview(const std::string &url, std::size_t limit, std::string *body,
+                  const std::atomic<bool> &cancel)
+{
+    Target target;
+    target.body = body;
+    target.limit = limit;
+    target.cancel = &cancel;
+    return fetch(url, &target, 10L).empty();
 }
 
 bool http_get(const std::string &url, const std::vector<std::string> &headers, std::size_t limit,

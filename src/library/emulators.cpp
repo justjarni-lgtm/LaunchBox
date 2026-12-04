@@ -602,10 +602,12 @@ namespace
 constexpr KnownEmulator kKnownEmulators[] = {
     {"retroarch", "RetroArch", i18n::marked("Every system its cores play")},
     {"porpoise", "Porpoise", i18n::marked("GameCube, Wii")},
+    {"porpoise2", "Porpoise2", "GameCube"},
     {"ps5sx2", "PS5SX2", i18n::marked("PS2")},
     {"psswanstation", "PSwanStation", i18n::marked("PS1")},
     {"eden", "ProsperoEden", i18n::marked("Switch")},
     {"ecam", "PS5-ECAM", i18n::marked("Wii U, 3DS, DS, Switch")},
+    {"ecam2", "PS5-ECAM2", "3DS"},
     {"ps5x360", "PS5X360", i18n::marked("Xbox 360")},
     {"xpsemu", "XPSemu", i18n::marked("Xbox")},
     {"trinity360", "Trinity 360", i18n::marked("Xbox 360")},
@@ -614,6 +616,7 @@ constexpr KnownEmulator kKnownEmulators[] = {
     {"ps5sx3", "PS5SX3", "PS3"},
     {"genesisplusgx", "Genesis Plus GX PS5", "Mega Drive / Genesis"},
     {"megastation", "MegaStation", "Sega"},
+    {"psflycast", "PSFlyCast", "Dreamcast"},
     {"eglantineps5", "EglantinePS5", "Switch, Switch 2"},
 };
 // These integrations have a scanner and a gameplay handoff. The other
@@ -1587,18 +1590,74 @@ bool read_psp_cheat_preferences(const std::string &root, const std::string &id, 
     return save::read_file(root + "/config/psp5.txt", text, 64u << 10);
 }
 
+// PSP ISO images have a 2048-byte ISO 9660 data sector. Follow only
+// the two exact entries needed for the disc ID, with bounded reads.
+std::string psp_iso_sfo(std::FILE *in)
+{
+    constexpr long long kSector = 2048;
+    constexpr std::uint32_t kMaxExtent = 64u << 10;
+    std::string volume;
+    if (!read_at(in, 16 * kSector, kSector, &volume) ||
+        volume.substr(0, 7) != std::string_view("\x01"
+                                                "CD001"
+                                                "\x01",
+                                                7))
+        return {};
+
+    const auto read_entry = [in](std::string_view entry, std::string *out)
+    {
+        const auto size = little32(entry, 10);
+        return size > 0 && size <= kMaxExtent &&
+               read_at(in, static_cast<long long>(little32(entry, 2)) * kSector, size, out);
+    };
+    const auto find_entry = [](std::string_view dir, std::string_view name,
+                               bool directory) -> std::string_view
+    {
+        for (std::size_t at = 0; at < dir.size();)
+        {
+            const unsigned length = static_cast<unsigned char>(dir[at]);
+            if (length == 0)
+            {
+                at = ((at / kSector) + 1) * kSector;
+                continue;
+            }
+            if (length < 34 || length > dir.size() - at)
+                break;
+            const auto entry = dir.substr(at, length);
+            at += length;
+            const unsigned name_size = static_cast<unsigned char>(entry[32]);
+            if (name_size > entry.size() - 33 || ((entry[25] & 2) != 0) != directory)
+                continue;
+            const auto filename = entry.substr(33, name_size);
+            if (filename.substr(0, filename.find(';')) == name)
+                return entry;
+        }
+        return {};
+    };
+
+    std::string root, game, sfo;
+    if (!read_entry(std::string_view(volume).substr(156, 34), &root) ||
+        !read_entry(find_entry(root, "PSP_GAME", true), &game) ||
+        !read_entry(find_entry(game, "PARAM.SFO", false), &sfo))
+        return {};
+    return sfo;
+}
+
 } // namespace
 
 std::string psp5_cheat_disc_id(const std::string &game, const std::string &app_root)
 {
-    if (extension_of(game) != "pbp")
+    const std::string extension = extension_of(game);
+    if (extension != "pbp" && extension != "iso")
         return {};
     std::FILE *in = std::fopen(game.c_str(), "rb");
     if (in == nullptr)
         return {};
     std::string header;
     std::string sfo;
-    if (read_at(in, 0, 40, &header) && header.substr(0, 4) == std::string_view("\0PBP", 4))
+    if (extension == "iso")
+        sfo = psp_iso_sfo(in);
+    else if (read_at(in, 0, 40, &header) && header.substr(0, 4) == std::string_view("\0PBP", 4))
     {
         const auto begin = little32(header, 8);
         const auto end = little32(header, 12);
@@ -1694,7 +1753,8 @@ std::string emulator_key(const Title &title)
         {"PPSA83600", "trinity360"},     {"PPSA99131", "psp5"},
         {"PPSA98510", "swanstationps5"}, {"PPSA99303", "ps5sx3"},
         {"PPSA99921", "genesisplusgx"},  {"PPSA98645", "megastation"},
-        {"PPSA98515", "eglantineps5"}};
+        {"PPSA98515", "eglantineps5"},   {"PPSA99765", "porpoise2"},
+        {"PPSA99361", "ecam2"},          {"PPSA99247", "psflycast"}};
     for (const auto &[id, key] : kShippedIds)
     {
         if (title.id == id)
@@ -1922,6 +1982,12 @@ std::vector<std::string> known_systems(const Emulator &emulator, std::string_vie
         return {kPs1};
     if (key == "ps5sx3")
         return {"Sony - PlayStation 3"};
+    if (key == "porpoise2")
+        return {kGameCube};
+    if (key == "ecam2")
+        return {k3ds};
+    if (key == "psflycast")
+        return {"Sega - Dreamcast"};
     if (key == "megastation")
         return {kGenesis, kSegaCd, k32x};
     if (key == "genesisplusgx")

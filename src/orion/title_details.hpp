@@ -21,8 +21,9 @@ namespace hui::orion
 struct TitleFacts
 {
     std::string name;
-    std::string id;          // a console title's ID ("PPSA01234")
-    std::string file;        // a game for an emulator: its file's name
+    std::string id;   // a console title's ID ("PPSA01234")
+    std::string file; // a game for an emulator: its file's name
+    std::string installed_version;
     std::string version;     // base title metadata version, not necessarily the installed patch
     std::string description; // metadata description, empty when unavailable
     std::string platform;    // PS5, PS4, or the emulator system

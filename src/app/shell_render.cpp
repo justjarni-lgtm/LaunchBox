@@ -94,6 +94,10 @@ void Shell::upload_backdrop(gfx::Renderer &renderer)
     context_.backdrop_shown = backdrop_.shown.substr(0, backdrop_.shown.find('\n'));
     upload_picture(wallpaper_, renderer, context_.wallpaper_path.empty(),
                    &context_.wallpaper_texture, &context_.wallpaper_aspect);
+    upload_picture(gameplay_preview_, renderer, context_.gameplay_preview_path.empty(),
+                   &context_.gameplay_preview_texture, &context_.gameplay_preview_aspect);
+    context_.gameplay_preview_shown =
+        gameplay_preview_.shown.substr(0, gameplay_preview_.shown.find('\n'));
 }
 
 void Shell::compose(gfx::Renderer &renderer)

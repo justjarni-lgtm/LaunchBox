@@ -995,7 +995,8 @@ TEST(Emulators, DetectsSuppliedReleaseIdsAfterTheirTilesAreRenamed)
         {"PPSA99303", "ps5sx3", false},       {"PPSA99764", "porpoise", true},
         {"PPSA99921", "genesisplusgx", true}, {"PPSA98645", "megastation", true},
         {"PPSA97358", "xpsemu", true},        {"PPSA98515", "eglantineps5", true},
-        {"PPSA99360", "ecam", true},
+        {"PPSA99360", "ecam", true},          {"PPSA99765", "porpoise2", false},
+        {"PPSA99361", "ecam2", false},        {"PPSA99247", "psflycast", false},
     };
     std::vector<library::Title> titles;
     for (const Release &release : releases)
@@ -1055,7 +1056,7 @@ TEST(Emulators, ScansSwanStationPlaylistsAndEglantineGameFolders)
     fs::remove_all(root);
 }
 
-TEST(Emulators, KeepsPsp5CheatsScopedToThePbpDiscId)
+TEST(Emulators, KeepsPsp5CheatsScopedToTheGameDiscId)
 {
     namespace fs = std::filesystem;
     const fs::path root = fs::path(::testing::TempDir()) / "orion-psp-cheats";
@@ -1079,6 +1080,30 @@ TEST(Emulators, KeepsPsp5CheatsScopedToThePbpDiscId)
     write_file(root / "memstick/PSP/Cheats/ULUS12345.ini",
                "_S ULUS-12345\n_C0 Test code\n_L 0x00000000 0x00000000\n");
     EXPECT_EQ(library::psp5_cheat_disc_id(game.string(), root.string()), "ULUS12345");
+    constexpr std::size_t sector = 2048;
+    std::string iso(20 * sector, '\0');
+    iso.replace(16 * sector, 7,
+                std::string("\x01"
+                            "CD001"
+                            "\x01",
+                            7));
+    const auto entry = [&](std::size_t at, std::uint32_t block, std::uint32_t size,
+                           std::string_view name, bool directory)
+    {
+        iso[at] = static_cast<char>(33 + name.size());
+        put_little(iso, at + 2, block, 4);
+        put_little(iso, at + 10, size, 4);
+        iso[at + 25] = directory ? 2 : 0;
+        iso[at + 32] = static_cast<char>(name.size());
+        iso.replace(at + 33, name.size(), name);
+    };
+    entry(16 * sector + 156, 17, sector, std::string_view("\0", 1), true);
+    entry(17 * sector, 18, sector, "PSP_GAME", true);
+    entry(18 * sector, 19, 54, "PARAM.SFO;1", false);
+    iso.replace(19 * sector, 54, pbp.substr(40));
+    const auto image = root / "game.iso";
+    write_file(image, iso);
+    EXPECT_EQ(library::psp5_cheat_disc_id(image.string(), root.string()), "ULUS12345");
     EXPECT_FALSE(library::psp5_cheats_enabled(root.string(), "ULUS12345"));
     ASSERT_TRUE(library::set_psp5_cheats(root.string(), "ULUS12345", true));
     EXPECT_TRUE(library::psp5_cheats_enabled(root.string(), "ULUS12345"));
