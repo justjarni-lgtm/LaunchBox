@@ -8,6 +8,7 @@
 
 #include "core/save_file.hpp"
 #include "library/favourites.hpp"
+#include "library/recompiled.hpp"
 #include "library/library.hpp"
 
 #include <gtest/gtest.h>
@@ -252,6 +253,22 @@ TEST(Library, RefusesMetadataWithoutAValidId)
     // A title without any name shows its ID.
     ASSERT_TRUE(library::read_param_json(R"({"titleId": "PPSA01234"})", &title));
     EXPECT_EQ(title.name, "PPSA01234");
+}
+
+TEST(Library, RecognisesPublishedRecompIdsWithoutClassifyingOtherHomebrew)
+{
+    library::Title title;
+    title.homebrew = true;
+    title.platform = library::Platform::ps5;
+    title.id = "PPSA99314";
+    EXPECT_TRUE(library::is_recompiled_game(title));
+    title.source = library::Source::installed;
+    EXPECT_TRUE(library::is_recompiled_game(title));
+    title.id = "PPSA97358";
+    EXPECT_FALSE(library::is_recompiled_game(title));
+    title.id = "PPSA99314";
+    title.source = library::Source::image;
+    EXPECT_FALSE(library::is_recompiled_game(title));
 }
 
 TEST(Library, ShelvesFollowTheMetadata)

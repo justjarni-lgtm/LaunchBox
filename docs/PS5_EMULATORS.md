@@ -41,7 +41,7 @@ renamed, forked or withdrawn; check the upstream release before installing.
 
 | App | System | Status | Upstream |
 | --- | --- | --- | --- |
-| XPSemu | Original Xbox | Catalogue | [ZiZc3/XPSemu](https://github.com/ZiZc3/XPSemu) |
+| XPSemu | Original Xbox | Integrated for single-file ISO, CHD, CCI and CSO images | [ZiZc3/XPSemu](https://github.com/ZiZc3/XPSemu) |
 | PS5X360 | Xbox 360 | Integrated | [BrinooTk/PS5X360](https://github.com/BrinooTk/PS5X360) |
 | PX360 | Xbox 360 | Catalogue — fork/alternative | [RecompStore listing](https://www.recompstore.com/emulators) |
 | TrinityX360 | Xbox 360 | Catalogue — fork/alternative | [RecompStore listing](https://www.recompstore.com/emulators) |
@@ -72,11 +72,19 @@ renamed, forked or withdrawn; check the upstream release before installing.
 ## Integration notes
 
 ORION's existing scanner and direct-launch code currently integrates RetroArch,
-Porpoise, PS5SX2, PSwanStation, ProsperoEden, PS5-ECAM and PS5X360. The other
+Porpoise, PS5SX2, PSwanStation, ProsperoEden, PS5-ECAM, PS5X360 and XPSemu. The other
 entries above are included in the discovery catalogue, not falsely advertised
 as already scanned or directly launchable. In particular, PS5SX3 has its own
 PS3 game/firmware/helper requirements and must not be launched using the PS2
 or generic emulator argument format.
+
+The current XPSemu source identifies its release as `PPSA97358`, documents the
+internal and USB game directories, and consumes `/data/xpsemu/launch.txt` once
+on launch. ORION uses that handoff for single-file images. Split images,
+extracted folders and emulator-specific game settings still use XPSemu's own
+dashboard. ORION's handoff is source-verified and needs an on-console check.
+XPSemu documents Touchpad as its Quick Menu control. ORION currently uses its
+existing return-on-close helper and does not intercept another title's input.
 
 The catalogue intentionally lists related forks separately: users may have
 one installed instead of another, and a fork can have different compatibility,
@@ -87,3 +95,15 @@ target once an integration has been verified.
 Use only game dumps, firmware, BIOS and keys that you are legally entitled to
 use. Never bundle copyrighted games, console firmware, BIOS files or encryption
 keys with ORION.
+
+## Native recompilations
+
+The Recomp Games tile and global search include these native PS5 apps when
+the scanner or registered-title cache finds them. They use the existing PS5
+title launcher, artwork and metadata paths.
+
+| App | Title ID | Source |
+| --- | --- | --- |
+| Def Jam: Fight for NY | `PPSA92046` | [Upstream installation guide](https://github.com/elripalda/defjam-ps5#installation) |
+| Eternal Darkness | `PPSA99314` | [Upstream title metadata](https://github.com/griches/PS5_EternalDarkness/blob/HEAD/ps5/sce_sys/param.json) |
+| Midnight Club: Los Angeles | `PPSA99779` | [Upstream PS5 instructions](https://github.com/holdmysocks/mcla-recomp) |

@@ -10,6 +10,7 @@
 // /data and /mnt/ext0 into every title it launches.
 
 #include "library/library.hpp"
+#include "library/recompiled.hpp"
 
 #include "core/save_file.hpp"
 #include "library/art_match.hpp"
@@ -847,6 +848,15 @@ Shelf shelf_of(const Title &title)
     const bool retail_id =
         !is_title_id(title.id) || title.id.rfind("PPSA", 0) == 0 || title.id.rfind("CUSA", 0) == 0;
     return title.homebrew || !retail_id ? Shelf::homebrew : Shelf::games;
+}
+
+bool is_recompiled_game(const Title &title)
+{
+    if (title.is_rom() || title.platform != Platform::ps5 ||
+        (title.source != Source::folder && title.source != Source::installed))
+        return false;
+    // Upstream release metadata, documented in docs/PS5_EMULATORS.md.
+    return title.id == "PPSA92046" || title.id == "PPSA99314" || title.id == "PPSA99779";
 }
 
 const char *category_name(Category category)

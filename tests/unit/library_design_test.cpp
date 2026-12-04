@@ -23,8 +23,26 @@ using hui::audio::Cue;
 class LibraryDesign : public hui::testing::ConceptFixture
 {
   protected:
+    void enter_management(hui::app::Concept &design)
+    {
+        send(design, nav(Direction::down), 0.0f);
+        send(design, nav(Direction::down), 0.0f);
+        send(design, nav(Direction::right), 0.0f);
+        send(design, nav(Direction::right), 0.0f);
+        send(design, press(hui::Action::confirm), 0.0f);
+        EXPECT_TRUE(played(Cue::select));
+    }
+
+    std::unique_ptr<hui::app::Concept> make_management_library()
+    {
+        auto design = hui::concepts::make_library(context_);
+        if (!library_.offer_setup)
+            enter_management(*design);
+        return design;
+    }
+
     // The invented library of tests/fixtures/library: seven titles, one row.
-    std::unique_ptr<hui::app::Concept> with_fixture()
+    std::unique_ptr<hui::app::Concept> with_fixture(bool management = true)
     {
         const std::string base = std::string(HUI_SOURCE_DIR) + "/tests/fixtures/library";
         hui::library::ScanOptions options;
@@ -32,9 +50,36 @@ class LibraryDesign : public hui::testing::ConceptFixture
         options.icon_cache = base + "/icon-cache";
         library_.titles = hui::library::scan(options);
         library_.scanned = true;
-        return hui::concepts::make_library(context_);
+        return management ? make_management_library() : hui::concepts::make_library(context_);
     }
 };
+
+TEST_F(LibraryDesign, HubSearchOpensDetailsBeforePlay)
+{
+    auto design = with_fixture(false);
+    send(*design, press(hui::Action::north));
+    EXPECT_TRUE(played(Cue::modal_open));
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::modal_close));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::modal_open));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::modal_close));
+}
+
+TEST_F(LibraryDesign, HubLaunchCanBeCancelledBeforeTheHelperRuns)
+{
+    auto design = with_fixture(false);
+    send(*design, press(hui::Action::confirm)); // PS5 platform
+    EXPECT_TRUE(played(Cue::select));
+    send(*design, press(hui::Action::confirm), 0.1f);
+    EXPECT_TRUE(played(Cue::select));
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::back));
+    send(*design, nav(Direction::down));
+    EXPECT_TRUE(played(Cue::focus));
+}
 
 // A title's picture loaded again is a new texture (the old number goes to
 // the next picture loaded): its cover shows the new one at once, not the
@@ -76,6 +121,7 @@ TEST_F(LibraryDesign, ANewConsoleStartsOnTheSetupAndCanSkipIt)
         send(*design, nav(Direction::down));
     send(*design, press(hui::Action::confirm));
     EXPECT_TRUE(hui::orion::load_prefs(dir).setup_done);
+    enter_management(*design);
     send(*design, press(hui::Action::page_next));
     EXPECT_TRUE(played(Cue::tab));
 }
@@ -90,7 +136,7 @@ TEST_F(LibraryDesign, TheEmulatorsTabShowsBeforeAnyGame)
     app.title_id = "PPSA90171";
     library_.emulator.apps.push_back(app);
     ASSERT_TRUE(library_.emulator.systems.empty());
-    auto design = hui::concepts::make_library(context_);
+    auto design = make_management_library();
     for (int i = 0; i < 5; ++i)
     {
         send(*design, press(hui::Action::page_next));
@@ -383,7 +429,7 @@ TEST_F(LibraryDesign, CrossMovesATitleToACustomTabAndItIsRemembered)
     EXPECT_EQ(hui::orion::load_prefs(dir).last_tab, "tab:" + rpgs);
 
     // A new Library opens on that tab again.
-    auto again = hui::concepts::make_library(context_);
+    auto again = make_management_library();
     send(*again, nav(Direction::right));
     EXPECT_TRUE(played(Cue::error));
 }
@@ -606,7 +652,7 @@ TEST_F(LibraryDesign, ATabInsideAnotherIsItsSubTab)
     EXPECT_EQ(hui::orion::load_prefs(dir).last_tab, "games");
     // A new Library opens on Media inside Games again.
     send(*design, press(hui::Action::jump_next));
-    auto again = hui::concepts::make_library(context_);
+    auto again = make_management_library();
     expect_drawable(*again);
 }
 
@@ -767,7 +813,7 @@ TEST_F(LibraryDesign, DeletingAGameFileWantsCrossHeld)
     gba.short_name = "GBA";
     gba.games = 1;
     library_.emulator.systems.push_back(gba);
-    auto design = hui::concepts::make_library(context_);
+    auto design = make_management_library();
     // All, Games, Homebrew, Media, Favourites, Emulators: Doomed alone.
     for (int i = 0; i < 5; ++i)
         send(*design, press(hui::Action::page_next));
@@ -820,7 +866,7 @@ TEST_F(LibraryDesign, AHelperRemovalIsAppliedWhenOrionOpens)
 
     ASSERT_TRUE(
         hui::save::write_atomic(dir + "/remove-result.txt", "home 1 PPSA90103\t\n").empty());
-    auto again = hui::concepts::make_library(context_);
+    auto again = make_management_library();
     const hui::orion::LibraryPrefs prefs = hui::orion::load_prefs(dir);
     ASSERT_EQ(prefs.hidden_titles.size(), 1u);
     EXPECT_EQ(prefs.hidden_titles.front(), "PPSA90103");
@@ -829,7 +875,7 @@ TEST_F(LibraryDesign, AHelperRemovalIsAppliedWhenOrionOpens)
     ASSERT_TRUE(hui::save::write_atomic(dir + "/remove-result.txt",
                                         "erase 0 PPSA90104\tShadowMountPlus said no\n")
                     .empty());
-    auto third = hui::concepts::make_library(context_);
+    auto third = make_management_library();
     EXPECT_EQ(hui::orion::load_prefs(dir).hidden_titles.size(), 1u);
     expect_drawable(*third);
 }
@@ -904,7 +950,7 @@ class LibraryWithRetroArch : public LibraryDesign
                 library_.emulator = hui::library::scan_retroarch(title, &library_.titles);
         }
         library_.scanned = true;
-        return hui::concepts::make_library(context_);
+        return make_management_library();
     }
 };
 
@@ -1050,7 +1096,7 @@ TEST_F(LibraryDesign, TriangleOpensTheKeyboardAndCircleClosesIt)
 TEST_F(LibraryDesign, AnEmptyLibraryShowsWhereItLookedAndIgnoresInput)
 {
     library_.scanned = true;
-    auto design = hui::concepts::make_library(context_);
+    auto design = make_management_library();
     send(*design, nav(Direction::right));
     EXPECT_TRUE(last_cues_.empty());
     expect_drawable(*design);

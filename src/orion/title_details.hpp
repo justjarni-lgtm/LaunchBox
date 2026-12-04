@@ -26,17 +26,18 @@ struct TitleFacts
     std::string version;     // base title metadata version, not necessarily the installed patch
     std::string description; // metadata description, empty when unavailable
     std::string platform;    // PS5, PS4, or the emulator system
-    std::string update_version; // installed patch version, "Unknown" when the system has not supplied it
+    std::string
+        update_version; // installed patch version, "Unknown" when the system has not supplied it
     std::vector<std::string> dlc; // installed add-on labels for this title
-    bool dlc_known = false;  // false when the system's add-on list is unavailable
-    std::string kind;        // "Game", "Homebrew", "Media", or the system ("GBA")
-    std::string plays_with;  // "PS5", or the emulator ("RetroArch, mGBA")
-    std::string kept_as;     // "Folder", "Image", "Installed"
-    std::string drive;       // "USB drive 2"
-    std::string path;        // the folder, image or game file
-    std::string play_time;   // "12 h 4 m"; empty: not played yet
-    std::string last_played; // "yesterday"
-    std::string added;       // "3 weeks ago"
+    bool dlc_known = false;       // false when the system's add-on list is unavailable
+    std::string kind;             // "Game", "Homebrew", "Media", or the system ("GBA")
+    std::string plays_with;       // "PS5", or the emulator ("RetroArch, mGBA")
+    std::string kept_as;          // "Folder", "Image", "Installed"
+    std::string drive;            // "USB drive 2"
+    std::string path;             // the folder, image or game file
+    std::string play_time;        // "12 h 4 m"; empty: not played yet
+    std::string last_played;      // "yesterday"
+    std::string added;            // "3 weeks ago"
     bool favourite = false;
     bool folder = false;       // path is a folder: its size is added up when the details open
     std::uint32_t texture = 0; // the cover

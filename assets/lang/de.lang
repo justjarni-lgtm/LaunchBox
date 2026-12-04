@@ -960,3 +960,17 @@ author = Deutsche ORION-Mitwirkende
 "Portrait" = "Hochformat"
 "Square suits tabs with square icons. Find other art… on a title replaces a cover it already has" = "Quadratisch passt zu Tabs mit quadratischen Symbolen. Anderes Cover… an einem Titel ersetzt ein Cover, das er schon hat"
 "The system's name on each cover, and the header across the top of a case" = "Der Name des Systems auf jedem Cover und die Kopfleiste oben auf einer Hülle"
+
+# Game details and Xbox integration
+"its path cannot be passed to XPSemu" = "Der Pfad kann nicht an XPSemu übergeben werden"
+"Unavailable" = "Nicht verfügbar"
+"Xbox" = "Xbox"
+"Game information" = "Spielinformationen"
+"Description" = "Beschreibung"
+"Base version" = "Basisversion"
+"DLC" = "DLC"
+"Installed DLC" = "Installierte DLCs"
+"None reported" = "Keine gemeldet"
+"Installed update version" = "Installierte Update-Version"
+"Artwork" = "Coverbild"
+"Available" = "Verfügbar"

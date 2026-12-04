@@ -954,3 +954,17 @@ author = ORION
 "Portrait" = "Álló"
 "Square suits tabs with square icons. Find other art… on a title replaces a cover it already has" = "A négyzetes a négyzetes ikonokat mutató lapokhoz illik. Egy címen a Más borító… lecseréli a meglévő borítót"
 "The system's name on each cover, and the header across the top of a case" = "A rendszer neve minden borítón, és a fejléc a tok tetején"
+
+# Game details and Xbox integration
+"its path cannot be passed to XPSemu" = "Az útvonal nem adható át az XPSemu számára"
+"Unavailable" = "Nem érhető el"
+"Xbox" = "Xbox"
+"Game information" = "Játékinformációk"
+"Description" = "Leírás"
+"Base version" = "Alapverzió"
+"DLC" = "DLC"
+"Installed DLC" = "Telepített DLC-k"
+"None reported" = "Nincs jelentett DLC"
+"Installed update version" = "Telepített frissítés verziója"
+"Artwork" = "Borítókép"
+"Available" = "Elérhető"

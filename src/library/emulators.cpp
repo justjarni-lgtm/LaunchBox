@@ -605,6 +605,7 @@ constexpr KnownEmulator kKnownEmulators[] = {
     {"eden", "ProsperoEden", i18n::marked("Switch")},
     {"ecam", "PS5-ECAM", i18n::marked("Wii U, 3DS, DS, Switch")},
     {"ps5x360", "PS5X360", i18n::marked("Xbox 360")},
+    {"xpsemu", "XPSemu", i18n::marked("Xbox")},
 };
 constexpr const char *kPs1 = "Sony - PlayStation";
 constexpr const char *kGameCube = "Nintendo - GameCube";
@@ -614,6 +615,7 @@ constexpr const char *kWiiU = "Nintendo - Wii U";
 constexpr const char *k3ds = "Nintendo - Nintendo 3DS";
 constexpr const char *kDs = "Nintendo - Nintendo DS";
 constexpr const char *kSwitch = "Nintendo - Switch";
+constexpr const char *kXbox = "Microsoft - Xbox";
 constexpr const char *kXbox360 = "Microsoft - Xbox 360";
 // PS5-ECAM's sides, as its library.json and its covers folders name them.
 struct EcamSide
@@ -726,6 +728,13 @@ bool ecam_takes(const std::string &system, const std::string &ext)
 {
     // melonDS opens a DS game zipped, as No-Intro sets come.
     return ecam_system(ext) == system || (system == kDs && ext == "zip");
+}
+
+bool xps_takes(const std::string &ext)
+{
+    // Single-file images supported by XPSemu's dashboard. Split images
+    // and extracted game folders need their own grouping rules.
+    return ext == "iso" || ext == "chd" || ext == "cci" || ext == "cso";
 }
 
 bool ps2_takes(const std::string &ext)
@@ -926,6 +935,17 @@ std::vector<std::string> own_folders(const std::string &key, const std::string &
     if (key == "porpoise")
         return {root + "/porpoise/games", "/data/porpoise/games", "/data/games", "/data/roms",
                 "/data/iso"};
+    if (key == "xpsemu")
+    {
+        std::vector<std::string> folders = {"/data/xpsemu/games", "/data/xemu/games"};
+        for (int slot = 0; slot < 8; ++slot)
+        {
+            const std::string mount = "/mnt/usb" + std::to_string(slot);
+            folders.push_back(mount + "/xpsemu/games");
+            folders.push_back(mount + "/xemu/games");
+        }
+        return folders;
+    }
     if (key == "ps5x360")
     {
         // Its own default locations: a folder per game, or disc images.
@@ -1040,22 +1060,30 @@ int add_file_folder(Emulator &emulator, std::size_t app_index, const std::string
 {
     const EmulatorApp &app = emulator.apps[app_index];
     const bool swan = app.key == "psswanstation";
-    const std::string own = swan ? kPs1 : kSwitch;
+    const bool xbox = app.key == "xpsemu";
+    const std::string own = swan ? kPs1 : xbox ? kXbox : kSwitch;
     if (!system.empty() && system != own)
         return 0;
     std::unordered_set<std::string> listed;
     for (const Title &rom : *roms)
         listed.insert(rom.id);
     const std::unordered_map<std::string, std::string> covers =
-        swan ? std::unordered_map<std::string, std::string>() : eden_covers(kEdenData);
+        swan || xbox ? std::unordered_map<std::string, std::string>() : eden_covers(kEdenData);
     FolderIndex pictures;
     std::vector<Title> found;
     for (const save::DirectoryEntry &entry : save::list_directory(dir))
     {
         const std::string ext = extension_of(entry.name);
+        const std::string stem = entry.name.substr(0, entry.name.rfind('.'));
+        const std::size_t part = stem.rfind('.');
+        const bool numbered_part =
+            part != std::string::npos && part + 1 < stem.size() &&
+            stem.find_first_not_of("0123456789", part + 1) == std::string::npos;
         if (entry.directory || entry.name.front() == '.' ||
-            !(swan ? swan_takes(ext) && !later_disc(entry.name)
-                   : eden_takes(ext) && !switch_add_on(entry.name)))
+            !(swan   ? swan_takes(ext) && !later_disc(entry.name)
+              : xbox ? !numbered_part && xps_takes(ext) &&
+                           entry.name.find_first_of("\r\n") == std::string::npos
+                     : eden_takes(ext) && !switch_add_on(entry.name)))
             continue;
         const std::string path = dir + "/" + entry.name;
         Title rom;
@@ -1067,7 +1095,6 @@ int add_file_folder(Emulator &emulator, std::size_t app_index, const std::string
         rom.name = rom_display_name(entry.name);
         if (swan)
         {
-            const std::string stem = entry.name.substr(0, entry.name.rfind('.'));
             for (const std::string &folder :
                  {app.root + "/covers", std::string(kSwanData) + "/covers"})
             {
@@ -1209,7 +1236,7 @@ int add_app_folder(Emulator &emulator, std::size_t app_index, const std::string 
                    const std::string &system, std::vector<Title> *roms)
 {
     const std::string &key = emulator.apps[app_index].key;
-    if (key == "psswanstation" || key == "eden")
+    if (key == "psswanstation" || key == "eden" || key == "xpsemu")
         return add_file_folder(emulator, app_index, dir, system, roms);
     if (key == "ps5x360")
         return add_x360_folder(emulator, app_index, dir, system, roms);
@@ -1372,9 +1399,9 @@ std::string emulator_key(const Title &title)
     // otherwise: ProsperoEden's two (the original and its Switch UI, one data
     // folder between them) and the others as their releases have them.
     static constexpr std::pair<std::string_view, const char *> kShippedIds[] = {
-        {"PPSA99008", "eden"},   {"PPSA99186", "eden"},          {"PPSA99764", "porpoise"},
-        {"PPSA99203", "ps5sx2"}, {"PPSA99248", "psswanstation"}, {"PPSA99360", "ecam"},
-        {"PPSA50011", "ps5x360"}};
+        {"PPSA99008", "eden"},    {"PPSA99186", "eden"},          {"PPSA99764", "porpoise"},
+        {"PPSA99203", "ps5sx2"},  {"PPSA99248", "psswanstation"}, {"PPSA99360", "ecam"},
+        {"PPSA50011", "ps5x360"}, {"PPSA97358", "xpsemu"}};
     for (const auto &[id, key] : kShippedIds)
     {
         if (title.id == id)
@@ -1588,6 +1615,8 @@ std::vector<std::string> known_systems(const Emulator &emulator, std::string_vie
         return {kSwitch};
     if (key == "ps5x360")
         return {kXbox360};
+    if (key == "xpsemu")
+        return {kXbox};
     return known_systems(emulator);
 }
 
@@ -1909,6 +1938,7 @@ std::vector<Player> players_for(const Emulator &emulator, const Title &game)
     standalone("psswanstation", "PSwanStation", game.system == kPs1 && swan_takes(ext));
     standalone("eden", "ProsperoEden", game.system == kSwitch && eden_takes(ext));
     standalone("ecam", "PS5-ECAM", ecam_takes(game.system, ext));
+    standalone("xpsemu", "XPSemu", game.system == kXbox && xps_takes(ext));
     // A digital game is its package, a file with no extension.
     standalone("ps5x360", "PS5X360",
                game.system == kXbox360 && (ext == "iso" || ext == "xex" || ext.empty()));

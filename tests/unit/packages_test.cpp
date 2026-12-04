@@ -117,7 +117,6 @@ TEST(Packages, AreMatchedAgainstWhatIsInstalled)
     hui::orion::mark_installed(game, &now);
     EXPECT_EQ(hui::orion::package_state(game, now), PackageState::installed);
     EXPECT_TRUE(now.addcont.count("PPSA99999/0000000000000000") == 0);
-
 }
 
 } // namespace

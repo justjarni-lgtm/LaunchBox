@@ -64,7 +64,8 @@ std::vector<ui::DetailItem> title_detail_rows(const TitleFacts &facts, const std
             items.push_back(row(tr(label), value, tag));
     };
     items.push_back(header(tr("Game information")));
-    add(i18n::marked("Description"), facts.description.empty() ? tr("Unavailable") : facts.description);
+    add(i18n::marked("Description"),
+        facts.description.empty() ? tr("Unavailable") : facts.description);
     add(i18n::marked("Platform"), facts.platform);
     add(i18n::marked("Title ID"), facts.id);
     add(i18n::marked("File"), facts.file);

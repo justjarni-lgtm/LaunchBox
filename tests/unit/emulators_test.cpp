@@ -977,6 +977,33 @@ TEST(Emulators, ListsPSwanStationAndProsperoEdenGames)
     fs::remove_all(root);
 }
 
+TEST(Emulators, DetectsXPSemuByReleaseIdAndScansItsGameFolder)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "hui-xpsemu";
+    fs::remove_all(root);
+    const fs::path games = root / "games";
+    write_file(games / "Quiet Bay.iso", "iso");
+    write_file(games / "Night Relay.1.iso", "split");
+    write_file(games / "Night Relay.2.iso", "split");
+    write_file(games / "README.txt", "no");
+    const std::vector<library::Title> titles = {
+        app_title("PPSA97358", "Renamed emulator", (root / "app").string()),
+    };
+    const library::GameFolder folder{games.string(), "Microsoft - Xbox", "xpsemu"};
+    std::vector<library::Title> found;
+    const library::Emulator emulator = library::scan_emulators(titles, {folder, folder}, &found);
+    const library::EmulatorApp *app = emulator.app("xpsemu");
+    ASSERT_NE(app, nullptr);
+    EXPECT_TRUE(app->starts_games);
+    ASSERT_EQ(found.size(), 1u);
+    EXPECT_EQ(found[0].name, "Quiet Bay");
+    EXPECT_EQ(found[0].system, "Microsoft - Xbox");
+    EXPECT_EQ(found[0].launcher, "PPSA97358");
+    EXPECT_EQ(found[0].rom, (games / "Quiet Bay.iso").string());
+    fs::remove_all(root);
+}
+
 // PS5X360's Xbox 360 games: a folder per extracted game (default.xex, named
 // for the folder, its cover.jpg) and disc images (a picture of the same name
 // beside one). It is handed the game as its first argument.

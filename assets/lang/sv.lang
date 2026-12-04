@@ -954,3 +954,17 @@ author = Svenska ORION-bidragsgivare
 "Portrait" = "Stående"
 "Square suits tabs with square icons. Find other art… on a title replaces a cover it already has" = "Kvadratiska passar flikar med kvadratiska ikoner. Hitta andra bilder… på en titel byter ut omslaget den redan har"
 "The system's name on each cover, and the header across the top of a case" = "Systemets namn på varje omslag och rubriken överst på ett fodral"
+
+# Game details and Xbox integration
+"its path cannot be passed to XPSemu" = "Sökvägen kan inte skickas till XPSemu"
+"Unavailable" = "Otillgänglig"
+"Xbox" = "Xbox"
+"Game information" = "Spelinformation"
+"Description" = "Beskrivning"
+"Base version" = "Grundversion"
+"DLC" = "DLC"
+"Installed DLC" = "Installerade DLC"
+"None reported" = "Inga rapporterade"
+"Installed update version" = "Installerad uppdateringsversion"
+"Artwork" = "Omslagsbild"
+"Available" = "Tillgänglig"

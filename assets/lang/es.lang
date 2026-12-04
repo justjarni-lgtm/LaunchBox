@@ -959,3 +959,17 @@ author = ORION
 "Portrait" = "Vertical"
 "Square suits tabs with square icons. Find other art… on a title replaces a cover it already has" = "Cuadrada va bien con pestañas de iconos cuadrados. Buscar otra portada… en un título cambia la portada que ya tiene"
 "The system's name on each cover, and the header across the top of a case" = "El nombre del sistema en cada portada y la cabecera en lo alto de una caja"
+
+# Game details and Xbox integration
+"its path cannot be passed to XPSemu" = "No se puede pasar la ruta a XPSemu"
+"Unavailable" = "No disponible"
+"Xbox" = "Xbox"
+"Game information" = "Información del juego"
+"Description" = "Descripción"
+"Base version" = "Versión base"
+"DLC" = "DLC"
+"Installed DLC" = "DLC instalados"
+"None reported" = "No se ha detectado ninguno"
+"Installed update version" = "Versión de la actualización instalada"
+"Artwork" = "Carátula"
+"Available" = "Disponible"
