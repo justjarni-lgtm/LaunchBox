@@ -106,6 +106,8 @@ GameCube and Wii), **PS5SX2** (PS2), **PSwanStation** (PS1),
 beyond the homebrew folders (Payload Manager, PS5Upload and the like) are read
 by ORION's helper, no FTP server needed.
 
+The wider PS5 homebrew emulator scene is tracked in the [PS5 emulator catalogue](docs/PS5_EMULATORS.md), including PS5SX3/RPS5S3 and other PS3 projects, standalone retro ports, forks and experimental builds. Catalogue entries are clearly marked where ORION does not yet have verified scanning and direct-launch support.
+
 ## Install
 
 1. Download the ORION release ZIP and extract it. It holds one folder,
