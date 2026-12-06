@@ -447,6 +447,8 @@ int main()
         library::apply_names(titles, orion::load_prefs(titles.state_dir).title_names);
         library::apply_kinds(titles, orion::load_prefs(titles.state_dir).title_labels);
         library::apply_custom_art(titles, titles.state_dir + "/custom-art");
+        library::load_platform_logos(titles, std::string(kAssets) + "/platform-logos",
+                                     renderer.batch());
         const int icons = library::load_icons(titles, renderer.batch());
         // ORION's own case pictures, then the player's, which replace them by name.
         library::load_case_templates(titles,
@@ -502,6 +504,7 @@ int main()
     // ORION's own songs, and the player's in /data/orion/music (48 kHz .ogg),
     // a folder made here so it is there to copy songs into over FTP.
     save::ensure_directory("/data/orion/music");
+    save::ensure_directory("/data/orion/videos");
     // And the folders a player fills over FTP: pictures and music per title.
     save::ensure_directory("/data/orion/custom-art");
     save::ensure_directory("/data/orion/hover-music");

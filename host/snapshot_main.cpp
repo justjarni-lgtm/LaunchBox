@@ -521,6 +521,7 @@ int main(int argc, char **argv)
             }
             hui::library::save_favourites(titles.state_dir, ids);
         }
+        hui::library::load_platform_logos(titles, assets + "/platform-logos", renderer.batch());
         const int icons = hui::library::load_icons(titles, renderer.batch());
         std::fprintf(stderr, "library: %zu titles, %d icons from %s\n", titles.titles.size(), icons,
                      base.c_str());

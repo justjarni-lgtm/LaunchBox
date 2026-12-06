@@ -161,6 +161,27 @@ int load_case_templates(Library &library, const std::vector<std::string> &folder
     return static_cast<int>(library.cases.size());
 }
 
+void load_platform_logos(Library &library, const std::string &folder, gfx::GlBatch &batch)
+{
+    for (const PlatformLogo &logo : library.platform_logos)
+        batch.delete_texture(logo.texture);
+    library.platform_logos.clear();
+    for (const save::DirectoryEntry &entry : save::list_directory(folder))
+    {
+        if (entry.directory || !entry.name.ends_with(".png"))
+            continue;
+        std::string bytes;
+        Image image;
+        if (!save::read_file(folder + "/" + entry.name, &bytes, 256u << 10) ||
+            !decode_png(bytes, 400, &image))
+            continue;
+        const auto texture = batch.create_texture(image.width, image.height, image.rgba.data());
+        if (texture != 0)
+            library.platform_logos.push_back({entry.name.substr(0, entry.name.size() - 4), texture,
+                                              static_cast<float>(image.width) / image.height});
+    }
+}
+
 int load_wide_icons(Library &library, const std::vector<std::string> &ids,
                     const std::string &folder, gfx::GlBatch &batch, int budget)
 {

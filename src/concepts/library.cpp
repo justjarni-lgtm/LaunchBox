@@ -1339,25 +1339,26 @@ class Library final : public app::Concept
         const char *label;
         const char *system;
         bool integrated;
+        const char *logo;
     };
     static constexpr std::array<HubTile, 17> kHubTiles{{
-        {"PS5", "", true},
-        {"PS4", "", true},
-        {"PS3", "Sony - PlayStation 3", true},
-        {"PS2", "Sony - PlayStation 2", true},
-        {"PS1", "Sony - PlayStation", true},
-        {"PSP", "Sony - PlayStation Portable", true},
-        {"Original Xbox", "Microsoft - Xbox", true},
-        {"Xbox 360", "Microsoft - Xbox 360", true},
-        {"Switch", "Nintendo - Switch", true},
-        {"Switch 2", "Nintendo - Switch 2", true},
-        {"Wii U", "Nintendo - Wii U", true},
-        {"3DS", "Nintendo - Nintendo 3DS", true},
-        {"Wii", "Nintendo - Wii", true},
-        {"GameCube", "Nintendo - GameCube", true},
-        {"N64", "Nintendo - Nintendo 64", true},
-        {"SEGA Genesis", "Sega - Mega Drive - Genesis", true},
-        {"Recomp Games", "", true},
+        {"PS5", "", true, "ps5"},
+        {"PS4", "", true, "ps4"},
+        {"PS3", "Sony - PlayStation 3", true, "ps3"},
+        {"PS2", "Sony - PlayStation 2", true, "ps2"},
+        {"PS1", "Sony - PlayStation", true, "ps1"},
+        {"PSP", "Sony - PlayStation Portable", true, "psp"},
+        {"Original Xbox", "Microsoft - Xbox", true, "xbox"},
+        {"Xbox 360", "Microsoft - Xbox 360", true, "xbox360"},
+        {"Switch", "Nintendo - Switch", true, "switch"},
+        {"Switch 2", "Nintendo - Switch 2", true, "switch2"},
+        {"Wii U", "Nintendo - Wii U", true, "wiiu"},
+        {"3DS", "Nintendo - Nintendo 3DS", true, "n3ds"},
+        {"Wii", "Nintendo - Wii", true, "wii"},
+        {"GameCube", "Nintendo - GameCube", true, "gc"},
+        {"N64", "Nintendo - Nintendo 64", true, "n64"},
+        {"SEGA Genesis", "Sega - Mega Drive - Genesis", true, "genesis"},
+        {"Recomp Games", "", true, ""},
     }};
     static constexpr int kHubSearch = 17;
     static constexpr int kHubFavourites = 18;
@@ -1470,7 +1471,6 @@ class Library final : public app::Concept
                                      ? hub_rows_[static_cast<std::size_t>(hub_row_)]
                                      : std::string();
         hub_counts_.fill(0);
-        hub_art_.fill({});
         hub_rows_.clear();
         std::vector<const Title *> matches;
         const std::string needle = folded(query_);
@@ -1481,8 +1481,6 @@ class Library final : public app::Concept
             {
                 const auto tile = static_cast<std::size_t>(category);
                 ++hub_counts_[tile];
-                if (hub_art_[tile].empty() && (title.texture != 0 || !title.icon.empty()))
-                    hub_art_[tile] = title.id;
             }
             const bool local_game = removed_ids_.count(title.id) == 0 &&
                                     !prefs_.title_hidden(title.id) &&
@@ -1856,6 +1854,29 @@ class Library final : public app::Concept
                            accent.with_alpha(focused ? 1.0f : 0.55f));
     }
 
+    bool draw_platform_logo(gfx::DrawList &list, const HubTile &tile, Rect bounds, Color ink,
+                            bool align_left = false) const
+    {
+        const std::string_view key(tile.logo);
+        const bool switch2 = key == "switch2";
+        const auto &logos = context_.library.platform_logos;
+        const auto logo =
+            std::find_if(logos.begin(), logos.end(), [&](const library::PlatformLogo &mark)
+                         { return mark.key == (switch2 ? "switch" : key); });
+        if (logo == logos.end())
+            return false;
+        const float badge = switch2 ? bounds.h * 0.45f : 0.0f;
+        const float width = std::min(bounds.w - badge, bounds.h * logo->aspect);
+        const float height = width / logo->aspect;
+        const float x = align_left ? bounds.x : bounds.cx() - (width + badge) * 0.5f;
+        list.image(logo->texture, {x, bounds.cy() - height * 0.5f, width, height}, {0, 0, 1, 1},
+                   ink, 0);
+        if (switch2)
+            ui::text(list, context_.fonts.semibold, "2", x + width + badge * 0.5f,
+                     bounds.cy() + badge * 0.33f, badge, ink, gfx::Align::center);
+        return true;
+    }
+
     void draw_hub(gfx::DrawList &list) const
     {
         const ui::Fonts &fonts = context_.fonts;
@@ -1932,28 +1953,12 @@ class Library final : public app::Concept
                 const HubTile &tile = kHubTiles[static_cast<std::size_t>(i)];
                 const Color accent = Color::rgb(accents[i % std::size(accents)]);
                 hub_panel(list, r, hub_focus_ == i, accent);
-                const Title *art = find_title(hub_art_[static_cast<std::size_t>(i)]);
-                if (art != nullptr && art->texture != 0)
+                if (!draw_platform_logo(list, tile, {r.x + 18, r.y + 45, r.w - 36, 115}, ink))
                 {
-                    const float aspect =
-                        art->icon_width > 0 && art->icon_height > 0
-                            ? static_cast<float>(art->icon_width) / art->icon_height
-                            : 1.0f;
-                    const float width = std::min(r.w - 26, 112.0f * aspect);
-                    const float height = width / aspect;
-                    list.image(art->texture,
-                               {r.cx() - width / 2, r.y + 83 - height / 2, width, height},
-                               {0, 0, 1, 1}, ink, 9);
+                    const std::string name = fonts.display.font->fit(tile.label, 26, r.w - 28);
+                    ui::text(list, fonts.display, name.c_str(), r.cx(), r.y + 114, 26, ink,
+                             gfx::Align::center);
                 }
-                else
-                {
-                    list.arc(r.cx(), r.y + 92, 43, 2, 0.25f, 5.4f, accent.with_alpha(0.65f));
-                    list.arc(r.cx(), r.y + 92, 51, 1, 2.1f, 6.15f, accent.with_alpha(0.35f));
-                }
-                const float size =
-                    fonts.display.font->measure(tile.label, 26) <= r.w - 18 ? 26 : 21;
-                ui::text(list, fonts.display, tile.label, r.cx(), r.y + 168, size, ink,
-                         gfx::Align::center);
                 const std::string count =
                     tile.integrated || hub_counts_[i] > 0 ? std::to_string(hub_counts_[i]) : "—";
                 ui::text(list, fonts.semibold, count.c_str(), r.x + r.w - 14, r.y + r.h - 13, 18,
@@ -2008,9 +2013,11 @@ class Library final : public app::Concept
             const bool active = hub_pane_ == HubPane::platforms && i == hub_platform_;
             if (active || i == hub_mode_ + 1)
                 hub_panel(list, row, active, violet);
-            const char *label = i == 0 ? "Home" : kHubTiles[i - 1].label;
-            ui::text(list, fonts.semibold, label, row.x + 15, row.y + 33, 22,
-                     active || i == hub_mode_ + 1 ? ink : muted);
+            const Color label_ink = active || i == hub_mode_ + 1 ? ink : muted;
+            if (i == 0 || !draw_platform_logo(list, kHubTiles[i - 1],
+                                              {row.x + 15, row.y + 11, 131, 28}, label_ink, true))
+                ui::text(list, fonts.semibold, i == 0 ? "Home" : kHubTiles[i - 1].label, row.x + 15,
+                         row.y + 33, 22, label_ink);
         }
         list.pop_transform();
         hub_panel(list, {289, 136, 557, 831}, false, violet);
@@ -2059,20 +2066,20 @@ class Library final : public app::Concept
                 context_.gameplay_preview_texture != 0;
             const std::uint32_t artwork =
                 title->sharp_texture != 0 ? title->sharp_texture : title->texture;
-            const std::uint32_t texture = preview ? context_.gameplay_preview_texture : artwork;
             const int w = title->sharp_texture != 0 ? title->sharp_width : title->icon_width;
             const int h = title->sharp_texture != 0 ? title->sharp_height : title->icon_height;
             const float artwork_aspect = w > 0 && h > 0 ? static_cast<float>(w) / h : 1.0f;
-            if (texture != 0)
+            if (preview)
             {
-                const float aspect = preview ? context_.gameplay_preview_aspect : artwork_aspect;
+                const float aspect = context_.gameplay_preview_aspect;
                 const float width = std::min(art.w - 20, (art.h - 20) * aspect);
                 const float height = width / aspect;
-                list.image(texture, {art.cx() - width / 2, art.cy() - height / 2, width, height},
+                list.image(context_.gameplay_preview_texture,
+                           {art.cx() - width / 2, art.cy() - height / 2, width, height},
                            {0, 0, 1, 1}, ink, 8);
             }
             else
-                ui::text(list, fonts.regular, "Artwork unavailable", art.cx(), art.cy(), 26, muted,
+                ui::text(list, fonts.regular, "No gameplay preview", art.cx(), art.cy(), 26, muted,
                          gfx::Align::center);
 
             hub_panel(list, {863, 589, 1010, 296}, false, violet);
@@ -7935,12 +7942,6 @@ class Library final : public app::Concept
                     want(static_cast<int>(title - titles().data()));
             }
         }
-        else
-        {
-            for (const std::string &id : hub_art_)
-                if (const Title *title = find_title(id))
-                    want(static_cast<int>(title - titles().data()));
-        }
         if (asked)
             art_sweep_ = std::max(art_sweep_, 2);
         if (!remote.empty() && sys::on_console())
@@ -11038,7 +11039,6 @@ class Library final : public app::Concept
     float next_network_check_ = 0.0f;
     std::uint64_t hub_title_bytes_ = 0;
     std::array<int, 17> hub_counts_{};
-    std::array<std::string, 17> hub_art_{};
     std::vector<std::string> hub_rows_;
     std::vector<orion::Drive> hub_drives_;
     orion::Installed hub_installed_;

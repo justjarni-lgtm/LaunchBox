@@ -179,13 +179,13 @@ when the return setting is enabled.
 
 ## Gameplay previews
 
-Copy a short animated WebP or GIF to `/data/orion/videos/` using FTP or a
-file manager. Name it with the game's title ID (for example
+ORION creates `/data/orion/videos/` at startup. Copy a short animated WebP or
+GIF there using FTP or a file manager. Name it with the game's title ID (for example
 `PPSA90101.webp`) or its displayed title. To use a hosted clip, create a
 matching `.url` text file with one direct HTTPS URL. Local clips take
-priority. ORION plays the clip muted after focus settles and goes back to
-artwork on focus changes, when playback is unavailable, or with reduced
-motion enabled.
+priority. ORION loops the clip silently after focus settles, stops it when you move to
+another title, and leaves the cover visible below the preview. Reduced motion
+disables autoplay.
 
 For an MP4 or other source, make a short preview with FFmpeg first:
 

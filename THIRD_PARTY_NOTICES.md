@@ -204,3 +204,14 @@ cover art inside the app is rendered at start-up from invented titles; no real
 product's name, artwork or trademark is used.
 
 No proprietary runtime module, encryption key, or game file is included.
+
+## Platform category marks
+
+`assets/platform-logos/*.png` contains monochrome, cropped conversions of
+the system marks from Anthony Caccese's [Art Book Next for ES-DE](https://github.com/anthonycaccese/art-book-next-es-de/tree/d772d07109701d9bd7c9fda305bfef6601105ab8/_inc/systems/logos)
+and its [Batocera variant](https://github.com/anthonycaccese/art-book-next-es/blob/9a50ef366e750aabfab29e6915a2867607212971/_inc/systems/logos/ps5.svg)
+for PS5. The source credits [Dan Patrick](https://archive.org/details/console-logos-professionally-redrawn-plus-official-versions)
+for most of the system marks. These assets are distributed separately from
+ORION's code under [CC BY-NC-SA 2.0](https://creativecommons.org/licenses/by-nc-sa/2.0/).
+The platform marks identify the corresponding platforms and belong to their
+respective trademark owners.
