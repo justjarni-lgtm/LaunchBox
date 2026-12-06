@@ -77,6 +77,20 @@ TEST_F(LibraryDesign, ManageGamesOpensTheNewHubScreen)
     EXPECT_TRUE(played(Cue::select));
 }
 
+TEST_F(LibraryDesign, RestoresTheFilteredPs5LibraryAfterRestart)
+{
+    const std::string dir = ::testing::TempDir() + "orion-native-return-selection";
+    ASSERT_TRUE(hui::save::ensure_directory(dir));
+    library_.state_dir = dir;
+    const std::string marker = dir + "/return-selection.txt";
+    ASSERT_TRUE(hui::save::write_atomic(marker, "PPSA90101\n0 0 1\nStarfall").empty());
+    auto design = with_fixture(false);
+    EXPECT_FALSE(std::filesystem::exists(marker));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::modal_open));
+    expect_drawable(*design);
+}
+
 TEST_F(LibraryDesign, HubLaunchCanBeCancelledBeforeTheHelperRuns)
 {
     auto design = with_fixture(false);

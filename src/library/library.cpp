@@ -347,8 +347,10 @@ std::string registered_line(const Title &title)
     std::string line = title.id + "\t" + std::to_string(static_cast<int>(title.platform)) + "\t" +
                        std::to_string(static_cast<int>(title.category)) + "\t" +
                        (title.homebrew ? "1" : "0") + "\t" + field(title.name);
-    if (!title.version.empty() || !title.description.empty())
+    if (!title.version.empty() || !title.description.empty() || !title.path.empty())
         line += "\t" + field(title.version) + "\t" + field(title.description);
+    if (!title.path.empty())
+        line += "\t" + field(title.path);
     return line + "\n";
 }
 
@@ -382,15 +384,26 @@ int merge_registered(Library &library, std::string_view cache, const std::string
         const std::string_view name = metadata.substr(0, name_end);
         std::string_view version;
         std::string_view description;
+        std::string_view path;
         if (name_end != std::string_view::npos)
         {
             const std::string_view rest = metadata.substr(name_end + 1);
             const std::size_t version_end = rest.find('\t');
             version = rest.substr(0, version_end);
             if (version_end != std::string_view::npos)
-                description = rest.substr(version_end + 1);
+            {
+                const std::string_view tail = rest.substr(version_end + 1);
+                const std::size_t separator = tail.find('\t');
+                description = tail.substr(0, separator);
+                if (separator != std::string_view::npos)
+                    path = tail.substr(separator + 1);
+            }
         }
         const std::string id(fields[0]);
+        const std::string suffix = "/app/" + id;
+        if (path != "/user" + suffix && path != "/mnt/ext0/user" + suffix &&
+            path != "/mnt/ext1/user" + suffix)
+            path = {};
         const auto listed = std::find_if(library.titles.begin(), library.titles.end(),
                                          [&](const Title &t) { return t.id == id; });
         if (listed != library.titles.end())
@@ -406,6 +419,8 @@ int merge_registered(Library &library, std::string_view cache, const std::string
             if (!description.empty() &&
                 (listed->description.empty() || listed->source == Source::installed))
                 listed->description = description;
+            if (listed->source == Source::installed && !path.empty())
+                listed->path = path;
             continue;
         }
         const auto number = [](std::string_view text, int top)
@@ -422,6 +437,7 @@ int merge_registered(Library &library, std::string_view cache, const std::string
         title.name = name;
         title.version = version;
         title.description = description;
+        title.path = path;
         title.platform = static_cast<Platform>(platform);
         title.category = static_cast<Category>(category);
         title.homebrew = fields[3] == "1";

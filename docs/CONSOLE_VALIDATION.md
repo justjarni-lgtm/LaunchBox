@@ -164,3 +164,30 @@ State these as "not verified" until someone has checked them by hand:
 - how the controller rumble feels, and the light bar colour;
 - how focus movement feels on a real stick (dead zone, repeat rate);
 - text legibility from the sofa on the actual TV.
+
+## Native PS5 and PS4 launch and return
+
+ORION sends the installed title ID to the existing PS5 launch helper. The
+system runs each game in its own application process. ORION saves the library,
+selection, search, storage filter and sort before handing off, then restores
+the selected row when the helper reopens it. The visible list window follows
+that row. Launcher Lock Mode requests return even when the separate return
+preference is off. It guards ORION's own exit shortcut. PS5 system controls
+remain available.
+
+On a physical console, test one installed PS5 game and one PS4 game, with an
+extended-storage title where available.
+
+1. Confirm the platform, storage, title count and available metadata against
+   the console. Install an update, rescan, and compare the installed version.
+2. Select a game from a filtered or reverse-sorted list. Confirm the launch
+   animation plays and the selected title opens directly.
+3. Use **PS button → Close Game**. Confirm ORION reopens on the same game with
+   the same list state. Repeat with Launcher Lock Mode enabled and the normal
+   return preference disabled.
+4. Switch to a different game from the system UI. Confirm the helper leaves
+   the new foreground title alone.
+
+ORION reports the version supplied by installed metadata. A separate active
+patch version requires a console source that identifies it. Native cheat and
+patch injection needs a verified game-specific interface.

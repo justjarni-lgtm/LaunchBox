@@ -104,7 +104,10 @@ TEST(Library, KeepsLocalDescriptionsAndBaseVersionsInTheRegisteredCache)
                                          &title));
     EXPECT_EQ(title.description, "Una historia.");
     library::Library titles;
+    const std::string path = "/mnt/ext1/user/app/PPSA90101";
+    title.path = path;
     ASSERT_EQ(library::merge_registered(titles, library::registered_line(title), "", ""), 1);
+    EXPECT_EQ(titles.titles[0].path, path);
     EXPECT_EQ(titles.titles[0].version, "01.002.000");
     EXPECT_EQ(titles.titles[0].description, "Una historia.");
     EXPECT_EQ(titles.titles[0].name, "Estrella");

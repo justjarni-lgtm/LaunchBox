@@ -1069,7 +1069,7 @@ class Library final : public app::Concept
             update_browse(input, feedback);
         hub_open_ = std::min(1.0f, hub_open_ + dt * 4.5f);
         update_gameplay_preview(dt);
-        if (hub_mode_ >= 0)
+        if (hub_mode_ >= 0 && hub_mode_ != kHubManage)
         {
             const Title *title = hub_title();
             hub_title_bytes_ = title != nullptr ? size_of(*title) : 0;
@@ -1748,21 +1748,48 @@ class Library final : public app::Concept
         menu_.open({1642, 899, 232, 66}, feedback);
     }
 
-    // The animation finishes before the existing launch helper is sent.
-    // It can be cancelled without having started the game.
     void restore_hub_selection()
     {
         const std::string &state = context_.library.state_dir;
-        std::string id;
-        if (state.empty() || !save::read_file(state + "/return-selection.txt", &id, 128))
+        std::string saved;
+        if (state.empty() || !save::read_file(state + "/return-selection.txt", &saved, 1024))
             return;
-        std::remove((state + "/return-selection.txt").c_str());
+        const auto first = saved.find('\n');
+        const std::string id = saved.substr(0, first);
         const Title *title = find_title(id);
         if (title == nullptr || hub_category(*title) < 0)
             return;
+        std::remove((state + "/return-selection.txt").c_str());
+        int mode = hub_category(*title), storage = 0, reverse = 0;
+        std::string search;
+        if (first != std::string::npos)
+        {
+            const auto end = saved.find('\n', first + 1);
+            int saved_mode = 0, saved_storage = 0, saved_reverse = 0;
+            if (end != std::string::npos &&
+                std::sscanf(saved.c_str() + first + 1, "%d %d %d", &saved_mode, &saved_storage,
+                            &saved_reverse) == 3 &&
+                saved_mode >= 0 && saved_mode <= kHubRecent && saved_storage >= 0 &&
+                saved_storage < static_cast<int>(kHubStorage.size()))
+            {
+                mode = saved_mode;
+                storage = saved_storage;
+                reverse = saved_reverse != 0;
+                search = saved.substr(end + 1);
+            }
+        }
         app::Feedback feedback;
-        open_hub(hub_category(*title), feedback);
-        const auto at = std::find(hub_rows_.begin(), hub_rows_.end(), id);
+        open_hub(mode, feedback);
+        hub_storage_ = storage;
+        hub_reverse_ = reverse != 0;
+        query_ = std::move(search);
+        rebuild_hub();
+        auto at = std::find(hub_rows_.begin(), hub_rows_.end(), id);
+        if (at == hub_rows_.end())
+        {
+            open_hub(hub_category(*title), feedback);
+            at = std::find(hub_rows_.begin(), hub_rows_.end(), id);
+        }
         if (at != hub_rows_.end())
             hub_row_ = static_cast<int>(at - hub_rows_.begin());
     }
@@ -1775,6 +1802,7 @@ class Library final : public app::Concept
         return player.app != nullptr && player.app->starts_games;
     }
 
+    // The animation finishes before the launch helper is sent.
     void queue_hub_launch(const std::string &id, app::Feedback &feedback)
     {
         if (launch_pending_ > 0.0f || !hub_launch_id_.empty())
@@ -4024,6 +4052,10 @@ class Library final : public app::Concept
         rebuild();
         settings_.set_tabs(every_tab());
         settings_.set_labels(every_label());
+        if (hub_mode_ == -1)
+            restore_hub_selection();
+        else if (hub_mode_ >= 0 && hub_mode_ != kHubManage)
+            hub_installed_ = orion::read_installed(context_.library.state_dir);
         // Titles that joined (installed while ORION ran) get their pictures.
         if (prefs_.game_backgrounds && sys::on_console())
             request_backdrops();
@@ -7687,14 +7719,26 @@ class Library final : public app::Concept
             why = trf("could not write {0}", {staged_note});
         else
         {
+            const std::string checkpoint = dir + "/return-selection.txt";
+            const bool returning =
+                !dir.empty() && !self.empty() && (prefs_.return_on_close || prefs_.launcher_lock);
+            if (returning)
+            {
+                const std::string saved = title->id + "\n" + std::to_string(hub_mode_) + " " +
+                                          std::to_string(hub_storage_) + " " +
+                                          (hub_reverse_ ? "1" : "0") + "\n" + query_;
+                const std::string error = save::write_atomic(checkpoint, saved);
+                if (!error.empty())
+                    log_launch(*title, "could not save the library selection: " + error);
+            }
             why = send_helper(request);
             launch_ok_ = why.empty();
+            if (returning && !launch_ok_)
+                std::remove(checkpoint.c_str());
         }
 
         if (launch_ok_)
         {
-            if (!dir.empty() && (prefs_.return_on_close || prefs_.launcher_lock))
-                save::write_atomic(dir + "/return-selection.txt", title->id);
             log_launch(*title, "sent the helper to 127.0.0.1:" + std::to_string(kLoaderPort) +
                                    "; closing ORION");
             launch_message_ = app != nullptr && !app->starts_games
