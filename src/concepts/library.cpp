@@ -1955,8 +1955,9 @@ class Library final : public app::Concept
                 hub_panel(list, r, hub_focus_ == i, accent);
                 if (!draw_platform_logo(list, tile, {r.x + 18, r.y + 45, r.w - 36, 115}, ink))
                 {
-                    const std::string name = fonts.display.font->fit(tile.label, 26, r.w - 28);
-                    ui::text(list, fonts.display, name.c_str(), r.cx(), r.y + 114, 26, ink,
+                    const float size =
+                        fonts.display.font->measure(tile.label, 26) <= r.w - 24 ? 26 : 20;
+                    ui::text(list, fonts.display, tile.label, r.cx(), r.y + 114, size, ink,
                              gfx::Align::center);
                 }
                 const std::string count =
