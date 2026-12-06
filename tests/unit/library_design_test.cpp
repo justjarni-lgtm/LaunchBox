@@ -35,10 +35,7 @@ class LibraryDesign : public hui::testing::ConceptFixture
 
     std::unique_ptr<hui::app::Concept> make_management_library()
     {
-        auto design = hui::concepts::make_library(context_);
-        if (!library_.offer_setup)
-            enter_management(*design);
-        return design;
+        return hui::concepts::make_library_grid_fixture(context_);
     }
 
     // The invented library of tests/fixtures/library: seven titles, one row.
@@ -66,6 +63,18 @@ TEST_F(LibraryDesign, HubSearchOpensDetailsBeforePlay)
     expect_drawable(*design);
     send(*design, press(hui::Action::back));
     EXPECT_TRUE(played(Cue::modal_close));
+}
+
+TEST_F(LibraryDesign, ManageGamesOpensTheNewHubScreen)
+{
+    auto design = with_fixture(false);
+    enter_management(*design);
+    expect_drawable(*design);
+    send(*design, nav(Direction::down));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(context_.rescan_requested);
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::select));
 }
 
 TEST_F(LibraryDesign, HubLaunchCanBeCancelledBeforeTheHelperRuns)
@@ -121,7 +130,6 @@ TEST_F(LibraryDesign, ANewConsoleStartsOnTheSetupAndCanSkipIt)
         send(*design, nav(Direction::down));
     send(*design, press(hui::Action::confirm));
     EXPECT_TRUE(hui::orion::load_prefs(dir).setup_done);
-    enter_management(*design);
     send(*design, press(hui::Action::page_next));
     EXPECT_TRUE(played(Cue::tab));
 }

@@ -77,11 +77,11 @@ game folders and direct launch need a separate integration.
 
 | App | Release title ID | ORION support |
 | --- | --- | --- |
-| Trinity 360 | `PPSA83600` | Detection only |
+| Trinity 360 | `PPSA83600` | Discovery in ORION-configured folders |
 | PSP5 | `PPSA99131` | Scanning and opening the emulator |
 | PS5SX2 | `PPSA99203` | Scanning and launch handoff |
 | SwanStationPS5 | `PPSA98510` | Scanning and launch handoff |
-| PS5SX3 | `PPSA99303` | Detection only |
+| PS5SX3 | `PPSA99303` | Discovery in ORION-configured folders |
 | Porpoise | `PPSA99764` | Wii and GameCube scanning and launch handoff |
 | Porpoise2 | `PPSA99765` | GameCube detection |
 | Genesis Plus GX PS5 | `PPSA99921` | Scanning and launch handoff |
@@ -146,7 +146,25 @@ keys with ORION.
 
 These launch and configuration interfaces were checked against upstream source.
 Console execution and library formats beyond the listed ones still need testing.
-PS5SX3 and Trinity 360 still need a verified game handoff.
+PS5SX3 and Trinity 360 still need a verified game handoff, settings interface,
+and default storage paths. In ORION, open **Game Settings → Emulators** and add
+the game folder for each installed app, on internal storage or a mounted drive.
+The PS5SX3 scanner reads standard extracted PS3 game folders with
+`PARAM.SFO` and `USRDIR/EBOOT.BIN`. The Trinity scanner recognises
+`default.xex` by its XEX2 signature and validates Xbox 360 STFS game packages.
+This identifies local game files independently of compatibility with each
+emulator build. The scans never pass arguments to those titles.
+
+ORION's standalone integrations hand selected games to a separate PS5 app.
+RetroArch runs its own libretro cores. No standalone emulator runs embedded in
+ORION. When the PS5 launch helper returns to ORION, ORION restores the last
+launched game's platform and row if the game is still available.
+
+In the PSP5 emulator page, ORION can read and change the texture replacement,
+texture dumping, USB controller and frame generation switches that are present
+in the installed version's `config/psp5.txt`. **Reset PSP5 options** restores
+those switches to the upstream defaults and leaves other entries, including
+per-game cheats, intact. [PSP5 configuration source](https://github.com/tsuramatsu1/psp5/blob/HEAD/src/ui/PS5Prefs.cpp)
 
 | Emulator | In-game shortcut provided by the emulator |
 | --- | --- |

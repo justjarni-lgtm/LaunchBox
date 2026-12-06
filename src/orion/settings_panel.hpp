@@ -328,7 +328,8 @@ class SettingsPanel
     // After a scan: the rail (Box art comes and goes with the systems) and
     // the rows, staying in the section that is showing.
     void rebuild_nav(const Look &look, const LibraryPrefs &prefs);
-    void open(const Look &look, const LibraryPrefs &prefs, ui::Feedback &feedback);
+    void open(const Look &look, const LibraryPrefs &prefs, ui::Feedback &feedback,
+              Section section = Section::library);
     // Opens straight on one tab's page.
     void open_tab(const std::string &key, const Look &look, const LibraryPrefs &prefs,
                   ui::Feedback &feedback);

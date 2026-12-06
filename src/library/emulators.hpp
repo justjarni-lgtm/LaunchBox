@@ -6,7 +6,9 @@
 
 #include "library/library.hpp"
 
+#include <array>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -72,6 +74,11 @@ bool supports_emulator_scan(std::string_view key);
 // PSP5 reads its per-disc switch from config/psp5.txt. Expose it only when
 // a PBP or ISO supplies a valid DISC_ID and the emulator has a matching cheat file.
 std::string psp5_cheat_disc_id(const std::string &game, const std::string &app_root);
+// Entries present in PSP5's config/psp5.txt, in this order.
+using Psp5Options = std::array<std::optional<bool>, 4>;
+inline constexpr Psp5Options kPsp5Defaults = {true, false, true, false};
+Psp5Options psp5_options(const std::string &root);
+bool write_psp5_options(const std::string &root, const Psp5Options &options);
 bool psp5_cheats_enabled(const std::string &app_root, const std::string &disc_id);
 bool set_psp5_cheats(const std::string &app_root, const std::string &disc_id, bool enabled);
 // Which of them an installed title is ("porpoise"), or empty.

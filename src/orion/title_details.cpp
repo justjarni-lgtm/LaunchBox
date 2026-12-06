@@ -167,7 +167,7 @@ void TitleDetails::set_theme(const ui::Theme &theme, bool reduced_motion)
     sheet_.style.reduced_motion = rows_.style.reduced_motion = reduced_motion;
 }
 
-void TitleDetails::open(TitleFacts facts, ui::Feedback &feedback)
+void TitleDetails::open(TitleFacts facts, ui::Feedback &feedback, bool content_only)
 {
     facts_ = std::move(facts);
     sheet_.set_title(facts_.name);
@@ -196,7 +196,15 @@ void TitleDetails::open(TitleFacts facts, ui::Feedback &feedback)
         if (::stat(facts_.path.c_str(), &info) == 0 && S_ISREG(info.st_mode))
             size = format_bytes(static_cast<std::uint64_t>(info.st_size));
     }
-    rows_.set_items(title_detail_rows(facts_, size));
+    auto items = title_detail_rows(facts_, size);
+    if (content_only)
+    {
+        const auto first = std::find_if(items.begin(), items.end(), [](const ui::DetailItem &item)
+                                        { return item.header && item.label == tr("DLC"); });
+        if (first != items.end())
+            items.erase(items.begin(), first);
+    }
+    rows_.set_items(std::move(items));
     rows_.set_focus(0);
     rows_.set_active(true);
     layout();

@@ -840,6 +840,7 @@ LibraryPrefs load_prefs(const std::string &state_dir)
     prefs.moved_leave_shelf = root["moved_leave_shelf"].bool_or(prefs.moved_leave_shelf);
     prefs.auto_art = root["auto_art"].bool_or(prefs.auto_art);
     prefs.return_on_close = root["return_on_close"].bool_or(prefs.return_on_close);
+    prefs.launcher_lock = root["launcher_lock"].bool_or(false);
     prefs.retroarch_shortcuts = root["retroarch_shortcuts"].bool_or(prefs.retroarch_shortcuts);
     prefs.check_updates = root["check_updates"].bool_or(prefs.check_updates);
     prefs.auto_update = root["auto_update"].bool_or(prefs.auto_update);
@@ -897,6 +898,7 @@ bool save_prefs(const std::string &state_dir, const LibraryPrefs &prefs)
     text += std::string("  \"moved_leave_shelf\": ") +
             (prefs.moved_leave_shelf ? "true" : "false") + ",\n";
     text += std::string("  \"auto_art\": ") + (prefs.auto_art ? "true" : "false") + ",\n";
+    text += std::string("  \"launcher_lock\": ") + (prefs.launcher_lock ? "true" : "false") + ",\n";
     text +=
         std::string("  \"return_on_close\": ") + (prefs.return_on_close ? "true" : "false") + ",\n";
     text += std::string("  \"retroarch_shortcuts\": ") +

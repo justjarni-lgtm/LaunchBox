@@ -87,7 +87,7 @@ class TitleDetails
 
     TitleDetails();
     void set_theme(const ui::Theme &theme, bool reduced_motion);
-    void open(TitleFacts facts, ui::Feedback &feedback);
+    void open(TitleFacts facts, ui::Feedback &feedback, bool content_only = false);
     void close(ui::Feedback &feedback);
     bool is_open() const
     {

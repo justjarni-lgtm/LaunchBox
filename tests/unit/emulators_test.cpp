@@ -1056,6 +1056,62 @@ TEST(Emulators, ScansSwanStationPlaylistsAndEglantineGameFolders)
     fs::remove_all(root);
 }
 
+TEST(Emulators, DiscoversPs3AndTrinityWithoutAddingUnverifiedPlayers)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "orion-ps3-trinity-library";
+    fs::remove_all(root);
+    std::string sfo(56, '\0');
+    sfo.replace(0, 4, std::string("\0PSF", 4));
+    put_little(sfo, 8, 36, 4);
+    put_little(sfo, 12, 46, 4);
+    put_little(sfo, 16, 1, 4);
+    put_little(sfo, 20, 0x02040000, 4);
+    put_little(sfo, 24, 10, 4);
+    sfo.replace(36, 8, "TITLE_ID");
+    sfo.replace(46, 9, "BLUS12345");
+    write_file(root / "ps3/Harbor/PS3_GAME/PARAM.SFO", sfo);
+    write_file(root / "ps3/Harbor/PS3_GAME/USRDIR/EBOOT.BIN", "disc data");
+    write_file(root / "ps3/Harbor/PS3_GAME/ICON0.PNG", "artwork");
+    write_file(root / "trinity/Valley/default.xex", "XEX2");
+    write_file(root / "trinity/Invalid/default.xex", "not an XEX");
+    write_file(root / "trinity/Unknown.iso", "unverified image");
+    const std::vector<library::Title> titles = {
+        app_title("PPSA99303", "PS5SX3", (root / "ps3-app").string()),
+        app_title("PPSA83600", "Trinity 360", (root / "trinity-app").string()),
+    };
+    std::vector<library::Title> games;
+    const auto emulator = library::scan_emulators(
+        titles,
+        {{(root / "ps3").string(), "", "ps5sx3"}, {(root / "trinity").string(), "", "trinity360"}},
+        &games);
+    ASSERT_EQ(games.size(), 2u);
+    for (const auto &game : games)
+        EXPECT_TRUE(library::players_for(emulator, game).empty());
+    EXPECT_TRUE(
+        std::any_of(games.begin(), games.end(), [](const library::Title &title)
+                    { return title.serial == "BLUS12345" && title.icon.ends_with("/ICON0.PNG"); }));
+    fs::remove_all(root);
+}
+
+TEST(Emulators, Psp5SettingsPreserveCheatsAndUnknownConfiguration)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "orion-psp-options";
+    const fs::path config = root / "config/psp5.txt";
+    write_file(config, "framegen=0\r\ncheats=ULUS12345\nunknown=keep\n");
+    auto options = library::psp5_options(root.string());
+    EXPECT_FALSE(options[0].has_value());
+    ASSERT_EQ(options[3], false);
+    options[3] = true;
+    ASSERT_TRUE(library::write_psp5_options(root.string(), options));
+    EXPECT_EQ(library::psp5_options(root.string())[3], true);
+    std::string text;
+    ASSERT_TRUE(hui::save::read_file(config.string(), &text));
+    EXPECT_EQ(text, "framegen=1\r\ncheats=ULUS12345\nunknown=keep\n");
+    fs::remove_all(root);
+}
+
 TEST(Emulators, KeepsPsp5CheatsScopedToTheGameDiscId)
 {
     namespace fs = std::filesystem;

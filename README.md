@@ -10,6 +10,26 @@ bug reports: the [ORION Discord](https://discord.gg/SS7N7ukzQv).
 
 ![ORION's library in Grid view](docs/screenshots/grid.jpg)
 
+### Platform library controls
+
+Open a platform on the Emulator Hub. Press Left from the game list to reach the
+platform sidebar, or Right to reach the game actions. Triangle opens search,
+L1 cycles storage filters and R1 reverses the alphabetical sort. Manage Games
+opens the library tools, with title removal and artwork actions under **More**
+for an individual game.
+
+**Game Settings → System → Launcher Lock Mode** disables ORION's hold-to-exit
+shortcut and requests return-to-ORION after supported launches. Hold L1 and
+R1 together while confirming that setting to turn it off. If controller access
+is unavailable, set `launcher_lock` to `false` in `/data/orion/library.json`
+before starting ORION. The PS button and console safety controls remain
+available. Existing autoboot still uses the configured jailbreak loader.
+
+For games missing artwork, save a PNG, JPG, JPEG or WebP beside the ROM using
+the same filename stem, or retry online matching from **Manage Games →
+Download artwork**. Online coverage varies by game and source.
+
+
 ## Features
 
 **One library for everything**

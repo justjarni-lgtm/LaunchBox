@@ -1362,7 +1362,8 @@ int add_x360_folder(Emulator &emulator, std::size_t app_index, const std::string
         if (entry.directory)
         {
             std::string name;
-            if (files.has(path + "/default.xex"))
+            if (files.has(path + "/default.xex") &&
+                (app.key == "ps5x360" || read_head(path + "/default.xex").starts_with("XEX2")))
                 add(path + "/default.xex", entry.name + ".",
                     {path + "/cover.png", path + "/cover.jpg"});
             else if (const std::string found = package(path, &name); !found.empty())
@@ -1372,12 +1373,13 @@ int add_x360_folder(Emulator &emulator, std::size_t app_index, const std::string
                     {path + "/cover.png", path + "/cover.jpg"});
             continue;
         }
-        if (entry.name == "default.xex")
+        if (entry.name == "default.xex" &&
+            (app.key == "ps5x360" || read_head(path).starts_with("XEX2")))
         {
             add(path, folder_name + ".", {dir + "/cover.png", dir + "/cover.jpg"});
             continue;
         }
-        if (extension_of(entry.name) != "iso")
+        if (app.key != "ps5x360" || extension_of(entry.name) != "iso")
             continue;
         const std::string stem = entry.name.substr(0, entry.name.rfind('.'));
         // A disc in a folder of its own may be called just game.iso.
@@ -1393,6 +1395,51 @@ int add_x360_folder(Emulator &emulator, std::size_t app_index, const std::string
     return added;
 }
 
+// Standard extracted PS3 discs and installed PS3 game directories. Only user
+// configured roots are scanned until the PS5SX3 build's defaults are verified.
+int add_ps3_folder(Emulator &emulator, std::size_t app_index, const std::string &path,
+                   const std::string &system, std::vector<Title> *roms)
+{
+    constexpr std::string_view ps3 = "Sony - PlayStation 3";
+    if (!system.empty() && system != ps3)
+        return 0;
+    auto &app = emulator.apps[app_index];
+    FolderIndex files;
+    std::vector<Title> found;
+    for (const std::string &folder : {path + "/PS3_GAME", path})
+    {
+        std::string sfo;
+        Title title;
+        if (!files.has(folder + "/USRDIR/EBOOT.BIN") ||
+            !save::read_file(folder + "/PARAM.SFO", &sfo, 64u << 10) ||
+            !read_param_sfo(sfo, &title))
+            continue;
+        title.serial = title.id;
+        title.system = ps3;
+        title.path = folder + "/USRDIR/EBOOT.BIN";
+        title.rom = seen_by(app, title.path);
+        title.id = rom_id(title.rom);
+        title.launcher = app.title_id;
+        title.category = Category::game;
+        title.platform = Platform::unknown;
+        title.source = Source::image;
+        for (const std::string &cover :
+             {path + "/cover.png", path + "/cover.jpg", folder + "/ICON0.PNG"})
+        {
+            if (files.has(cover))
+            {
+                title.icon = cover;
+                break;
+            }
+        }
+        found.push_back(std::move(title));
+        break;
+    }
+    const int added = place_games(emulator, found, roms);
+    app.games += added;
+    return added;
+}
+
 int add_app_folder(Emulator &emulator, std::size_t app_index, const std::string &dir,
                    const std::string &system, std::vector<Title> *roms)
 {
@@ -1402,7 +1449,9 @@ int add_app_folder(Emulator &emulator, std::size_t app_index, const std::string 
         return add_file_folder(emulator, app_index, dir, system, roms);
     if (key == "psp5" || key == "genesisplusgx" || key == "megastation")
         return add_psp_sega_folder(emulator, app_index, dir, system, roms);
-    if (key == "ps5x360")
+    if (key == "ps5sx3")
+        return add_ps3_folder(emulator, app_index, dir, system, roms);
+    if (key == "ps5x360" || key == "trinity360")
         return add_x360_folder(emulator, app_index, dir, system, roms);
     const EmulatorApp &app = emulator.apps[app_index];
     if (app.key == "ecam")
@@ -1560,7 +1609,7 @@ std::span<const KnownEmulator> known_emulators()
 
 bool supports_emulator_scan(std::string_view key)
 {
-    return starts_games(key) || key == "psp5";
+    return starts_games(key) || key == "psp5" || key == "ps5sx3" || key == "trinity360";
 }
 
 namespace
@@ -1690,6 +1739,63 @@ std::string psp5_cheat_disc_id(const std::string &game, const std::string &app_r
             return id;
     }
     return {};
+}
+
+namespace
+{
+constexpr std::array<std::string_view, 4> kPsp5Keys = {
+    "replacetextures=", "savenewtextures=", "usbpads=", "framegen="};
+} // namespace
+
+Psp5Options psp5_options(const std::string &root)
+{
+    Psp5Options options;
+    std::string text;
+    if (!save::read_file(root + "/config/psp5.txt", &text, 64u << 10))
+        return options;
+    for (const std::string &line : split(text, '\n', false))
+    {
+        for (std::size_t i = 0; i < kPsp5Keys.size(); ++i)
+        {
+            if (!line.starts_with(kPsp5Keys[i]))
+                continue;
+            std::string_view value(line);
+            value.remove_prefix(kPsp5Keys[i].size());
+            value = value.substr(0, value.find_first_of(" \t\r"));
+            if (value == "0" || value == "1")
+                options[i] = value == "1";
+        }
+    }
+    return options;
+}
+
+bool write_psp5_options(const std::string &root, const Psp5Options &options)
+{
+    const std::string path = root + "/config/psp5.txt";
+    std::string text;
+    if (!save::read_file(path, &text, 64u << 10))
+        return false;
+    for (std::size_t start = 0; start < text.size();)
+    {
+        std::size_t end = text.find('\n', start);
+        if (end == std::string::npos)
+            end = text.size();
+        const std::string_view line = std::string_view(text).substr(start, end - start);
+        for (std::size_t i = 0; i < kPsp5Keys.size(); ++i)
+        {
+            const std::string_view key = kPsp5Keys[i];
+            if (!options[i].has_value() || !line.starts_with(key))
+                continue;
+            const std::size_t value = start + key.size();
+            if (value < end && (text[value] == '0' || text[value] == '1') &&
+                (value + 1 == end ||
+                 std::string_view(" \t\r").find(text[value + 1]) != std::string_view::npos))
+                text[value] = *options[i] ? '1' : '0';
+            break;
+        }
+        start = end + 1;
+    }
+    return save::write_atomic(path, text).empty();
 }
 
 bool psp5_cheats_enabled(const std::string &app_root, const std::string &disc_id)
@@ -2468,6 +2574,13 @@ int attach_emulator_covers(std::vector<Title> &roms, const std::string &pcsx2_di
             Disc disc;
             if (read_nintendo_disc(read_head(rom.path), &disc) && !disc.id.empty())
                 candidates.push_back(porpoise_dir + "/covers/" + disc.id + ".png");
+        }
+        const std::size_t extension = rom.path.rfind('.');
+        if (extension != std::string::npos && extension > rom.path.rfind('/'))
+        {
+            const std::string stem = rom.path.substr(0, extension);
+            for (const char *suffix : {".png", ".jpg", ".jpeg", ".webp"})
+                candidates.push_back(stem + suffix);
         }
         for (const std::string &candidate : candidates)
         {

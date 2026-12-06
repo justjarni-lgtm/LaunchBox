@@ -258,6 +258,7 @@ struct LibraryPrefs
     bool auto_art = true;
     // A game started from ORION brings ORION back when it closes.
     bool return_on_close = true;
+    bool launcher_lock = false;
     bool retroarch_shortcuts = false;
     // Ask GitHub for a newer ORION each time it opens (orion/updates.hpp).
     bool check_updates = true;
