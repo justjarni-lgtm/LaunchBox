@@ -96,7 +96,6 @@ TEST_F(LibraryDesign, HomeSidebarOpensThePs5Library)
     auto design = with_fixture(false);
     send(*design, nav(Direction::left));
     send(*design, nav(Direction::down));
-    send(*design, nav(Direction::down));
     send(*design, press(hui::Action::confirm));
     EXPECT_TRUE(played(Cue::select));
     send(*design, press(hui::Action::west));

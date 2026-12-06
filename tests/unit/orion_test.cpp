@@ -6,6 +6,7 @@
 #include "library/json.hpp"
 #include "orion/look.hpp"
 #include "orion/prefs.hpp"
+#include "orion/emulator_game_settings.hpp"
 #include "orion/theme_file.hpp"
 
 #include <gtest/gtest.h>
@@ -25,6 +26,25 @@ std::string fresh_dir(const char *name)
     std::remove((dir + "/library.json").c_str());
     std::remove((dir + "/theme.json").c_str());
     return dir;
+}
+
+TEST(OrionPs5sx3, UpdatesOnlyTheExistingVideoResolution)
+{
+    const std::string root = ::testing::TempDir() + "orion-ps5sx3-resolution";
+    ASSERT_TRUE(hui::save::ensure_directory(root));
+    ASSERT_TRUE(hui::save::ensure_directory(root + "/game_configs"));
+    const std::string path = root + "/game_configs/config_BLUS30127.yml";
+    const std::string config =
+        "# Existing game config\r\nVideo:\r\n  Resolution Scale: 100 # preserve\r\n"
+        "Audio:\r\n  Resolution Scale: 150\r\n";
+    ASSERT_TRUE(hui::save::write_atomic(path, config).empty());
+    EXPECT_EQ(hui::orion::ps5sx3_resolution_scale(root, "BLUS30127"), 100);
+    EXPECT_FALSE(hui::orion::set_ps5sx3_resolution_scale(root, "../bad", 200));
+    ASSERT_TRUE(hui::orion::set_ps5sx3_resolution_scale(root, "BLUS30127", 200));
+    std::string actual;
+    ASSERT_TRUE(hui::save::read_file(path, &actual));
+    EXPECT_EQ(actual, std::string(config).replace(config.find("100"), 3, "200"));
+    EXPECT_EQ(hui::orion::ps5sx3_resolution_scale(root, "BLUS30127"), 200);
 }
 
 TEST(Json, QuotesWhatAWriterNeeds)

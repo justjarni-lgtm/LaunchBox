@@ -39,6 +39,7 @@
 #include "orion/game_install.hpp"
 #include "orion/look.hpp"
 #include "orion/playtime.hpp"
+#include "orion/emulator_game_settings.hpp"
 #include "orion/prefs.hpp"
 #include "orion/settings_panel.hpp"
 #include "orion/sizes.hpp"
@@ -306,7 +307,6 @@ constexpr const char *kTechniques[] = {
 constexpr app::TourStep kTour[] = {
     {0.8f, 0, Direction::none, "hub"},
     {0.2f, 0, Direction::left},
-    {0.2f, 0, Direction::down},
     {0.2f, 0, Direction::down},
     {0.4f, action_bit(Action::confirm)},
     {0.8f, 0, Direction::none, "platform-library"},
@@ -1077,6 +1077,7 @@ class Library final : public app::Concept
         {
             const Title *title = hub_title();
             hub_title_bytes_ = title != nullptr ? size_of(*title) : 0;
+            update_hub_mods(title);
         }
         if (hub_mode_ != -2 &&
             (hub_time_.empty() || static_cast<int>(clock_) != static_cast<int>(clock_ - dt)))
@@ -1386,9 +1387,7 @@ class Library final : public app::Concept
     };
     static constexpr int kHomeGamesVisible = 8;
     static constexpr int kHomePlatformsVisible = 9;
-    static constexpr std::array<const char *, 10> kHomeRail = {
-        "Home",       "All Games",       "PS5 Games",    "PS4 Games", "Emulators",
-        "Favourites", "Recently Played", "Manage Games", "Downloads", "Settings"};
+    static constexpr int kHomeRailVisible = 10;
     static constexpr std::array<const char *, 4> kHomeShortcuts = {"Favourites", "Recently Played",
                                                                    "Manage Games", "Game Settings"};
 
@@ -1599,7 +1598,10 @@ class Library final : public app::Concept
         }
         if (input.is_pressed(Action::r3))
         {
-            open_settings(feedback);
+            if (const auto *app = platform_emulator())
+                open_settings(feedback, orion::SettingsPanel::Section::emulators, app->key);
+            else
+                open_settings(feedback);
             return;
         }
         if (input.is_pressed(Action::north))
@@ -1670,12 +1672,16 @@ class Library final : public app::Concept
                     if (action == 3)
                         open_hub_more(*title, feedback);
                     else if (action > 0 || hub_mode_ == kHubSearch || !query_.empty())
-                        open_details(title->id, feedback, action == 2);
+                        open_details(title->id, feedback,
+                                     action == 2 ? orion::TitleDetails::Page::content
+                                                 : orion::TitleDetails::Page::options);
                     else
                         queue_hub_launch(title->id, feedback);
                 }
-                else if (input.is_pressed(Action::west) || input.is_pressed(Action::menu))
-                    open_details(title->id, feedback);
+                else if (input.is_pressed(Action::west))
+                    open_details(title->id, feedback, orion::TitleDetails::Page::options);
+                else if (input.is_pressed(Action::menu))
+                    open_hub_more(*title, feedback);
             }
             return;
         }
@@ -1699,8 +1705,7 @@ class Library final : public app::Concept
         const int vertical = nav == Direction::up ? -1 : nav == Direction::down ? 1 : 0;
         if (home_zone_ == HomeZone::rail)
         {
-            home_rail_ =
-                std::clamp(home_rail_ + vertical, 0, static_cast<int>(kHomeRail.size()) - 1);
+            home_rail_ = std::clamp(home_rail_ + vertical, 0, static_cast<int>(kHubTiles.size()));
             if (horizontal > 0)
                 home_zone_ = HomeZone::games;
         }
@@ -1731,42 +1736,25 @@ class Library final : public app::Concept
         if (input.is_pressed(Action::west) || input.is_pressed(Action::menu))
         {
             if (const Title *title = home_title())
-                open_hub_more(*title, feedback);
+            {
+                if (input.is_pressed(Action::west))
+                    open_details(title->id, feedback, orion::TitleDetails::Page::options);
+                else
+                    open_hub_more(*title, feedback);
+            }
             return;
         }
         if (!input.is_pressed(Action::confirm))
             return;
         if (home_zone_ == HomeZone::rail)
         {
-            switch (home_rail_)
+            if (home_rail_ == 0)
             {
-            case 0:
                 home_zone_ = HomeZone::games;
                 feedback.play(audio::Cue::select);
-                break;
-            case 1:
-                open_hub(kHubSearch, feedback);
-                break;
-            case 2:
-                open_hub(0, feedback);
-                break;
-            case 3:
-                open_hub(1, feedback);
-                break;
-            case 4:
-                home_zone_ = HomeZone::platforms;
-                feedback.play(audio::Cue::select);
-                break;
-            case 8:
-                activity_.open(feedback);
-                break;
-            case 9:
-                open_settings(feedback, orion::SettingsPanel::Section::system);
-                break;
-            default:
-                open_home_shortcut(home_rail_ - 5, feedback);
-                break;
             }
+            else
+                open_hub(home_rail_ - 1, feedback);
         }
         else if (home_zone_ == HomeZone::platforms)
             open_hub(home_platform_, feedback);
@@ -1898,6 +1886,50 @@ class Library final : public app::Concept
             hub_row_ = static_cast<int>(at - hub_rows_.begin());
     }
 
+    const library::EmulatorApp *game_emulator(const Title &title) const
+    {
+        if (!title.is_rom())
+            return nullptr;
+        const auto player = player_of(title);
+        return player.app != nullptr ? player.app : context_.library.emulator.app_of(title);
+    }
+
+    const library::EmulatorApp *platform_emulator() const
+    {
+        if (hub_mode_ < 0 || hub_mode_ >= kHubSearch)
+            return nullptr;
+        const std::string_view system(kHubTiles[hub_mode_].system);
+        if (system.empty())
+            return nullptr;
+        if (const Title *title = hub_title())
+            if (const auto *app = game_emulator(*title))
+                return app;
+        for (const auto &app : context_.library.emulator.apps)
+            if (std::find(app.systems.begin(), app.systems.end(), system) != app.systems.end())
+                return &app;
+        return nullptr;
+    }
+
+    void update_hub_mods(const Title *title)
+    {
+        const std::string id = title != nullptr ? title->id : std::string();
+        if (hub_mods_id_ == id)
+            return;
+        hub_mods_id_ = id;
+        hub_cheats_ = "Unavailable";
+        hub_patches_ = "Unavailable";
+        if (title == nullptr)
+            return;
+        if (has_local_soft_patch(*title))
+            hub_patches_ = soft_patches_enabled(id) ? "On" : "Off";
+        if (const auto *app = game_emulator(*title); app != nullptr && app->key == "psp5")
+        {
+            const std::string disc = library::psp5_cheat_disc_id(title->path, app->root);
+            if (!disc.empty())
+                hub_cheats_ = library::psp5_cheats_enabled(app->root, disc) ? "On" : "Off";
+        }
+    }
+
     bool hub_can_play(const Title &title) const
     {
         if (!title.is_rom())
@@ -2026,19 +2058,19 @@ class Library final : public app::Concept
         const Color muted = Color::rgb(0xb5c8df);
         const Color cyan = Color::rgb(0x42bfff);
         hub_panel(list, {20, 132, 277, 631}, false, cyan);
-        for (int i = 0; i < static_cast<int>(kHomeRail.size()); ++i)
+        const int rail_first = std::clamp(
+            home_rail_ - 4, 0, static_cast<int>(kHubTiles.size()) + 1 - kHomeRailVisible);
+        for (int i = rail_first; i < rail_first + kHomeRailVisible; ++i)
         {
-            const Rect row{33, 144.0f + i * 62.0f, 250, 52};
+            const Rect row{33, 144.0f + (i - rail_first) * 62.0f, 250, 52};
             const bool selected = home_zone_ == HomeZone::rail && home_rail_ == i;
             if (selected || i == 0)
                 hub_panel(list, row, selected, cyan);
-            if (i == 2 || i == 3)
-                draw_platform_logo(list, kHubTiles[i - 2], {row.x + 12, row.y + 13, 55, 26},
-                                   selected ? ink : muted, true);
-            else
-                list.rounded_rect({row.x + 17, row.y + 23, 8, 8}, 2, cyan.with_alpha(0.85f));
-            ui::text(list, fonts.semibold, kHomeRail[i], row.x + 82, row.y + 34, 22,
-                     selected ? ink : muted);
+            const Color label = selected ? ink : muted;
+            if (i == 0 || !draw_platform_logo(list, kHubTiles[i - 1],
+                                              {row.x + 18, row.y + 11, 155, 29}, label, true))
+                ui::text(list, fonts.semibold, i == 0 ? "Home" : kHubTiles[i - 1].label, row.x + 18,
+                         row.y + 34, 22, label);
         }
 
         if (const Title *featured = home_title())
@@ -2336,8 +2368,13 @@ class Library final : public app::Concept
             const auto version = hub_installed_.versions.find(title->id);
             const std::string installed_version =
                 tr("Installed version") + ": " +
-                (version == hub_installed_.versions.end() ? tr("Unknown") : version->second);
+                (version == hub_installed_.versions.end()
+                     ? (title->is_rom() && !title->version.empty() ? title->version : tr("Unknown"))
+                     : version->second);
             ui::text(list, fonts.regular, installed_version.c_str(), title_x + 300, 819, 23, ink);
+            ui::text(list, fonts.regular, "Cheats: " + hub_cheats_, title_x, 858, 21, muted);
+            ui::text(list, fonts.regular, "Patches: " + hub_patches_, title_x + 300, 858, 21,
+                     muted);
             const std::string size =
                 hub_title_bytes_ > 0 ? orion::format_bytes(hub_title_bytes_) : "Unknown";
             ui::text(list, fonts.regular, ("Size: " + size).c_str(), title_x + 300, 775, 22, muted);
@@ -2356,7 +2393,7 @@ class Library final : public app::Concept
         const ui::Hint hints[] = {{confirm, results ? "Details" : "Play"},
                                   {back, "Back"},
                                   {ui::Button::triangle, "Search"},
-                                  {ui::Button::square, "Details"},
+                                  {ui::Button::square, "Game Options"},
                                   {ui::Button::l1, "Storage"},
                                   {ui::Button::r1, "Sort"}};
         ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, std::size(hints), 1824, true,
@@ -4058,7 +4095,8 @@ class Library final : public app::Concept
 
     void
     open_settings(app::Feedback &feedback,
-                  orion::SettingsPanel::Section section = orion::SettingsPanel::Section::library)
+                  orion::SettingsPanel::Section section = orion::SettingsPanel::Section::library,
+                  const std::string &emulator = {})
     {
         settings_.set_installing(game_install_.running() ? game_install_.name() : std::string());
         settings_.set_background(!background_file().empty());
@@ -4075,7 +4113,10 @@ class Library final : public app::Concept
         show_drive_space();
         ask_drive_space();
         settings_.set_current_tab(active_key());
-        settings_.open(look_, prefs_, feedback, section);
+        if (emulator.empty())
+            settings_.open(look_, prefs_, feedback, section);
+        else
+            settings_.open_emulator(emulator, look_, prefs_, feedback);
     }
 
     // The drives as the launch helper last saw them (drives-space.txt); on a
@@ -9199,7 +9240,8 @@ class Library final : public app::Concept
 
     // A title's page (orion/title_details.hpp): what it is, where it lives,
     // its history; Play and Favourite from there.
-    void open_details(const std::string &id, app::Feedback &feedback, bool content_first = false)
+    void open_details(const std::string &id, app::Feedback &feedback,
+                      orion::TitleDetails::Page page = orion::TitleDetails::Page::details)
     {
         const Title *title = find_title(id);
         if (title == nullptr)
@@ -9260,12 +9302,26 @@ class Library final : public app::Concept
         if (title->added > 0)
             facts.added = orion::ago_text(title->added, now);
         facts.favourite = favourite_of(title->id);
-        const auto player = title->is_rom() ? player_of(*title) : library::Player();
+        const auto *emulator = game_emulator(*title);
+        details_emulator_.clear();
+        if (emulator != nullptr)
+        {
+            details_emulator_ = emulator->key;
+            facts.emulator_name = emulator->name;
+            if (emulator->key == "ps5sx3")
+                facts.resolution_scale =
+                    orion::ps5sx3_resolution_scale(emulator->root, title->serial);
+            else if (emulator->key == "ps5sx2")
+            {
+                facts.resolution_scale = orion::ps5sx2_resolution_multiplier(title->path);
+                facts.resolution_unit = "×";
+            }
+        }
         details_psp_disc_.clear();
         details_psp_root_.clear();
-        if (player.app != nullptr && player.app->key == "psp5")
+        if (emulator != nullptr && emulator->key == "psp5")
         {
-            details_psp_root_ = player.app->root;
+            details_psp_root_ = emulator->root;
             details_psp_disc_ = library::psp5_cheat_disc_id(title->path, details_psp_root_);
             facts.has_psp5_cheats = !details_psp_disc_.empty();
             facts.psp5_cheats_enabled =
@@ -9278,7 +9334,7 @@ class Library final : public app::Concept
         const int w = title->sharp_texture != 0 ? title->sharp_width : title->icon_width;
         const int h = title->sharp_texture != 0 ? title->sharp_height : title->icon_height;
         facts.aspect = w > 0 && h > 0 ? static_cast<float>(w) / static_cast<float>(h) : 1.0f;
-        details_.open(std::move(facts), feedback, content_first);
+        details_.open(std::move(facts), feedback, page);
     }
 
     void update_details(const InputFrame &input, app::Feedback &feedback)
@@ -9307,6 +9363,7 @@ class Library final : public app::Concept
             if (orion::save_prefs(context_.library.state_dir, prefs_))
             {
                 details_.set_soft_patches_enabled(!was_enabled);
+                hub_mods_id_.clear();
                 feedback.play(audio::Cue::saved);
             }
             else
@@ -9326,6 +9383,39 @@ class Library final : public app::Concept
             if (library::set_psp5_cheats(details_psp_root_, details_psp_disc_, enabled))
             {
                 details_.set_psp5_cheats_enabled(enabled);
+                hub_mods_id_.clear();
+                feedback.play(audio::Cue::saved);
+            }
+            else
+                feedback.play(audio::Cue::error);
+            break;
+        }
+        case orion::TitleDetails::Choice::emulator_settings:
+            details_.close(feedback);
+            open_settings(feedback, orion::SettingsPanel::Section::emulators, details_emulator_);
+            break;
+        case orion::TitleDetails::Choice::resolution_scale:
+        {
+            const Title *title = find_title(details_id_);
+            const auto *app = context_.library.emulator.app(details_emulator_);
+            if (title == nullptr || app == nullptr)
+                break;
+            const bool ps2 = app->key == "ps5sx2";
+            const int current = ps2 ? orion::ps5sx2_resolution_multiplier(title->path)
+                                    : orion::ps5sx3_resolution_scale(app->root, title->serial);
+            constexpr int ps3_scales[] = {50, 75, 100, 125, 150, 200, 250, 300};
+            const auto next =
+                std::upper_bound(std::begin(ps3_scales), std::end(ps3_scales), current);
+            const int value = ps2                            ? (current >= 6 ? 1 : current + 1)
+                              : next == std::end(ps3_scales) ? ps3_scales[0]
+                                                             : *next;
+            const bool saved =
+                current > 0 &&
+                (ps2 ? orion::set_ps5sx2_resolution_multiplier(title->path, value)
+                     : orion::set_ps5sx3_resolution_scale(app->root, title->serial, value));
+            if (saved)
+            {
+                details_.set_resolution_scale(value);
                 feedback.play(audio::Cue::saved);
             }
             else
@@ -11532,6 +11622,10 @@ class Library final : public app::Concept
     std::time_t apps_time_ = 0;     // when the payload's list of installed apps was
     float last_dt_ = 0.0f;
     std::string details_id_; // the title it shows
+    std::string details_emulator_;
+    std::string hub_mods_id_;
+    std::string hub_cheats_;
+    std::string hub_patches_;
     std::string details_psp_disc_;
     std::string details_psp_root_;
     std::string info_title_; // a message waiting to be shown

@@ -72,6 +72,21 @@ std::vector<ui::DetailItem> title_detail_rows(const TitleFacts &facts, const std
         cheat.focusable = true;
         items.push_back(std::move(cheat));
     }
+    if (!facts.emulator_name.empty())
+    {
+        items.push_back(header("Emulator options"));
+        if (facts.resolution_scale > 0)
+        {
+            auto scale = row("Resolution scale",
+                             std::to_string(facts.resolution_scale) + facts.resolution_unit,
+                             kDetailsResolutionScale);
+            scale.focusable = true;
+            items.push_back(std::move(scale));
+        }
+        auto emulator = row("Emulator settings", facts.emulator_name, kDetailsEmulator);
+        emulator.focusable = true;
+        items.push_back(std::move(emulator));
+    }
     const auto add = [&](const char *label, const std::string &value, int tag = 0)
     {
         if (!value.empty())
@@ -167,7 +182,7 @@ void TitleDetails::set_theme(const ui::Theme &theme, bool reduced_motion)
     sheet_.style.reduced_motion = rows_.style.reduced_motion = reduced_motion;
 }
 
-void TitleDetails::open(TitleFacts facts, ui::Feedback &feedback, bool content_only)
+void TitleDetails::open(TitleFacts facts, ui::Feedback &feedback, Page page)
 {
     facts_ = std::move(facts);
     sheet_.set_title(facts_.name);
@@ -197,15 +212,29 @@ void TitleDetails::open(TitleFacts facts, ui::Feedback &feedback, bool content_o
             size = format_bytes(static_cast<std::uint64_t>(info.st_size));
     }
     auto items = title_detail_rows(facts_, size);
-    if (content_only)
+    if (page == Page::content)
     {
         const auto first = std::find_if(items.begin(), items.end(), [](const ui::DetailItem &item)
                                         { return item.header && item.label == tr("DLC"); });
         if (first != items.end())
             items.erase(items.begin(), first);
     }
+    int focus = 0;
+    if (page == Page::options)
+    {
+        const auto option = std::find_if(items.begin(), items.end(),
+                                         [](const ui::DetailItem &item)
+                                         {
+                                             return item.tag == kDetailsSoftPatch ||
+                                                    item.tag == kDetailsPspCheat ||
+                                                    item.tag == kDetailsEmulator ||
+                                                    item.tag == kDetailsResolutionScale;
+                                         });
+        if (option != items.end())
+            focus = static_cast<int>(option - items.begin());
+    }
     rows_.set_items(std::move(items));
-    rows_.set_focus(0);
+    rows_.set_focus(focus);
     rows_.set_active(true);
     layout();
     rows_.enter();
@@ -244,6 +273,14 @@ void TitleDetails::set_psp5_cheats_enabled(bool enabled)
             rows_.item(i).value = enabled ? tr("On") : tr("Off");
 }
 
+void TitleDetails::set_resolution_scale(int scale)
+{
+    facts_.resolution_scale = scale;
+    for (int i = 0; i < static_cast<int>(rows_.items().size()); ++i)
+        if (rows_.items()[static_cast<std::size_t>(i)].tag == kDetailsResolutionScale)
+            rows_.item(i).value = std::to_string(scale) + facts_.resolution_unit;
+}
+
 void TitleDetails::layout()
 {
     const gfx::Rect area = sheet_.content_rect();
@@ -263,11 +300,13 @@ TitleDetails::Choice TitleDetails::handle(const InputFrame &input, ui::Feedback 
     if (focus < 0)
         return Choice::none;
     const int tag = rows_.items()[static_cast<std::size_t>(focus)].tag;
-    return tag == kDetailsPlay        ? Choice::play
-           : tag == kDetailsFavourite ? Choice::favourite
-           : tag == kDetailsSoftPatch ? Choice::soft_patch
-           : tag == kDetailsPspCheat  ? Choice::psp_cheats
-                                      : Choice::none;
+    return tag == kDetailsPlay              ? Choice::play
+           : tag == kDetailsFavourite       ? Choice::favourite
+           : tag == kDetailsSoftPatch       ? Choice::soft_patch
+           : tag == kDetailsPspCheat        ? Choice::psp_cheats
+           : tag == kDetailsEmulator        ? Choice::emulator_settings
+           : tag == kDetailsResolutionScale ? Choice::resolution_scale
+                                            : Choice::none;
 }
 
 void TitleDetails::update(float dt)

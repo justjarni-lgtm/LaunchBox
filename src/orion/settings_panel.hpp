@@ -330,6 +330,8 @@ class SettingsPanel
     void rebuild_nav(const Look &look, const LibraryPrefs &prefs);
     void open(const Look &look, const LibraryPrefs &prefs, ui::Feedback &feedback,
               Section section = Section::library);
+    void open_emulator(const std::string &key, const Look &look, const LibraryPrefs &prefs,
+                       ui::Feedback &feedback);
     // Opens straight on one tab's page.
     void open_tab(const std::string &key, const Look &look, const LibraryPrefs &prefs,
                   ui::Feedback &feedback);

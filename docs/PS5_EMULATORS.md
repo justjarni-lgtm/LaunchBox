@@ -146,8 +146,8 @@ keys with ORION.
 
 These launch and configuration interfaces were checked against upstream source.
 Console execution and library formats beyond the listed ones still need testing.
-PS5SX3 and Trinity 360 still need a verified game handoff, settings interface,
-and default storage paths. In ORION, open **Game Settings → Emulators** and add
+PS5SX3 and Trinity 360 still need a verified direct-game handoff and default
+storage paths. Trinity 360 still needs a verified settings interface. In ORION, open **Game Settings → Emulators** and add
 the game folder for each installed app, on internal storage or a mounted drive.
 The PS5SX3 scanner reads standard extracted PS3 game folders with
 `PARAM.SFO` and `USRDIR/EBOOT.BIN`. The Trinity scanner recognises
@@ -159,6 +159,34 @@ ORION's standalone integrations hand selected games to a separate PS5 app.
 RetroArch runs its own libretro cores. No standalone emulator runs embedded in
 ORION. When the PS5 launch helper returns to ORION, ORION restores the last
 launched game's platform and row if the game is still available.
+
+### Title options in ORION
+
+In any platform library, highlight a title and press **Square**. ORION opens
+Game Options with the available per-title controls and an **Emulator settings**
+entry for the installed emulator associated with that title. **R3** opens that
+platform's emulator page directly. Suitable cheats and patches that ORION can
+read show their current state under the preview.
+
+- **PS5SX3:** For a title with a supported existing `Video → Resolution Scale`
+  entry in `game_configs/config_<title ID>.yml`, Cross on Resolution scale cycles
+  the available values and writes the selected value immediately. ORION edits
+  just that field. PS5SX3's direct game launch still needs a verified interface.
+  [PS5SX3 custom configuration example](https://github.com/Lucidic15/ps5sx3-gta4-fix)
+- **PS5SX2:** For a title with an existing `upscale_multiplier` in
+  `/data/PCSX2/settings/<disc file stem>.ini`, Cross cycles 1× through 6× and
+  saves the value for the next launch. The rest of the INI stays intact.
+  [PS5SX2 options implementation](https://github.com/Swordpdf/PS5SX2/blob/HEAD/ps5/frontend/fe_options.cpp)
+- **PSP5 and RetroArch:** Existing CWCheat and soft-patch controls are available
+  in the same options sheet when a compatible local file is present.
+
+Emulator-specific cheat and patch catalogues, downloading and installation
+still require validated interfaces and version matching. The supplied title
+IDs identify separate apps. Replacing those apps requires buildable cores
+or emulator source, a PS5 graphics/audio/input host, and hardware testing.
+The strongest existing reference for embedding is the PS5 RetroArch port's
+libretro host. Its core loader and run loop are separate from ORION's current
+launch helper. [PS5 libretro loader](https://github.com/mihawk-99/PS5_RetroArch/blob/HEAD/src/core_loader_ps5.cpp)
 
 In the PSP5 emulator page, ORION can read and change the texture replacement,
 texture dumping, USB controller and frame generation switches that are present

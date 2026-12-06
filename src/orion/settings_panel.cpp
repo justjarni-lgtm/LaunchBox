@@ -401,6 +401,19 @@ void SettingsPanel::open(const Look &look, const LibraryPrefs &prefs, ui::Feedba
     leave_rows();
 }
 
+void SettingsPanel::open_emulator(const std::string &key, const Look &look,
+                                  const LibraryPrefs &prefs, ui::Feedback &feedback)
+{
+    build_nav();
+    show(Section::emulators, look, prefs);
+    emulator_page_ = emulator_ != nullptr && emulator_->app(key) != nullptr ? key : std::string();
+    build(look, prefs);
+    sheet_.open(feedback);
+    layout();
+    nav_.enter();
+    enter_rows(true);
+}
+
 void SettingsPanel::open_tab(const std::string &key, const Look &look, const LibraryPrefs &prefs,
                              ui::Feedback &feedback)
 {
