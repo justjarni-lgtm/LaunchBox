@@ -91,12 +91,23 @@ TEST_F(LibraryDesign, RestoresTheFilteredPs5LibraryAfterRestart)
     expect_drawable(*design);
 }
 
+TEST_F(LibraryDesign, HomeSidebarOpensThePs5Library)
+{
+    auto design = with_fixture(false);
+    send(*design, nav(Direction::left));
+    send(*design, nav(Direction::down));
+    send(*design, nav(Direction::down));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::select));
+    send(*design, press(hui::Action::west));
+    EXPECT_TRUE(played(Cue::modal_open));
+    expect_drawable(*design);
+}
+
 TEST_F(LibraryDesign, HubLaunchCanBeCancelledBeforeTheHelperRuns)
 {
     auto design = with_fixture(false);
-    send(*design, press(hui::Action::confirm)); // PS5 platform
-    EXPECT_TRUE(played(Cue::select));
-    send(*design, press(hui::Action::confirm), 0.1f);
+    send(*design, press(hui::Action::confirm), 0.1f); // featured game on Home
     EXPECT_TRUE(played(Cue::select));
     send(*design, press(hui::Action::back));
     EXPECT_TRUE(played(Cue::back));

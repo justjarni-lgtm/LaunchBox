@@ -305,6 +305,9 @@ constexpr const char *kTechniques[] = {
 
 constexpr app::TourStep kTour[] = {
     {0.8f, 0, Direction::none, "hub"},
+    {0.2f, 0, Direction::left},
+    {0.2f, 0, Direction::down},
+    {0.2f, 0, Direction::down},
     {0.4f, action_bit(Action::confirm)},
     {0.8f, 0, Direction::none, "platform-library"},
     {0.4f, action_bit(Action::back)},
@@ -314,6 +317,7 @@ constexpr app::TourStep kTour[] = {
     {0.7f, action_bit(Action::confirm), Direction::none, "hub-search-details"},
     {0.4f, action_bit(Action::back)},
     {0.4f, action_bit(Action::back)},
+    {0.2f, 0, Direction::down},
     {0.3f, action_bit(Action::confirm)},
     {0.3f, 0, Direction::left},
     {0.4f, 0, Direction::none, "platform-sidebar"},
@@ -1238,14 +1242,14 @@ class Library final : public app::Concept
         else
         {
             frame.backdrop.mode = gfx::BackdropMode::gradient;
-            frame.backdrop.colors[0] = Color::rgb(hub_mode_ >= 0 ? 0x05070d : 0x030a21);
-            frame.backdrop.colors[1] = Color::rgb(hub_mode_ >= 0 ? 0x101128 : 0x102d72);
+            frame.backdrop.colors[0] = Color::rgb(hub_mode_ >= 0 ? 0x05070d : 0x070e22);
+            frame.backdrop.colors[1] = Color::rgb(hub_mode_ >= 0 ? 0x101128 : 0x13234a);
             // Subtle orbital light ribbons, behind the platform cards.
             if (hub_mode_ == -1)
             {
-                frame.scene.arc(1220, -410, 905, 3, 0.12f, 2.98f, Color::rgb(0x168eff, 0.45f));
-                frame.scene.arc(1260, -465, 1000, 1.5f, 0.1f, 3.0f, Color::rgb(0x35baff, 0.32f));
-                frame.scene.arc(850, 1840, 1010, 3, -3.05f, -0.12f, Color::rgb(0x7841ed, 0.35f));
+                draw_home_art(frame.scene);
+                frame.scene.arc(930, 1880, 1050, 3, -3.05f, -0.12f, Color::rgb(0x2b77fd, 0.34f));
+                frame.scene.arc(1000, 1970, 1110, 2, -3.02f, -0.11f, Color::rgb(0x995cf0, 0.28f));
             }
         }
 
@@ -1363,7 +1367,6 @@ class Library final : public app::Concept
     static constexpr int kHubSearch = 17;
     static constexpr int kHubFavourites = 18;
     static constexpr int kHubRecent = 19;
-    static constexpr int kHubSearchButton = 21;
     static constexpr int kHubManage = 20;
     static constexpr std::array<const char *, 6> kManageActions = {"Browse games",
                                                                    "Rescan library",
@@ -1372,6 +1375,39 @@ class Library final : public app::Concept
                                                                    "Install from network storage",
                                                                    "Storage and file locations"};
     static constexpr int kHubActionCount = 4;
+
+    enum class HomeZone
+    {
+        rail,
+        hero,
+        games,
+        platforms,
+        shortcuts
+    };
+    static constexpr int kHomeGamesVisible = 8;
+    static constexpr int kHomePlatformsVisible = 9;
+    static constexpr std::array<const char *, 10> kHomeRail = {
+        "Home",       "All Games",       "PS5 Games",    "PS4 Games", "Emulators",
+        "Favourites", "Recently Played", "Manage Games", "Downloads", "Settings"};
+    static constexpr std::array<const char *, 4> kHomeShortcuts = {"Favourites", "Recently Played",
+                                                                   "Manage Games", "Game Settings"};
+
+    int home_first_game() const
+    {
+        return std::clamp(home_game_ - kHomeGamesVisible / 2, 0,
+                          std::max(0, static_cast<int>(home_games_.size()) - kHomeGamesVisible));
+    }
+
+    int home_first_platform() const
+    {
+        return std::clamp(home_platform_ - kHomePlatformsVisible / 2, 0,
+                          static_cast<int>(kHubTiles.size()) - kHomePlatformsVisible);
+    }
+
+    const Title *home_title() const
+    {
+        return home_games_.empty() ? nullptr : find_title(home_games_[home_game_]);
+    }
 
     enum class HubPane
     {
@@ -1470,8 +1506,11 @@ class Library final : public app::Concept
         const std::string keep = hub_row_ >= 0 && hub_row_ < static_cast<int>(hub_rows_.size())
                                      ? hub_rows_[static_cast<std::size_t>(hub_row_)]
                                      : std::string();
+        const std::string featured = home_games_.empty() ? std::string() : home_games_[home_game_];
         hub_counts_.fill(0);
         hub_rows_.clear();
+        home_games_.clear();
+        std::vector<const Title *> native;
         std::vector<const Title *> matches;
         const std::string needle = folded(query_);
         for (const Title &title : titles())
@@ -1481,6 +1520,8 @@ class Library final : public app::Concept
             {
                 const auto tile = static_cast<std::size_t>(category);
                 ++hub_counts_[tile];
+                if (category <= 1)
+                    native.push_back(&title);
             }
             const bool local_game = removed_ids_.count(title.id) == 0 &&
                                     !prefs_.title_hidden(title.id) &&
@@ -1495,6 +1536,22 @@ class Library final : public app::Concept
                 (needle.empty() || folded(title.name).find(needle) != std::string::npos ||
                  folded(title.id).find(needle) != std::string::npos))
                 matches.push_back(&title);
+        }
+        std::stable_sort(native.begin(), native.end(),
+                         [this](const Title *a, const Title *b)
+                         {
+                             if (played(*a).last != played(*b).last)
+                                 return played(*a).last > played(*b).last;
+                             if (a->platform != b->platform)
+                                 return a->platform == library::Platform::ps5;
+                             return folded(a->name) < folded(b->name);
+                         });
+        home_game_ = 0;
+        for (const Title *title : native)
+        {
+            if (title->id == featured)
+                home_game_ = static_cast<int>(home_games_.size());
+            home_games_.push_back(title->id);
         }
         std::stable_sort(matches.begin(), matches.end(),
                          [this](const Title *a, const Title *b)
@@ -1516,6 +1573,8 @@ class Library final : public app::Concept
     void open_hub(int mode, app::Feedback &feedback)
     {
         hub_mode_ = mode;
+        if (mode == -1)
+            home_zone_ = HomeZone::games;
         hub_pane_ = HubPane::games;
         hub_platform_ = mode >= 0 && mode < kHubSearch ? mode + 1 : 0;
         hub_action_ = 0;
@@ -1621,63 +1680,100 @@ class Library final : public app::Concept
             return;
         }
 
-        int next = hub_focus_;
+        update_home(input, feedback);
+    }
+
+    void open_home_shortcut(int shortcut, app::Feedback &feedback)
+    {
+        constexpr int collections[] = {kHubFavourites, kHubRecent, kHubManage};
+        if (shortcut < static_cast<int>(std::size(collections)))
+            open_hub(collections[shortcut], feedback);
+        else
+            open_settings(feedback, orion::SettingsPanel::Section::system);
+    }
+
+    void update_home(const InputFrame &input, app::Feedback &feedback)
+    {
         const Direction nav = input.nav;
-        if (hub_focus_ < 8)
+        const int horizontal = nav == Direction::left ? -1 : nav == Direction::right ? 1 : 0;
+        const int vertical = nav == Direction::up ? -1 : nav == Direction::down ? 1 : 0;
+        if (home_zone_ == HomeZone::rail)
         {
-            if (nav == Direction::left)
-                next = std::max(0, hub_focus_ - 1);
-            if (nav == Direction::right)
-                next = std::min(7, hub_focus_ + 1);
-            if (nav == Direction::down)
-                next = 8 + hub_focus_;
-            if (nav == Direction::up)
-                next = kHubSearchButton;
+            home_rail_ =
+                std::clamp(home_rail_ + vertical, 0, static_cast<int>(kHomeRail.size()) - 1);
+            if (horizontal > 0)
+                home_zone_ = HomeZone::games;
         }
-        else if (hub_focus_ < 17)
+        else if (horizontal < 0 && (home_zone_ == HomeZone::hero ||
+                                    (home_zone_ == HomeZone::games && home_game_ == 0) ||
+                                    (home_zone_ == HomeZone::platforms && home_platform_ == 0) ||
+                                    (home_zone_ == HomeZone::shortcuts && home_shortcut_ == 0)))
+            home_zone_ = HomeZone::rail;
+        else if (vertical != 0)
         {
-            if (nav == Direction::left)
-                next = std::max(8, hub_focus_ - 1);
-            if (nav == Direction::right)
-                next = std::min(16, hub_focus_ + 1);
-            if (nav == Direction::up)
-                next = std::min(7, hub_focus_ - 8);
-            if (nav == Direction::down)
-                next = 17 + std::min(3, (hub_focus_ - 8) * 4 / 9);
+            const int zone = static_cast<int>(home_zone_);
+            home_zone_ =
+                static_cast<HomeZone>(std::clamp(zone + vertical, static_cast<int>(HomeZone::hero),
+                                                 static_cast<int>(HomeZone::shortcuts)));
         }
-        else if (hub_focus_ < kHubSearchButton)
-        {
-            if (nav == Direction::left)
-                next = std::max(17, hub_focus_ - 1);
-            if (nav == Direction::right)
-                next = std::min(20, hub_focus_ + 1);
-            if (nav == Direction::up)
-                next = 8 + (hub_focus_ - 17) * 2;
-        }
-        else if (nav == Direction::down)
-            next = 0;
-        if (next != hub_focus_)
-        {
-            hub_focus_ = next;
+        else if (home_zone_ == HomeZone::games)
+            home_game_ = std::clamp(home_game_ + horizontal, 0,
+                                    std::max(0, static_cast<int>(home_games_.size()) - 1));
+        else if (home_zone_ == HomeZone::platforms)
+            home_platform_ =
+                std::clamp(home_platform_ + horizontal, 0, static_cast<int>(kHubTiles.size()) - 1);
+        else if (home_zone_ == HomeZone::shortcuts)
+            home_shortcut_ = std::clamp(home_shortcut_ + horizontal, 0,
+                                        static_cast<int>(kHomeShortcuts.size()) - 1);
+        if (nav != Direction::none)
             feedback.play(audio::Cue::focus);
+
+        if (input.is_pressed(Action::west) || input.is_pressed(Action::menu))
+        {
+            if (const Title *title = home_title())
+                open_hub_more(*title, feedback);
+            return;
         }
         if (!input.is_pressed(Action::confirm))
             return;
-        if (hub_focus_ < 17)
-            open_hub(hub_focus_, feedback);
-        else if (hub_focus_ == 17)
-            open_hub(kHubFavourites, feedback);
-        else if (hub_focus_ == 18)
-            open_hub(kHubRecent, feedback);
-        else if (hub_focus_ == 19)
-            open_hub(kHubManage, feedback);
-        else if (hub_focus_ == 20)
-            open_settings(feedback, orion::SettingsPanel::Section::system);
-        else
+        if (home_zone_ == HomeZone::rail)
         {
-            open_hub(kHubSearch, feedback);
-            start_typing(Typing::search, "");
+            switch (home_rail_)
+            {
+            case 0:
+                home_zone_ = HomeZone::games;
+                feedback.play(audio::Cue::select);
+                break;
+            case 1:
+                open_hub(kHubSearch, feedback);
+                break;
+            case 2:
+                open_hub(0, feedback);
+                break;
+            case 3:
+                open_hub(1, feedback);
+                break;
+            case 4:
+                home_zone_ = HomeZone::platforms;
+                feedback.play(audio::Cue::select);
+                break;
+            case 8:
+                activity_.open(feedback);
+                break;
+            case 9:
+                open_settings(feedback, orion::SettingsPanel::Section::system);
+                break;
+            default:
+                open_home_shortcut(home_rail_ - 5, feedback);
+                break;
+            }
         }
+        else if (home_zone_ == HomeZone::platforms)
+            open_hub(home_platform_, feedback);
+        else if (home_zone_ == HomeZone::shortcuts)
+            open_home_shortcut(home_shortcut_, feedback);
+        else if (const Title *title = home_title())
+            queue_hub_launch(title->id, feedback);
     }
 
     void update_manage(const InputFrame &input, app::Feedback &feedback)
@@ -1767,7 +1863,7 @@ class Library final : public app::Concept
             if (end != std::string::npos &&
                 std::sscanf(saved.c_str() + first + 1, "%d %d %d", &saved_mode, &saved_storage,
                             &saved_reverse) == 3 &&
-                saved_mode >= 0 && saved_mode <= kHubRecent && saved_storage >= 0 &&
+                saved_mode >= -1 && saved_mode <= kHubRecent && saved_storage >= 0 &&
                 saved_storage < static_cast<int>(kHubStorage.size()))
             {
                 mode = saved_mode;
@@ -1778,6 +1874,16 @@ class Library final : public app::Concept
         }
         app::Feedback feedback;
         open_hub(mode, feedback);
+        if (mode == -1)
+        {
+            const auto card = std::find(home_games_.begin(), home_games_.end(), id);
+            if (card != home_games_.end())
+            {
+                home_game_ = static_cast<int>(card - home_games_.begin());
+                return;
+            }
+            open_hub(hub_category(*title), feedback);
+        }
         hub_storage_ = storage;
         hub_reverse_ = reverse != 0;
         query_ = std::move(search);
@@ -1877,6 +1983,152 @@ class Library final : public app::Concept
         return true;
     }
 
+    static Rect crop_uv(float image_aspect, const Rect &target)
+    {
+        const float target_aspect = target.w / target.h;
+        const float w = std::min(1.0f, target_aspect / image_aspect);
+        const float h = std::min(1.0f, image_aspect / target_aspect);
+        return {(1.0f - w) * 0.5f, (1.0f - h) * 0.5f, w, h};
+    }
+
+    void draw_home_art(gfx::DrawList &list) const
+    {
+        const Title *title = home_title();
+        if (title == nullptr)
+            return;
+        const Rect art{322, 0, 1598, 558};
+        const bool ready = backdrop_alpha_ > 0.0f && backdrop_drawn_.starts_with("file:") &&
+                           context_.backdrop_texture != 0;
+        if (ready)
+            list.image(context_.backdrop_texture, art, crop_uv(context_.backdrop_aspect, art),
+                       {1, 1, 1, backdrop_alpha_}, 0);
+        else
+        {
+            const auto texture = title->sharp_texture != 0 ? title->sharp_texture : title->texture;
+            if (texture == 0)
+                return;
+            const int width = title->sharp_texture != 0 ? title->sharp_width : title->icon_width;
+            const int height = title->sharp_texture != 0 ? title->sharp_height : title->icon_height;
+            const float aspect =
+                width > 0 && height > 0 ? static_cast<float>(width) / height : 1.0f;
+            const Rect cover{1100, 70, 820, 500};
+            list.image(texture, cover, crop_uv(aspect, cover), Color::rgb(0xffffff, 0.38f), 0);
+        }
+        list.gradient_rect(art, 0, Color::rgb(0x080f24, 0.04f), Color::rgb(0x080f24, 0.92f));
+        list.gradient_rect_h({322, 0, 880, 558}, 0, Color::rgb(0x080f24),
+                             Color::rgb(0x080f24, 0.0f));
+    }
+
+    void draw_cinematic_home(gfx::DrawList &list, ui::Button confirm) const
+    {
+        const ui::Fonts &fonts = context_.fonts;
+        const Color ink = Color::rgb(0xf0f5ff);
+        const Color muted = Color::rgb(0xb5c8df);
+        const Color cyan = Color::rgb(0x42bfff);
+        hub_panel(list, {20, 132, 277, 631}, false, cyan);
+        for (int i = 0; i < static_cast<int>(kHomeRail.size()); ++i)
+        {
+            const Rect row{33, 144.0f + i * 62.0f, 250, 52};
+            const bool selected = home_zone_ == HomeZone::rail && home_rail_ == i;
+            if (selected || i == 0)
+                hub_panel(list, row, selected, cyan);
+            if (i == 2 || i == 3)
+                draw_platform_logo(list, kHubTiles[i - 2], {row.x + 12, row.y + 13, 55, 26},
+                                   selected ? ink : muted, true);
+            else
+                list.rounded_rect({row.x + 17, row.y + 23, 8, 8}, 2, cyan.with_alpha(0.85f));
+            ui::text(list, fonts.semibold, kHomeRail[i], row.x + 82, row.y + 34, 22,
+                     selected ? ink : muted);
+        }
+
+        if (const Title *featured = home_title())
+        {
+            const std::string name = fonts.display.font->fit(featured->name, 61, 670);
+            ui::text(list, fonts.display, name.c_str(), 336, 211, 61, ink);
+            const std::string meta = std::string(library::platform_name(featured->platform)) +
+                                     (featured->version.empty() ? "" : "  /  " + featured->version);
+            ui::text(list, fonts.semibold, meta.c_str(), 340, 254, 24, cyan);
+            const auto paragraph =
+                ui::paragraph_lines(fonts.regular, featured->description, 23, 520, 3);
+            for (std::size_t i = 0; i < paragraph.lines.size(); ++i)
+                ui::text(list, fonts.regular, paragraph.lines[i], 340, 292.0f + i * 34.0f, 23, ink);
+            const Rect button{336, 400, 240, 66};
+            hub_panel(list, button, home_zone_ == HomeZone::hero, cyan);
+            ui::draw_button(list, fonts, ui::GlyphStyle::dark(), confirm, 378, 431, 26);
+            ui::text(list, fonts.semibold, "Play Game", 411, 441, 24, ink);
+            const Rect more{590, 400, 67, 66};
+            hub_panel(list, more, false, cyan);
+            ui::draw_button(list, fonts, ui::GlyphStyle::dark(), ui::Button::square, more.cx(),
+                            more.cy(), 29);
+        }
+
+        ui::text(list, fonts.semibold, "Your Games", 323, 514, 28, ink);
+        if (home_games_.empty())
+            ui::text(list, fonts.regular, "No games found", 324, 574, 23, muted);
+        else
+        {
+            const std::string position =
+                std::to_string(home_game_ + 1) + " / " + std::to_string(home_games_.size());
+            ui::text(list, fonts.regular, position, 1858, 513, 20, muted, gfx::Align::right);
+        }
+        const int first_game = home_first_game();
+        for (int i = first_game;
+             i < std::min(static_cast<int>(home_games_.size()), first_game + kHomeGamesVisible);
+             ++i)
+        {
+            const Title *title = find_title(home_games_[i]);
+            if (title == nullptr)
+                continue;
+            const Rect card{321.0f + 193.0f * (i - first_game), 533, 180, 215};
+            const bool focused = home_zone_ == HomeZone::games && home_game_ == i;
+            hub_panel(list, card, focused, cyan);
+            const auto texture = title->sharp_texture != 0 ? title->sharp_texture : title->texture;
+            if (texture != 0)
+            {
+                const int w = title->sharp_texture != 0 ? title->sharp_width : title->icon_width;
+                const int h = title->sharp_texture != 0 ? title->sharp_height : title->icon_height;
+                const float aspect = w > 0 && h > 0 ? static_cast<float>(w) / h : 1.0f;
+                list.image(texture, card.inset(4), crop_uv(aspect, card), ink, 8);
+            }
+            list.gradient_rect({card.x + 4, card.y + 145, card.w - 8, 66}, 7,
+                               Color::rgb(0x050815, 0.0f), Color::rgb(0x050815, 0.97f));
+            const std::string name = fonts.semibold.font->fit(title->name, 19, card.w - 18);
+            ui::text(list, fonts.semibold, name.c_str(), card.cx(), card.y + 196, 19, ink,
+                     gfx::Align::center);
+        }
+
+        ui::text(list, fonts.semibold, "Emulator Hub", 61, 798, 28, ink);
+        const int first = home_first_platform();
+        for (int i = first; i < first + kHomePlatformsVisible; ++i)
+        {
+            const Rect card{60.0f + 201.0f * (i - first), 813, 187, 115};
+            const HubTile &tile = kHubTiles[i];
+            const bool focused = home_zone_ == HomeZone::platforms && home_platform_ == i;
+            hub_panel(list, card, focused, cyan);
+            if (!draw_platform_logo(list, tile, {card.x + 22, card.y + 23, card.w - 44, 53}, ink))
+                ui::text(list, fonts.semibold, tile.label, card.cx(), card.y + 61, 20, ink,
+                         gfx::Align::center);
+            const std::string count =
+                tile.integrated || hub_counts_[i] > 0 ? std::to_string(hub_counts_[i]) : "—";
+            ui::text(list, fonts.semibold, count.c_str(), card.x + card.w - 12, card.y + 102, 16,
+                     muted, gfx::Align::right);
+        }
+        for (int i = 0; i < static_cast<int>(kHomeShortcuts.size()); ++i)
+        {
+            constexpr std::uint32_t colours[] = {0xb65bff, 0x39a4ff, 0x25dcad, 0xffa143};
+            const Rect card{61.0f + 316.0f * i, 954, 300, 68};
+            const Color accent = Color::rgb(colours[i]);
+            hub_panel(list, card, home_zone_ == HomeZone::shortcuts && home_shortcut_ == i, accent);
+            list.rounded_rect({card.x + 18, card.y + 27, 13, 13}, 3, accent);
+            ui::text(list, fonts.semibold, kHomeShortcuts[i], card.x + 47, card.y + 44, 23, ink);
+        }
+        const ui::Hint hints[] = {{confirm, "Enter"},
+                                  {ui::Button::triangle, "Search"},
+                                  {ui::Button::right_stick, "Settings"}};
+        ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, std::size(hints), 1862, true,
+                       {.size = 29, .text_size = 19, .cy = 1000});
+    }
+
     void draw_hub(gfx::DrawList &list) const
     {
         const ui::Fonts &fonts = context_.fonts;
@@ -1937,50 +2189,12 @@ class Library final : public app::Concept
         }
         ui::text(list, fonts.regular, network, 1824, 86, 18, muted, gfx::Align::right);
         const Rect search{1500, 29, 180, 55};
-        hub_panel(list, search, hub_mode_ == -1 && hub_focus_ == kHubSearchButton);
+        hub_panel(list, search, false);
         ui::text(list, fonts.semibold, "Search", search.cx(), 65, 22, ink, gfx::Align::center);
 
         if (hub_mode_ == -1)
         {
-            ui::text(list, fonts.display, "Emulator Hub", 96, 208, 54, ink);
-            constexpr std::uint32_t accents[] = {0x428dff, 0x6966ff, 0xa06bff, 0x36bbdc};
-            for (int i = 0; i < 17; ++i)
-            {
-                const int row = i < 8 ? 0 : 1;
-                const int col = i < 8 ? i : i - 8;
-                const float width = row == 0 ? 203.0f : 179.0f;
-                const Rect r{96.0f + col * (width + 14.0f), 245.0f + row * 253.0f, width, 230.0f};
-                const HubTile &tile = kHubTiles[static_cast<std::size_t>(i)];
-                const Color accent = Color::rgb(accents[i % std::size(accents)]);
-                hub_panel(list, r, hub_focus_ == i, accent);
-                if (!draw_platform_logo(list, tile, {r.x + 18, r.y + 45, r.w - 36, 115}, ink))
-                {
-                    const float size =
-                        fonts.display.font->measure(tile.label, 26) <= r.w - 24 ? 26 : 20;
-                    ui::text(list, fonts.display, tile.label, r.cx(), r.y + 114, size, ink,
-                             gfx::Align::center);
-                }
-                const std::string count =
-                    tile.integrated || hub_counts_[i] > 0 ? std::to_string(hub_counts_[i]) : "—";
-                ui::text(list, fonts.semibold, count.c_str(), r.x + r.w - 14, r.y + r.h - 13, 18,
-                         cyan, gfx::Align::right);
-            }
-            constexpr const char *labels[] = {"Favourites", "Recently Played", "Manage Games",
-                                              "Game Settings"};
-            constexpr std::uint32_t colours[] = {0xc450ff, 0x339aff, 0x15dba8, 0xffa23f};
-            for (int i = 0; i < 4; ++i)
-            {
-                const Rect r{96.0f + i * 436.0f, 803, 416, 93};
-                const Color accent = Color::rgb(colours[i]);
-                hub_panel(list, r, hub_focus_ == 17 + i, accent);
-                ui::text(list, fonts.semibold, labels[i], r.cx(), r.y + 46, 25, ink,
-                         gfx::Align::center);
-            }
-            const ui::Hint hints[] = {{confirm, "Enter"},
-                                      {ui::Button::triangle, "Search"},
-                                      {ui::Button::right_stick, "Settings"}};
-            ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, std::size(hints), 1824, true,
-                           {.size = 32, .text_size = 22, .cy = 1004});
+            draw_cinematic_home(list, confirm);
             return;
         }
 
@@ -8572,8 +8786,11 @@ class Library final : public app::Concept
     void follow_backdrop(float dt)
     {
         constexpr float kDwell = 0.45f; // seconds on a cover before its picture is asked for
+        const Title *target = hub_mode_ == -1                     ? home_title()
+                              : hub_mode_ == -2 && !view_.empty() ? &focused()
+                                                                  : nullptr;
         const std::string wanted =
-            view_.empty() || typing_ == Typing::search ? std::string() : backdrop_of(focused());
+            target == nullptr || typing_ == Typing::search ? std::string() : backdrop_of(*target);
         if (wanted != backdrop_candidate_)
         {
             backdrop_candidate_ = wanted;
@@ -11024,7 +11241,12 @@ class Library final : public app::Concept
     std::string hub_launch_id_;
     float hub_launch_time_ = 0.0f;
     int hub_mode_ = -1; // home; -2 is the existing management library
-    int hub_focus_ = 0;
+    HomeZone home_zone_ = HomeZone::games;
+    int home_rail_ = 0;
+    int home_game_ = 0;
+    int home_platform_ = 0;
+    int home_shortcut_ = 0;
+    std::vector<std::string> home_games_;
     int hub_row_ = 0;
     HubPane hub_pane_ = HubPane::games;
     int hub_platform_ = 0;
