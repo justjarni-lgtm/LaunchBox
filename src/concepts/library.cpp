@@ -306,6 +306,9 @@ constexpr const char *kTechniques[] = {
 
 constexpr app::TourStep kTour[] = {
     {0.8f, 0, Direction::none, "hub"},
+    {0.2f, 0, Direction::down},
+    {0.4f, 0, Direction::none, "emulator-shelf"},
+    {0.2f, 0, Direction::up},
     {0.2f, 0, Direction::left},
     {0.2f, 0, Direction::down},
     {0.4f, action_bit(Action::confirm)},
@@ -1992,25 +1995,38 @@ class Library final : public app::Concept
                            accent.with_alpha(focused ? 1.0f : 0.55f));
     }
 
+    const library::PlatformLogo *platform_image(std::string_view key) const
+    {
+        const auto &images = context_.library.platform_logos;
+        const auto image = std::find_if(images.begin(), images.end(),
+                                        [key](const auto &entry) { return entry.key == key; });
+        return image == images.end() ? nullptr : &*image;
+    }
+
+    static float draw_platform_image(gfx::DrawList &list, const library::PlatformLogo &image,
+                                     Rect bounds, Color ink, bool align_left = false)
+    {
+        const float width = std::min(bounds.w, bounds.h * image.aspect);
+        const float height = width / image.aspect;
+        const float x = align_left ? bounds.x : bounds.cx() - width * 0.5f;
+        list.image(image.texture, {x, bounds.cy() - height * 0.5f, width, height}, {0, 0, 1, 1},
+                   ink, 0);
+        return x + width;
+    }
+
     bool draw_platform_logo(gfx::DrawList &list, const HubTile &tile, Rect bounds, Color ink,
                             bool align_left = false) const
     {
         const std::string_view key(tile.logo);
         const bool switch2 = key == "switch2";
-        const auto &logos = context_.library.platform_logos;
-        const auto logo =
-            std::find_if(logos.begin(), logos.end(), [&](const library::PlatformLogo &mark)
-                         { return mark.key == (switch2 ? "switch" : key); });
-        if (logo == logos.end())
+        const auto *logo = platform_image(switch2 ? "switch" : key);
+        if (logo == nullptr)
             return false;
         const float badge = switch2 ? bounds.h * 0.45f : 0.0f;
-        const float width = std::min(bounds.w - badge, bounds.h * logo->aspect);
-        const float height = width / logo->aspect;
-        const float x = align_left ? bounds.x : bounds.cx() - (width + badge) * 0.5f;
-        list.image(logo->texture, {x, bounds.cy() - height * 0.5f, width, height}, {0, 0, 1, 1},
-                   ink, 0);
+        bounds.w -= badge;
+        const float right = draw_platform_image(list, *logo, bounds, ink, align_left);
         if (switch2)
-            ui::text(list, context_.fonts.semibold, "2", x + width + badge * 0.5f,
+            ui::text(list, context_.fonts.semibold, "2", right + badge * 0.5f,
                      bounds.cy() + badge * 0.33f, badge, ink, gfx::Align::center);
         return true;
     }
@@ -2136,10 +2152,26 @@ class Library final : public app::Concept
             const Rect card{60.0f + 201.0f * (i - first), 813, 187, 115};
             const HubTile &tile = kHubTiles[i];
             const bool focused = home_zone_ == HomeZone::platforms && home_platform_ == i;
-            hub_panel(list, card, focused, cyan);
-            if (!draw_platform_logo(list, tile, {card.x + 22, card.y + 23, card.w - 44, 53}, ink))
+            constexpr std::array<std::uint32_t, kHubTiles.size()> accents{
+                0x39baff, 0x486cff, 0x9559e8, 0x657aff, 0x41acdd, 0x9261e9,
+                0x62bd67, 0x91c254, 0xe66379, 0xe66379, 0x40a5e6, 0xde727f,
+                0x5bafe1, 0x9674ff, 0x43bb9e, 0x738fea, 0xb45bef};
+            const Color accent = focused ? cyan : Color::rgb(accents[i]);
+            if (focused)
+                list.glow(card, 10, 20, cyan.with_alpha(0.8f));
+            list.gradient_rect(card, 9, Color::rgb(0x030611),
+                               gfx::mix(Color::rgb(0x0b1123), accent, focused ? 0.36f : 0.18f));
+            list.bordered_rect(card, 9, Color::rgb(0x000000, 0.0f), focused ? 3.0f : 1.0f,
+                               accent.with_alpha(focused ? 1.0f : 0.65f));
+            const auto *hardware = platform_image(std::string("hardware-") + tile.logo);
+            const Rect logo{card.x + 12, card.y + (hardware ? 10.0f : 26.0f), card.w - 24,
+                            hardware ? 27.0f : 44.0f};
+            if (!draw_platform_logo(list, tile, logo, ink))
                 ui::text(list, fonts.semibold, tile.label, card.cx(), card.y + 61, 20, ink,
                          gfx::Align::center);
+            if (hardware)
+                draw_platform_image(list, *hardware, {card.x + 22, card.y + 42, card.w - 44, 63},
+                                    Color::rgb(0xffffff));
             const std::string count =
                 tile.integrated || hub_counts_[i] > 0 ? std::to_string(hub_counts_[i]) : "—";
             ui::text(list, fonts.semibold, count.c_str(), card.x + card.w - 12, card.y + 102, 16,
