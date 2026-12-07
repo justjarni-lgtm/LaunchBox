@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <sys/stat.h>
 
@@ -476,7 +477,8 @@ TEST(OrionSwanStation, SelectsTheActiveProfileAndRejectsStaleDiscIdentity)
 
 TEST(OrionGenesis, SavesUnderTheEmulatorsRomKeyAndKeepsGlobalSettings)
 {
-    const auto root = fresh_dir("orion-genesis-profiles");
+    auto root = ::testing::TempDir() + "orion-genesis-profiles-XXXXXX";
+    ASSERT_NE(::mkdtemp(root.data()), nullptr);
     const std::string system = "Sega - Mega Drive - Genesis";
     const std::string global = "scale=1\nvolume=67\nrewind=1\n";
     ASSERT_TRUE(save::write_atomic(root + "/genplus-ps5.ini", global).empty());
