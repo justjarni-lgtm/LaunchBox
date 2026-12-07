@@ -2475,12 +2475,13 @@ std::vector<Player> players_for(const Emulator &emulator, const Title &game)
         for (const Core &core : emulator.cores)
         {
             const bool ps3 = game.system == "Sony - PlayStation 3";
-            if (ps3)
+            const bool psp = game.system == kPsp;
+            if (ps3 || psp)
             {
                 struct stat info
                 {
                 };
-                if (core.name != "RPCS3" ||
+                if (core.file != (ps3 ? "rpcs3_libretro.so" : "ppsspp_libretro.so") ||
                     std::find(core.extensions.begin(), core.extensions.end(), ext) ==
                         core.extensions.end() ||
                     ::stat((retroarch->root + "/cores/" + core.file).c_str(), &info) != 0 ||
@@ -2495,7 +2496,7 @@ std::vector<Player> players_for(const Emulator &emulator, const Title &game)
             player.label = "RetroArch · " + core.name;
             player.app = retroarch;
             player.core = core.file;
-            player.rom = ps3 ? seen_by(*retroarch, game.path) : file_for(*retroarch);
+            player.rom = (ps3 || psp) ? seen_by(*retroarch, game.path) : file_for(*retroarch);
             players.push_back(std::move(player));
         }
     }
@@ -2523,7 +2524,6 @@ std::vector<Player> players_for(const Emulator &emulator, const Title &game)
                    (ext == "xci" || ext == "nsp" || ext == "nup"));
     standalone("ecam", "PS5-ECAM", ecam_takes(game.system, ext));
     standalone("xpsemu", "XPSemu", game.system == kXbox && xps_takes(ext));
-    standalone("psp5", "PSP5", game.system == kPsp && psp_takes(ext));
     standalone("megastation", "MegaStation", sega_system(ext, true) == game.system);
     standalone("genesisplusgx", "Genesis Plus GX PS5", sega_system(ext, false) == game.system);
     // A digital game is its package, a file with no extension.

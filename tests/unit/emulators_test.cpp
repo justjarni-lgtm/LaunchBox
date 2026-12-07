@@ -1167,8 +1167,10 @@ TEST(Emulators, Ps3DirectLaunchRequiresAnInstalledCompatibleRpcs3Core)
     retroarch.root = root.string();
     retroarch.starts_games = true;
     emulator.apps.push_back(retroarch);
-    emulator.cores.push_back(
-        {"rpcs3_libretro.so", "RPCS3", {"Sony - PlayStation 3"}, {"bin", "sfo"}});
+    emulator.cores.push_back({"rpcs3_libretro.so",
+                              "Sony - PlayStation 3 (RPCS3)",
+                              {"Sony - PlayStation 3"},
+                              {"bin", "sfo"}});
     library::Title game;
     game.system = "Sony - PlayStation 3";
     game.source = library::Source::image;
@@ -1180,6 +1182,32 @@ TEST(Emulators, Ps3DirectLaunchRequiresAnInstalledCompatibleRpcs3Core)
     EXPECT_EQ(players[0].core, "rpcs3_libretro.so");
     EXPECT_EQ(players[0].rom, game.path);
     game.path = "/ps3/unverified.zip";
+    EXPECT_TRUE(library::players_for(emulator, game).empty());
+    fs::remove_all(root);
+}
+
+TEST(Emulators, PspDirectPlayRequiresInstalledPpsspp)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "orion-ppsspp-direct";
+    fs::remove_all(root);
+    library::Emulator emulator;
+    library::EmulatorApp retroarch;
+    retroarch.key = "retroarch";
+    retroarch.root = root.string();
+    retroarch.starts_games = true;
+    emulator.apps.push_back(retroarch);
+    emulator.cores.push_back({"ppsspp_libretro.so", "PPSSPP", {}, {"iso"}});
+    library::Title game;
+    game.system = "Sony - PlayStation Portable";
+    game.source = library::Source::image;
+    game.path = "/data/psp/test.iso";
+    EXPECT_TRUE(library::players_for(emulator, game).empty());
+    write_file(root / "cores/ppsspp_libretro.so", "fixture");
+    const auto players = library::players_for(emulator, game);
+    ASSERT_EQ(players.size(), 1u);
+    EXPECT_EQ(players.front().rom, game.path);
+    game.path = "/data/psp/test.chd";
     EXPECT_TRUE(library::players_for(emulator, game).empty());
     fs::remove_all(root);
 }

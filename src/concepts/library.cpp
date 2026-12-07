@@ -3008,7 +3008,7 @@ class Library final : public app::Concept
         if (!title.is_rom())
             return nullptr;
         const auto *found_by = context_.library.emulator.app_of(title);
-        if (found_by != nullptr && found_by->key == "ps5sx3")
+        if (found_by != nullptr && (found_by->key == "ps5sx3" || found_by->key == "psp5"))
             return found_by;
         const auto player = player_of(title);
         return player.app != nullptr ? player.app : found_by;
@@ -3072,9 +3072,12 @@ class Library final : public app::Concept
             return;
         if (const Title *title = find_title(id); title != nullptr && !hub_can_play(*title))
         {
-            show_note(false, title->system == "Sony - PlayStation 3"
-                                 ? "This PS5SX3 build has no verified direct game launch"
-                                 : "Direct game launch unavailable");
+            show_note(false,
+                      title->system == "Sony - PlayStation 3"
+                          ? "PS3 direct play requires an installed compatible RetroArch RPCS3 core"
+                      : title->system == "Sony - PlayStation Portable"
+                          ? "PSP direct play requires an installed compatible RetroArch PPSSPP core"
+                          : "Direct game launch unavailable");
             feedback.play(audio::Cue::error);
             return;
         }
@@ -10301,7 +10304,7 @@ class Library final : public app::Concept
                     return player;
             }
         }
-        if (title.system == "Sony - PlayStation 3")
+        if (title.system == "Sony - PlayStation 3" || title.system == "Sony - PlayStation Portable")
         {
             const auto players = library::players_for(context_.library.emulator, title);
             if (!players.empty())

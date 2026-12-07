@@ -160,7 +160,7 @@ PPSSPP profile and saved as overrides in
 `memstick/PSP/SYSTEM/<disc ID>_ppsspp.ini`. The profile preserves unrelated
 settings, including other games' files. Triangle opens Game Options, which
 includes the existing CWCheat control when a cheat file is available. PSP5’s
-direct-game interface remains pending.
+standalone direct-game interface remains pending. ORION can launch compatible PSP games through an installed RetroArch PPSSPP core.
 
 ## Genesis Plus GX PS5 and XPSemu per-game settings
 
