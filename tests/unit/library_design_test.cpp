@@ -47,7 +47,11 @@ class LibraryDesign : public hui::testing::ConceptFixture
         options.icon_cache = base + "/icon-cache";
         library_.titles = hui::library::scan(options);
         library_.scanned = true;
-        return management ? make_management_library() : hui::concepts::make_library(context_);
+        if (management)
+            return make_management_library();
+        auto design = hui::concepts::make_library(context_);
+        send(*design, idle(), 1.1f);
+        return design;
     }
 };
 
@@ -91,22 +95,28 @@ TEST_F(LibraryDesign, RestoresTheFilteredPs5LibraryAfterRestart)
     expect_drawable(*design);
 }
 
-TEST_F(LibraryDesign, HomeSidebarOpensThePs5Library)
+TEST_F(LibraryDesign, PlatformTabExpandsAndCollapsesThePs5Library)
 {
     auto design = with_fixture(false);
-    send(*design, nav(Direction::left));
-    send(*design, nav(Direction::down));
     send(*design, press(hui::Action::confirm));
     EXPECT_TRUE(played(Cue::select));
     send(*design, press(hui::Action::west));
     EXPECT_TRUE(played(Cue::modal_open));
     expect_drawable(*design);
+    send(*design, press(hui::Action::back));
+    send(*design, press(hui::Action::back));
+    send(*design, press(hui::Action::west));
+    EXPECT_FALSE(played(Cue::modal_open));
+    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::west));
+    EXPECT_TRUE(played(Cue::modal_open));
 }
 
 TEST_F(LibraryDesign, HubLaunchCanBeCancelledBeforeTheHelperRuns)
 {
     auto design = with_fixture(false);
-    send(*design, press(hui::Action::confirm), 0.1f); // featured game on Home
+    send(*design, press(hui::Action::confirm));       // expand PS5
+    send(*design, press(hui::Action::confirm), 0.1f); // launch the selected game
     EXPECT_TRUE(played(Cue::select));
     send(*design, press(hui::Action::back));
     EXPECT_TRUE(played(Cue::back));
