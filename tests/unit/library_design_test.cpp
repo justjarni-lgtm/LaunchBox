@@ -99,6 +99,10 @@ TEST_F(LibraryDesign, PlatformTabExpandsAndCollapsesThePs5Library)
     auto design = with_fixture(false);
     send(*design, press(hui::Action::confirm));
     EXPECT_TRUE(played(Cue::select));
+    send(*design, nav(Direction::left)); // No off-screen tab focus.
+    for (int i = 0; i < 5; ++i)
+        send(*design, nav(Direction::down)); // Stop at the end of the list.
+
     send(*design, press(hui::Action::west));
     EXPECT_TRUE(played(Cue::modal_open));
     expect_drawable(*design);
