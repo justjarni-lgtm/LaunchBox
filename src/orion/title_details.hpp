@@ -4,9 +4,11 @@
 
 #pragma once
 
+#include "orion/emulator_game_settings.hpp"
 #include "ui/components/detail_list.hpp"
 #include "ui/components/sheet.hpp"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -43,6 +45,7 @@ struct TitleFacts
     std::string emulator_name;
     int resolution_scale = 0;
     const char *resolution_unit = "%";
+    std::array<std::string, static_cast<std::size_t>(Ps5sx3Setting::count)> ps5sx3_options;
     bool has_soft_patch = false;
     bool has_psp5_cheats = false;
     bool psp5_cheats_enabled = false;
@@ -62,6 +65,7 @@ inline constexpr int kDetailsSoftPatch = 4;
 inline constexpr int kDetailsPspCheat = 5;
 inline constexpr int kDetailsEmulator = 6;
 inline constexpr int kDetailsResolutionScale = 7;
+inline constexpr int kDetailsPs5sx3 = 8;
 std::vector<ui::DetailItem> title_detail_rows(const TitleFacts &facts, const std::string &size);
 
 // The bytes under a folder, its folders included, at most max_entries files
@@ -90,6 +94,7 @@ class TitleDetails
         emulator_settings,
         resolution_scale,
         closed,
+        ps5sx3_setting,
     };
 
     TitleDetails();
@@ -115,6 +120,8 @@ class TitleDetails
     void set_soft_patches_enabled(bool enabled);
     void set_psp5_cheats_enabled(bool enabled);
     void set_resolution_scale(int scale);
+    Ps5sx3Setting active_ps5sx3_setting() const;
+    void set_ps5sx3_setting(Ps5sx3Setting which, const std::string &value);
 
     Choice handle(const InputFrame &input, ui::Feedback &feedback);
     void update(float dt);

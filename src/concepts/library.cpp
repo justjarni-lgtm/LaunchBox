@@ -320,8 +320,7 @@ constexpr app::TourStep kTour[] = {
     {0.7f, action_bit(Action::confirm), Direction::none, "hub-search-details"},
     {0.4f, action_bit(Action::back)},
     {0.4f, action_bit(Action::back)},
-    {0.2f, 0, Direction::down},
-    {0.2f, 0, Direction::down},
+    {0.2f, 0, Direction::up},
     {0.2f, 0, Direction::right},
     {0.2f, 0, Direction::right},
     {0.3f, action_bit(Action::confirm)},
@@ -1244,12 +1243,13 @@ class Library final : public app::Concept
             frame.backdrop.mode = gfx::BackdropMode::gradient;
             frame.backdrop.colors[0] = Color::rgb(hub_mode_ >= 0 ? 0x05070d : 0x070e22);
             frame.backdrop.colors[1] = Color::rgb(hub_mode_ >= 0 ? 0x101128 : 0x13234a);
-            // Subtle orbital light ribbons, behind the platform cards.
-            if (hub_mode_ == -1)
-            {
-                frame.scene.arc(930, 1880, 1050, 3, -3.05f, -0.12f, Color::rgb(0x2b77fd, 0.34f));
-                frame.scene.arc(1000, 1970, 1110, 2, -3.02f, -0.11f, Color::rgb(0x995cf0, 0.28f));
-            }
+            const float drift = context_.settings.reduced_motion || !shown_.motion ? 0.0f : clock_;
+            draw_clouds(frame.scene, drift * 5.0f);
+            const float wave = std::sin(drift * 0.35f);
+            frame.scene.arc(930 + wave * 90, 1740, 1070, 4, -3.05f, -0.12f,
+                            Color::rgb(0x438dff, 0.35f));
+            frame.scene.arc(1000 - wave * 105, 1840, 1190, 3, -3.02f, -0.11f,
+                            Color::rgb(0x995cf0, 0.37f));
         }
 
         gfx::DrawList &list = frame.overlay;
@@ -1602,7 +1602,8 @@ class Library final : public app::Concept
                 return;
             }
             if (hub_pane_ == HubPane::games &&
-                (nav == Direction::left || (nav == Direction::up && hub_row_ == 0)))
+                (nav == Direction::left ||
+                 (nav == Direction::down && hub_row_ + 1 >= static_cast<int>(hub_rows_.size()))))
                 hub_pane_ = HubPane::platforms;
             else if (hub_pane_ == HubPane::actions &&
                      (nav == Direction::up || (nav == Direction::left && hub_action_ == 0)))
@@ -1665,7 +1666,7 @@ class Library final : public app::Concept
         const int row = hub_platform_ / kPlatformColumns;
         if (home_shortcuts_focused_)
         {
-            if (vertical < 0)
+            if (vertical > 0)
                 home_shortcuts_focused_ = false;
             else
                 home_shortcut_ = std::clamp(home_shortcut_ + horizontal, 0,
@@ -1677,17 +1678,17 @@ class Library final : public app::Concept
                 row * kPlatformColumns + std::clamp(column + horizontal, 0, kPlatformColumns - 1);
             hub_platform_ = std::min(next, kHubSearch - 1);
         }
-        else if (vertical < 0 && row > 0)
-            hub_platform_ -= kPlatformColumns;
-        else if (vertical > 0)
+        else if (vertical < 0)
         {
-            if (hub_platform_ + kPlatformColumns < kHubSearch)
-                hub_platform_ += kPlatformColumns;
+            if (row > 0)
+                hub_platform_ -= kPlatformColumns;
             else if (hub_mode_ == -1)
                 home_shortcuts_focused_ = true;
             else if (!hub_rows_.empty())
                 hub_pane_ = HubPane::games;
         }
+        else if (vertical > 0 && hub_platform_ + kPlatformColumns < kHubSearch)
+            hub_platform_ += kPlatformColumns;
         if (nav != Direction::none)
             feedback.play(audio::Cue::focus);
         if (input.is_pressed(Action::confirm))
@@ -1762,7 +1763,7 @@ class Library final : public app::Concept
             items.push_back(remove);
         }
         menu_.set_items(std::move(items));
-        menu_.open({1577, 914, 246, 51}, feedback);
+        menu_.open({1577, 689, 246, 51}, feedback);
     }
 
     void restore_hub_selection()
@@ -1982,7 +1983,7 @@ class Library final : public app::Concept
         for (int i = 0; i < kHubSearch; ++i)
         {
             const Rect card{96.0f + 193.0f * (i % kPlatformColumns),
-                            132.0f + 113.0f * (i / kPlatformColumns), 183, 102};
+                            757.0f + 113.0f * (i / kPlatformColumns), 183, 102};
             const HubTile &tile = kHubTiles[i];
             const bool focused =
                 hub_pane_ == HubPane::platforms && !home_shortcuts_focused_ && hub_platform_ == i;
@@ -2021,7 +2022,7 @@ class Library final : public app::Concept
         for (int i = 0; i < static_cast<int>(kHomeShortcuts.size()); ++i)
         {
             constexpr std::uint32_t colours[] = {0xb65bff, 0x39a4ff, 0x25dcad, 0xffa143};
-            const Rect card{96.0f + 435.0f * i, 379, 423, 68};
+            const Rect card{96.0f + 435.0f * i, 667, 423, 68};
             const Color accent = Color::rgb(colours[i]);
             hub_panel(list, card, home_shortcuts_focused_ && home_shortcut_ == i, accent);
             ui::text(list, fonts.semibold, kHomeShortcuts[i], card.cx(), card.y + 44, 23, ink,
@@ -2127,16 +2128,16 @@ class Library final : public app::Concept
         const Color violet = Color::rgb(0xa477ff);
         draw_platform_tabs(list);
         list.push_opacity(shown);
-        list.push_transform(1.0f, 0.0f, 0.0f, 0.0f, -12.0f * (1.0f - shown));
-        hub_panel(list, {96, 365, 695, 600}, false, violet);
-        ui::text(list, fonts.display, heading, 115, 404, 32, ink);
+        list.push_transform(1.0f, 0.0f, 0.0f, 0.0f, 12.0f * (1.0f - shown));
+        hub_panel(list, {96, 122, 695, 618}, false, violet);
+        ui::text(list, fonts.display, heading, 115, 161, 32, ink);
         const std::string summary =
             std::to_string(hub_rows_.size()) + " games" + (query_.empty() ? "" : "  /  " + query_);
         const std::string fitted = fonts.regular.font->fit(summary, 20, 380);
-        ui::text(list, fonts.regular, fitted.c_str(), 115, 437, 20, muted);
-        ui::text(list, fonts.regular, kHubStorage[hub_storage_], 771, 435, 20, muted,
+        ui::text(list, fonts.regular, fitted.c_str(), 115, 194, 20, muted);
+        ui::text(list, fonts.regular, kHubStorage[hub_storage_], 771, 192, 20, muted,
                  gfx::Align::right);
-        ui::text(list, fonts.semibold, hub_reverse_ ? "Z–A" : "A–Z", 771, 404, 20, ink,
+        ui::text(list, fonts.semibold, hub_reverse_ ? "Z–A" : "A–Z", 771, 161, 20, ink,
                  gfx::Align::right);
         const int count = static_cast<int>(hub_rows_.size());
         const int first = std::max(0, std::min(hub_row_ - 4, count - 8));
@@ -2145,7 +2146,7 @@ class Library final : public app::Concept
             const Title *title = find_title(hub_rows_[static_cast<std::size_t>(i)]);
             if (title == nullptr)
                 continue;
-            const Rect row{110, 451.0f + (i - first) * 63.0f, 667, 55};
+            const Rect row{110, 209.0f + (i - first) * 65.0f, 667, 55};
             hub_panel(list, row, i == hub_row_ && hub_pane_ == HubPane::games, violet);
             const Rect thumbnail{row.x + 7, row.y + 5, 44, 44};
             const auto icon = title->texture != 0 ? title->texture : title->sharp_texture;
@@ -2169,14 +2170,14 @@ class Library final : public app::Concept
         {
             const bool unavailable = hub_mode_ < kHubSearch && !kHubTiles[hub_mode_].integrated;
             ui::text(list, fonts.regular, unavailable ? "Scanner not integrated" : "No games found",
-                     115, 494, 23, muted);
+                     115, 249, 23, muted);
         }
 
         const bool results = hub_mode_ == kHubSearch || !query_.empty();
         const Title *title = hub_title();
         if (title != nullptr)
         {
-            const Rect art{809, 365, 1014, 313};
+            const Rect art{809, 122, 1014, 329};
             hub_panel(list, art, false, violet);
             const bool preview =
                 !context_.gameplay_preview_path.empty() &&
@@ -2200,27 +2201,27 @@ class Library final : public app::Concept
                 ui::text(list, fonts.regular, "No gameplay preview", art.cx(), art.cy(), 26, muted,
                          gfx::Align::center);
 
-            hub_panel(list, {809, 691, 1014, 211}, false, violet);
+            hub_panel(list, {809, 464, 1014, 211}, false, violet);
             const bool show_cover = artwork != 0;
             if (show_cover)
             {
                 const float width = std::min(162.0f, 174.0f * artwork_aspect);
                 const float height = width / artwork_aspect;
-                list.image(artwork, {911 - width / 2, 796 - height / 2, width, height},
+                list.image(artwork, {911 - width / 2, 569 - height / 2, width, height},
                            {0, 0, 1, 1}, ink, 8);
             }
             const float title_x = show_cover ? 1010.0f : 831.0f;
             const float text_width = 1803.0f - title_x;
             const std::string name = fonts.display.font->fit(title->name, 38, text_width);
-            ui::text(list, fonts.display, name.c_str(), title_x, 733, 38, ink);
+            ui::text(list, fonts.display, name.c_str(), title_x, 506, 38, ink);
             const std::string description =
                 title->description.empty() ? "No description available" : title->description;
-            ui::paragraph(list, fonts.regular, description, title_x, 764, 21, text_width, 24, muted,
+            ui::paragraph(list, fonts.regular, description, title_x, 537, 21, text_width, 24, muted,
                           2);
             const std::string drive = orion::drive_name(orion::drive_of(title->path));
             const std::string location =
                 "Location: " + (drive.empty() ? std::string("Unknown") : drive);
-            ui::text(list, fonts.regular, location.c_str(), title_x, 824, 22, ink);
+            ui::text(list, fonts.regular, location.c_str(), title_x, 597, 22, ink);
             int dlc = 0;
             const std::string prefix = title->id + "/";
             for (const std::string &entry : hub_installed_.addcont)
@@ -2230,7 +2231,7 @@ class Library final : public app::Concept
                 "DLC: " + (title->is_rom() || !hub_installed_.addcont_known
                                ? std::string("Unknown")
                                : std::to_string(dlc) + " reported");
-            ui::text(list, fonts.regular, installed.c_str(), title_x, 854, 22, ink);
+            ui::text(list, fonts.regular, installed.c_str(), title_x, 627, 22, ink);
             const auto version = hub_installed_.versions.find(title->id);
             const bool has_installed_version = version != hub_installed_.versions.end();
             const std::string installed_version =
@@ -2240,22 +2241,22 @@ class Library final : public app::Concept
                 (has_installed_version    ? version->second
                  : title->version.empty() ? tr("Unknown")
                                           : title->version);
-            ui::text(list, fonts.regular, installed_version.c_str(), title_x + 326, 854, 22, ink);
-            ui::text(list, fonts.regular, "Cheats: " + hub_cheats_, title_x, 883, 21, muted);
-            ui::text(list, fonts.regular, "Patches: " + hub_patches_, title_x + 326, 883, 21,
+            ui::text(list, fonts.regular, installed_version.c_str(), title_x + 326, 627, 22, ink);
+            ui::text(list, fonts.regular, "Cheats: " + hub_cheats_, title_x, 656, 21, muted);
+            ui::text(list, fonts.regular, "Patches: " + hub_patches_, title_x + 326, 656, 21,
                      muted);
             const std::string size =
                 hub_title_bytes_ > 0 ? orion::format_bytes(hub_title_bytes_) : "Unknown";
-            ui::text(list, fonts.regular, ("Size: " + size).c_str(), title_x + 326, 824, 22, muted);
+            ui::text(list, fonts.regular, ("Size: " + size).c_str(), title_x + 326, 597, 22, muted);
             const char *action = results                ? "Game Details"
                                  : hub_can_play(*title) ? "Play Game"
                                                         : "Play Unavailable";
             const char *actions[] = {action, "Game Options", "Manage Content", "More"};
             for (int i = 0; i < kHubActionCount; ++i)
             {
-                const Rect button{809.0f + i * 256.0f, 914, 246, 51};
+                const Rect button{809.0f + i * 256.0f, 689, 246, 51};
                 hub_panel(list, button, hub_pane_ == HubPane::actions && hub_action_ == i, violet);
-                ui::text(list, fonts.semibold, actions[i], button.cx(), 947, 22, ink,
+                ui::text(list, fonts.semibold, actions[i], button.cx(), 722, 22, ink,
                          gfx::Align::center);
             }
         }
@@ -9182,8 +9183,13 @@ class Library final : public app::Concept
             details_emulator_ = emulator->key;
             facts.emulator_name = emulator->name;
             if (emulator->key == "ps5sx3")
+            {
                 facts.resolution_scale =
                     orion::ps5sx3_resolution_scale(emulator->root, title->serial);
+                for (std::size_t i = 0; i < facts.ps5sx3_options.size(); ++i)
+                    facts.ps5sx3_options[i] = orion::ps5sx3_setting(
+                        emulator->root, title->serial, static_cast<orion::Ps5sx3Setting>(i));
+            }
             else if (emulator->key == "ps5sx2")
             {
                 facts.resolution_scale = orion::ps5sx2_resolution_multiplier(title->path);
@@ -9293,6 +9299,23 @@ class Library final : public app::Concept
             }
             else
                 feedback.play(audio::Cue::error);
+            break;
+        }
+        case orion::TitleDetails::Choice::ps5sx3_setting:
+        {
+            const Title *title = find_title(details_id_);
+            const auto *app = context_.library.emulator.app(details_emulator_);
+            if (title == nullptr || app == nullptr || app->key != "ps5sx3")
+                break;
+            const auto which = details_.active_ps5sx3_setting();
+            const auto value = orion::cycle_ps5sx3_setting(app->root, title->serial, which);
+            if (value.empty())
+                feedback.play(audio::Cue::error);
+            else
+            {
+                details_.set_ps5sx3_setting(which, value);
+                feedback.play(audio::Cue::saved);
+            }
             break;
         }
         case orion::TitleDetails::Choice::closed:

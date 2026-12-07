@@ -171,7 +171,12 @@ read show their current state under the preview.
 - **PS5SX3:** For a title with a supported existing `Video → Resolution Scale`
   entry in `game_configs/config_<title ID>.yml`, Cross on Resolution scale cycles
   the available values and writes the selected value immediately. ORION edits
-  just that field. PS5SX3's direct game launch still needs a verified interface.
+  just that field. The same panel can cycle existing `Output Scaling Mode`,
+  `Enable Buffering` and `Enable Time Stretching` entries. These controls are
+  scoped to the game's custom YAML. The PS5SX3 launcher uses its own frame
+  rate control, and its frame-generation and texture settings still need
+  verified configuration keys. PS5SX3's direct game launch still needs a
+  verified interface.
   [PS5SX3 custom configuration example](https://github.com/Lucidic15/ps5sx3-gta4-fix)
 - **PS5SX2:** For a title with an existing `upscale_multiplier` in
   `/data/PCSX2/settings/<disc file stem>.ini`, Cross cycles 1× through 6× and

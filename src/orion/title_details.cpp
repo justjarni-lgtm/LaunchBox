@@ -27,6 +27,11 @@ constexpr int kMostFiles = 60000;
 constexpr float kCoverHeight = 300.0f;
 constexpr float kCoverGap = 24.0f;
 
+std::string setting_value(const std::string &value)
+{
+    return value == "true" ? tr("On") : value == "false" ? tr("Off") : value;
+}
+
 ui::DetailItem row(std::string label, std::string value, int tag = 0)
 {
     ui::DetailItem item;
@@ -82,6 +87,17 @@ std::vector<ui::DetailItem> title_detail_rows(const TitleFacts &facts, const std
                              kDetailsResolutionScale);
             scale.focusable = true;
             items.push_back(std::move(scale));
+        }
+        constexpr const char *labels[] = {"Output scaling", "Audio buffering",
+                                          "Audio time stretching"};
+        for (std::size_t i = 0; i < facts.ps5sx3_options.size(); ++i)
+        {
+            if (facts.ps5sx3_options[i].empty())
+                continue;
+            auto option = row(labels[i], setting_value(facts.ps5sx3_options[i]),
+                              kDetailsPs5sx3 + static_cast<int>(i));
+            option.focusable = true;
+            items.push_back(std::move(option));
         }
         auto emulator = row("Emulator settings", facts.emulator_name, kDetailsEmulator);
         emulator.focusable = true;
@@ -222,14 +238,15 @@ void TitleDetails::open(TitleFacts facts, ui::Feedback &feedback, Page page)
     int focus = 0;
     if (page == Page::options)
     {
-        const auto option = std::find_if(items.begin(), items.end(),
-                                         [](const ui::DetailItem &item)
-                                         {
-                                             return item.tag == kDetailsSoftPatch ||
-                                                    item.tag == kDetailsPspCheat ||
-                                                    item.tag == kDetailsEmulator ||
-                                                    item.tag == kDetailsResolutionScale;
-                                         });
+        const auto option = std::find_if(
+            items.begin(), items.end(),
+            [](const ui::DetailItem &item)
+            {
+                return item.tag == kDetailsSoftPatch || item.tag == kDetailsPspCheat ||
+                       item.tag == kDetailsEmulator || item.tag == kDetailsResolutionScale ||
+                       (item.tag >= kDetailsPs5sx3 &&
+                        item.tag < kDetailsPs5sx3 + static_cast<int>(Ps5sx3Setting::count));
+            });
         if (option != items.end())
             focus = static_cast<int>(option - items.begin());
     }
@@ -281,6 +298,19 @@ void TitleDetails::set_resolution_scale(int scale)
             rows_.item(i).value = std::to_string(scale) + facts_.resolution_unit;
 }
 
+Ps5sx3Setting TitleDetails::active_ps5sx3_setting() const
+{
+    return static_cast<Ps5sx3Setting>(rows_.items()[rows_.focus()].tag - kDetailsPs5sx3);
+}
+
+void TitleDetails::set_ps5sx3_setting(Ps5sx3Setting which, const std::string &value)
+{
+    const int tag = kDetailsPs5sx3 + static_cast<int>(which);
+    for (int i = 0; i < static_cast<int>(rows_.items().size()); ++i)
+        if (rows_.items()[static_cast<std::size_t>(i)].tag == tag)
+            rows_.item(i).value = setting_value(value);
+}
+
 void TitleDetails::layout()
 {
     const gfx::Rect area = sheet_.content_rect();
@@ -300,6 +330,8 @@ TitleDetails::Choice TitleDetails::handle(const InputFrame &input, ui::Feedback 
     if (focus < 0)
         return Choice::none;
     const int tag = rows_.items()[static_cast<std::size_t>(focus)].tag;
+    if (tag >= kDetailsPs5sx3 && tag < kDetailsPs5sx3 + static_cast<int>(Ps5sx3Setting::count))
+        return Choice::ps5sx3_setting;
     return tag == kDetailsPlay              ? Choice::play
            : tag == kDetailsFavourite       ? Choice::favourite
            : tag == kDetailsSoftPatch       ? Choice::soft_patch

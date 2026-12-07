@@ -25,8 +25,7 @@ class LibraryDesign : public hui::testing::ConceptFixture
   protected:
     void enter_management(hui::app::Concept &design)
     {
-        send(design, nav(Direction::down), 0.0f);
-        send(design, nav(Direction::down), 0.0f);
+        send(design, nav(Direction::up), 0.0f);
         send(design, nav(Direction::right), 0.0f);
         send(design, nav(Direction::right), 0.0f);
         send(design, press(hui::Action::confirm), 0.0f);

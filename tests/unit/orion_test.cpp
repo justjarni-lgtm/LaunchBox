@@ -47,6 +47,31 @@ TEST(OrionPs5sx3, UpdatesOnlyTheExistingVideoResolution)
     EXPECT_EQ(hui::orion::ps5sx3_resolution_scale(root, "BLUS30127"), 200);
 }
 
+TEST(OrionPs5sx3, CyclesExistingScalingAndAudioSettingsWithoutChangingOtherFields)
+{
+    const std::string root = fresh_dir("orion-ps5sx3-options");
+    ASSERT_TRUE(save::ensure_directory(root + "/game_configs"));
+    const std::string path = root + "/game_configs/config_BLUS30127.yml";
+    const std::string config =
+        "Video:\r\n  Output Scaling Mode: \"FidelityFX Super Resolution\" # keep\r\n"
+        "Audio:\r\n  Enable Buffering: true\r\n  Enable Time Stretching: false\r\n";
+    ASSERT_TRUE(save::write_atomic(path, config).empty());
+    using orion::Ps5sx3Setting;
+    EXPECT_EQ(orion::ps5sx3_setting(root, "BLUS30127", Ps5sx3Setting::audio_buffering), "true");
+    EXPECT_EQ(orion::cycle_ps5sx3_setting(root, "BLUS30127", Ps5sx3Setting::scaling_mode),
+              "Nearest");
+    EXPECT_EQ(orion::cycle_ps5sx3_setting(root, "BLUS30127", Ps5sx3Setting::audio_time_stretching),
+              "true");
+    std::string saved;
+    ASSERT_TRUE(save::read_file(path, &saved));
+    EXPECT_EQ(saved, "Video:\r\n  Output Scaling Mode: \"Nearest\" # keep\r\n"
+                     "Audio:\r\n  Enable Buffering: true\r\n  Enable Time Stretching: true\r\n");
+    ASSERT_TRUE(
+        save::write_atomic(path, config + "Audio:\r\n  Enable Time Stretching: true\r\n").empty());
+    EXPECT_TRUE(orion::cycle_ps5sx3_setting(root, "BLUS30127", Ps5sx3Setting::audio_time_stretching)
+                    .empty());
+}
+
 TEST(Json, QuotesWhatAWriterNeeds)
 {
     EXPECT_EQ(json::quote("plain"), "\"plain\"");

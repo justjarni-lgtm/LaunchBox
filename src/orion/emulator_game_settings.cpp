@@ -7,7 +7,10 @@
 #include "core/save_file.hpp"
 #include "library/library.hpp"
 
+#include <algorithm>
+#include <array>
 #include <charconv>
+#include <span>
 #include <string_view>
 
 namespace hui::orion
@@ -34,12 +37,11 @@ std::string config_path(const std::string &root, const std::string &serial)
                : root + "/game_configs/config_" + serial + ".yml";
 }
 
-Scale read_scale(std::string_view text)
+std::string_view read_scalar(std::string_view text, std::string_view section, std::string_view key)
 {
-    Scale result;
-    bool video = false;
-    bool seen_video = false;
-    constexpr std::string_view key = "  Resolution Scale:";
+    std::string_view result;
+    bool in_section = false;
+    bool seen_section = false;
     for (std::size_t start = 0; start < text.size();)
     {
         auto end = text.find('\n', start);
@@ -55,29 +57,80 @@ Scale read_scale(std::string_view text)
             line = line.substr(0, last + 1);
             if (line.front() != ' ' && line.front() != '\t')
             {
-                video = line == "Video:";
-                if (video && seen_video)
+                in_section = line == section;
+                if (in_section && seen_section)
                     return {};
-                seen_video = seen_video || video;
+                seen_section = seen_section || in_section;
             }
-            else if (video && line.starts_with(key))
+            else if (in_section && line.starts_with(key))
             {
                 const auto value_start = line.find_first_not_of(" \t", key.size());
-                if (value_start == std::string_view::npos || result.value != 0)
+                if (value_start == std::string_view::npos || !result.empty())
                     return {};
-                const auto value = line.substr(value_start);
-                int scale = 0;
-                const auto parsed =
-                    std::from_chars(value.data(), value.data() + value.size(), scale);
-                if (parsed.ec != std::errc() || parsed.ptr != value.data() + value.size() ||
-                    !supported_scale(scale))
-                    return {};
-                result = {start + value_start, value.size(), scale};
+                result = line.substr(value_start);
             }
         }
         start = next;
     }
     return result;
+}
+
+Scale read_scale(std::string_view text)
+{
+    const auto value = read_scalar(text, "Video:", "  Resolution Scale:");
+    if (value.empty())
+        return {};
+    int scale = 0;
+    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), scale);
+    if (parsed.ec != std::errc() || parsed.ptr != value.data() + value.size() ||
+        !supported_scale(scale))
+        return {};
+    return {static_cast<std::size_t>(value.data() - text.data()), value.size(), scale};
+}
+
+struct Ps5sx3Field
+{
+    std::string_view section;
+    std::string_view key;
+    std::span<const std::string_view> values;
+};
+
+constexpr std::string_view kScalingModes[] = {"Nearest", "Bilinear", "FidelityFX Super Resolution"};
+constexpr std::string_view kToggles[] = {"false", "true"};
+constexpr std::array<Ps5sx3Field, static_cast<std::size_t>(Ps5sx3Setting::count)> kPs5sx3Fields{{
+    {"Video:", "  Output Scaling Mode:", kScalingModes},
+    {"Audio:", "  Enable Buffering:", kToggles},
+    {"Audio:", "  Enable Time Stretching:", kToggles},
+}};
+
+std::string_view unquote(std::string_view value)
+{
+    if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') &&
+        value.back() == value.front())
+        return value.substr(1, value.size() - 2);
+    return value;
+}
+
+std::string edit_ps5sx3_setting(const std::string &root, const std::string &serial,
+                                Ps5sx3Setting which, bool cycle)
+{
+    const auto index = static_cast<std::size_t>(which);
+    const auto path = config_path(root, serial);
+    std::string text;
+    if (index >= kPs5sx3Fields.size() || path.empty() || !save::read_file(path, &text, 128u << 10))
+        return {};
+    const auto &field = kPs5sx3Fields[index];
+    const auto scalar = read_scalar(text, field.section, field.key);
+    const auto current = unquote(scalar);
+    const auto it = std::find(field.values.begin(), field.values.end(), current);
+    if (it == field.values.end())
+        return {};
+    if (!cycle)
+        return std::string(current);
+    const auto next = it + 1 == field.values.end() ? field.values.front() : *(it + 1);
+    const auto offset = static_cast<std::size_t>(current.data() - text.data());
+    text.replace(offset, current.size(), next);
+    return save::write_atomic(path, text).empty() ? std::string(next) : std::string();
 }
 
 std::string ps5sx2_config_path(std::string_view game)
@@ -141,6 +194,17 @@ bool set_ps5sx3_resolution_scale(const std::string &app_root, const std::string 
         return false;
     text.replace(old.offset, old.length, std::to_string(scale));
     return save::write_atomic(path, text).empty();
+}
+
+std::string ps5sx3_setting(const std::string &root, const std::string &serial, Ps5sx3Setting which)
+{
+    return edit_ps5sx3_setting(root, serial, which, false);
+}
+
+std::string cycle_ps5sx3_setting(const std::string &root, const std::string &serial,
+                                 Ps5sx3Setting which)
+{
+    return edit_ps5sx3_setting(root, serial, which, true);
 }
 
 int ps5sx2_resolution_multiplier(const std::string &game_path)
