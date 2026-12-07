@@ -3077,6 +3077,8 @@ class Library final : public app::Concept
                           ? "PS3 direct play requires an installed compatible RetroArch RPCS3 core"
                       : title->system == "Sony - PlayStation Portable"
                           ? "PSP direct play requires an installed compatible RetroArch PPSSPP core"
+                      : title->system == "Microsoft - Xbox 360"
+                          ? "Xbox 360 direct play requires PS5X360 and a compatible game"
                           : "Direct game launch unavailable");
             feedback.play(audio::Cue::error);
             return;
@@ -10309,6 +10311,12 @@ class Library final : public app::Concept
             const auto players = library::players_for(context_.library.emulator, title);
             if (!players.empty())
                 return players.front();
+        }
+        if (title.system == "Microsoft - Xbox 360")
+        {
+            for (auto &candidate : library::players_for(context_.library.emulator, title))
+                if (candidate.key == "ps5x360")
+                    return std::move(candidate);
         }
         library::Player player;
         player.app = context_.library.emulator.app_of(title);
