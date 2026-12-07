@@ -723,6 +723,111 @@ bool unpack(SmbConnection &smb, const std::vector<std::string> &volumes, const s
 
 } // namespace
 
+bool unpack_ps2_textures(const std::string &file, const std::string &serial,
+                         const std::string &into, std::string *error)
+{
+    archive *reader = archive_read_new();
+    if (reader == nullptr)
+    {
+        *error = "Could not allocate the archive reader";
+        return false;
+    }
+    archive_read_support_format_zip(reader);
+    archive_read_support_format_rar(reader);
+    archive_read_support_format_rar5(reader);
+    bool ok = archive_read_open_filename(reader, file.c_str(), 128u << 10) == ARCHIVE_OK;
+    const auto selected = lower(serial);
+    std::uint64_t total = 0;
+    int written = 0;
+    archive_entry *entry = nullptr;
+    while (ok)
+    {
+        const int next = archive_read_next_header(reader, &entry);
+        if (next == ARCHIVE_EOF)
+            break;
+        if (next != ARCHIVE_OK)
+        {
+            ok = false;
+            break;
+        }
+        std::string path;
+        if (archive_entry_filetype(entry) != AE_IFREG || archive_entry_hardlink(entry) != nullptr ||
+            !inside(archive_entry_pathname(entry), &path))
+            continue;
+        const auto folded = lower(path);
+        if (!folded.ends_with(".png") && !folded.ends_with(".dds"))
+            continue;
+        constexpr std::string_view folder = "/replacements/";
+        const auto marker = ("/" + folded).find(folder);
+        if (marker == std::string::npos)
+            continue;
+        // Multi-disc packs can explicitly scope entries to another disc.
+        std::string_view prefix(folded.data(), marker == 0 ? 0 : marker - 1);
+        bool belongs = true;
+        while (!prefix.empty())
+        {
+            const auto split = prefix.find('/');
+            const auto part = prefix.substr(0, split);
+            prefix.remove_prefix(split == std::string_view::npos ? prefix.size() : split + 1);
+            if (part.size() == 10 && part[4] == '-' &&
+                part.substr(0, 4).find_first_not_of("abcdefghijklmnopqrstuvwxyz") ==
+                    std::string_view::npos &&
+                part.substr(5).find_first_not_of("0123456789") == std::string_view::npos &&
+                part != selected)
+            {
+                belongs = false;
+                break;
+            }
+        }
+        if (!belongs)
+            continue;
+        const auto relative = path.substr(marker + folder.size() - 1);
+        const auto to = into + "/" + relative;
+        if (relative.empty() || !make_folders(to.substr(0, to.find_last_of('/'))))
+        {
+            ok = false;
+            break;
+        }
+        const int fd = ::open(to.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0666);
+        if (fd < 0)
+        {
+            ok = false;
+            break;
+        }
+        std::int64_t expected = 0;
+        for (;;)
+        {
+            const void *block = nullptr;
+            std::size_t size = 0;
+            la_int64_t offset = 0;
+            const int result = archive_read_data_block(reader, &block, &size, &offset);
+            if (result == ARCHIVE_EOF)
+                break;
+            if (result != ARCHIVE_OK || offset != expected || size > (8ull << 30) - total ||
+                !write_at(fd, block, size, offset))
+            {
+                ok = false;
+                break;
+            }
+            total += size;
+            expected += static_cast<std::int64_t>(size);
+        }
+        if (::close(fd) != 0 || expected == 0)
+            ok = false;
+        if (++written > 100000)
+            ok = false;
+    }
+    if (!ok)
+    {
+        const char *detail = archive_error_string(reader);
+        *error = detail ? detail : "Could not extract the replacement textures";
+    }
+    else if (written == 0)
+        *error = "The archive contained no replacement textures for this disc";
+    archive_read_free(reader);
+    return ok && written != 0;
+}
+
 bool copy_game(const GameSource &source, const std::string &into, CopyProgress *progress,
                std::string *error)
 {

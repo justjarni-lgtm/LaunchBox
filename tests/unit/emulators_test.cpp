@@ -1094,6 +1094,34 @@ TEST(Emulators, DiscoversPs3AndTrinityWithoutAddingUnverifiedPlayers)
     fs::remove_all(root);
 }
 
+TEST(Emulators, Ps3DirectLaunchRequiresAnInstalledCompatibleRpcs3Core)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "orion-rpcs3-direct";
+    fs::remove_all(root);
+    library::Emulator emulator;
+    library::EmulatorApp retroarch;
+    retroarch.key = "retroarch";
+    retroarch.root = root.string();
+    retroarch.starts_games = true;
+    emulator.apps.push_back(retroarch);
+    emulator.cores.push_back(
+        {"rpcs3_libretro.so", "RPCS3", {"Sony - PlayStation 3"}, {"bin", "sfo"}});
+    library::Title game;
+    game.system = "Sony - PlayStation 3";
+    game.source = library::Source::image;
+    game.path = "/ps3/Harbor/PS3_GAME/USRDIR/EBOOT.BIN";
+    EXPECT_TRUE(library::players_for(emulator, game).empty());
+    write_file(root / "cores/rpcs3_libretro.so", "fixture");
+    const auto players = library::players_for(emulator, game);
+    ASSERT_EQ(players.size(), 1u);
+    EXPECT_EQ(players[0].core, "rpcs3_libretro.so");
+    EXPECT_EQ(players[0].rom, game.path);
+    game.path = "/ps3/unverified.zip";
+    EXPECT_TRUE(library::players_for(emulator, game).empty());
+    fs::remove_all(root);
+}
+
 TEST(Emulators, Psp5SettingsPreserveCheatsAndUnknownConfiguration)
 {
     namespace fs = std::filesystem;

@@ -2392,15 +2392,28 @@ std::vector<Player> players_for(const Emulator &emulator, const Title &game)
     {
         for (const Core &core : emulator.cores)
         {
-            if (std::find(core.databases.begin(), core.databases.end(), game.system) ==
-                core.databases.end())
+            const bool ps3 = game.system == "Sony - PlayStation 3";
+            if (ps3)
+            {
+                struct stat info
+                {
+                };
+                if (core.name != "RPCS3" ||
+                    std::find(core.extensions.begin(), core.extensions.end(), ext) ==
+                        core.extensions.end() ||
+                    ::stat((retroarch->root + "/cores/" + core.file).c_str(), &info) != 0 ||
+                    !S_ISREG(info.st_mode))
+                    continue;
+            }
+            else if (std::find(core.databases.begin(), core.databases.end(), game.system) ==
+                     core.databases.end())
                 continue;
             Player player;
             player.key = "retroarch:" + core.file;
             player.label = "RetroArch · " + core.name;
             player.app = retroarch;
             player.core = core.file;
-            player.rom = file_for(*retroarch);
+            player.rom = ps3 ? seen_by(*retroarch, game.path) : file_for(*retroarch);
             players.push_back(std::move(player));
         }
     }

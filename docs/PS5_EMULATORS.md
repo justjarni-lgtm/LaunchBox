@@ -95,6 +95,50 @@ game folders and direct launch need a separate integration.
 Existing integrations for PSwanStation and PS5X360 retain their separate release
 IDs and launch paths.
 
+## Game descriptions
+
+ORION keeps local descriptions when available. For a focused game with no
+description, it searches Wikipedia using the game title and platform,
+discards ambiguous results, and caches any matching introductory excerpt
+locally. The library shows Wikipedia attribution and game details include the
+article address. Internet access is needed for a first lookup.
+
+## PS5SX2 downloads and memory cards
+
+Open a PS2 game's Game Settings with Square. **Memory Cards** lets you assign
+files from `/data/PCSX2/memcards` to either slot. Each slot has a separate
+enable control. Selecting **Emulator default** and saving removes that slot's
+filename override so PS5SX2 can inherit the global assignment.
+
+**Cheats** and **Game Patches** download PNACH files for the exact disc serial
+and boot CRC. Run a disc once in PS5SX2 to populate its caches when either
+identifier is missing. ORION preserves existing PNACH files and downloads
+named groups as opt-in. Individual group selection still uses PS5SX2.
+
+**Textures** downloads a matching RAR or ZIP from the standalone app's
+Internet Archive catalogue. ORION installs PNG and DDS replacements for the
+selected serial and preserves an existing installation. Enable **Texture
+replacements** and save after installing. The standalone Google Drive
+catalogue and pack selection menu are separate. Console access to
+`/data/PCSX2` is required for all three download types and for settings.
+
+## PS3 direct launch
+
+[dmzebro's PS5 RPCS3 fork](https://github.com/dmzebro/PS5_RPCS3) implements
+libretro's full-path `retro_load_game` and starts the selected game through its
+Vulkan frontend. ORION can route a discovered PS3 game through its existing
+RetroArch launch request when an installed RetroArch exposes an RPCS3 core
+with matching file support and the core file is present. This uses the
+user's separately built emulator and firmware. The ORION ZIP contains no
+RPCS3 binary. The companion build repository linked by the fork returned
+HTTP 404 during investigation, so that specific PS5 build could not be tested.
+
+PS5SX3 itself has no verified game entry point in ORION. Play leaves ORION
+open if there is no direct player. PS4 and PS5 titles are passed by title ID
+to the system launcher. The PS5 owns the application transition, including
+any dashboard frame shown between apps. Direct boot and the return path
+still require a physical-console check.
+
 ## Integration notes
 
 The detection table lists the support available for each supplied ID.
@@ -290,7 +334,7 @@ an in-memory ORION session.
 | Engine | Direct handoff implemented | Configuration in ORION | Return path |
 | --- | --- | --- | --- |
 | Native PS4 / PS5 | Selected title through the OS | CheatRunner integration for supported titles | OS closes the game, then helper can restore the checkpoint |
-| PS5SX3 | No verified interface | Per-title YAML | Pending |
+| PS5SX3 | No verified standalone interface. An installed compatible RPCS3 core can be a separate direct player | Per-title YAML | Pending for the standalone |
 | PS5SX2 | Disc-image launch file | Per-image INI | Helper on process close |
 | PSP5 | No verified direct launch interface | Supported PSP5 preferences and CWCheat settings | Pending |
 | SwanStationPS5 / PSwanStation | Supported disc arguments | Player and library settings | Helper on process close |

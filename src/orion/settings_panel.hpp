@@ -330,6 +330,10 @@ class SettingsPanel
     void rebuild_nav(const Look &look, const LibraryPrefs &prefs);
     void open(const Look &look, const LibraryPrefs &prefs, ui::Feedback &feedback,
               Section section = Section::library);
+    void set_hub_navigation(bool enabled)
+    {
+        hub_navigation_ = enabled;
+    }
     void open_emulator(const std::string &key, const Look &look, const LibraryPrefs &prefs,
                        ui::Feedback &feedback);
     // Opens straight on one tab's page.
@@ -376,6 +380,7 @@ class SettingsPanel
     void draw(ui::Canvas &canvas) const;
 
   private:
+    bool hub_navigation_ = false;
     void build(const Look &look, const LibraryPrefs &prefs);
     void build_library(const LibraryPrefs &prefs);
     void build_romm(const LibraryPrefs &prefs);

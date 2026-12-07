@@ -12,6 +12,7 @@
 #include <charconv>
 #include <cerrno>
 #include <cstdio>
+#include <dirent.h>
 #include <sys/stat.h>
 #include <span>
 #include <string_view>
@@ -556,18 +557,32 @@ constexpr ProfileField kPs2Fields[] = {
      "false"},
     {Category::memory_cards,
      "Memory card slot 1",
-     "Enables the existing card assignment in slot 1. It does not change the card file.",
+     "Connects the selected card to slot 1.",
      {},
      "MemoryCards/Slot1_Enable",
      "false|true",
      "true"},
     {Category::memory_cards,
      "Memory card slot 2",
-     "Enables the existing card assignment in slot 2. It does not change the card file.",
+     "Connects the selected card to slot 2.",
      {},
      "MemoryCards/Slot2_Enable",
      "false|true",
      "true"},
+    {Category::memory_cards,
+     "Slot 1 card file",
+     "Select a card from PS5SX2’s memcards folder or follow the emulator defaults.",
+     {},
+     "MemoryCards/Slot1_Filename",
+     "@global",
+     "@global"},
+    {Category::memory_cards,
+     "Slot 2 card file",
+     "Select a card from PS5SX2’s memcards folder or follow the emulator defaults.",
+     {},
+     "MemoryCards/Slot2_Filename",
+     "@global",
+     "@global"},
     {Category::textures,
      "Texture replacements",
      "Loads a compatible PNG or DDS pack installed for the game's serial in PS5SX2's textures "
@@ -768,6 +783,44 @@ bool change_field(std::string &text, const ProfileField &field, const std::strin
     return true;
 }
 
+bool card_field(const ProfileField &field)
+{
+    return field.key == "MemoryCards/Slot1_Filename" || field.key == "MemoryCards/Slot2_Filename";
+}
+
+std::string card_choices(const std::string &directory)
+{
+    std::string result = "@global";
+    DIR *dir = ::opendir(directory.c_str());
+    if (dir == nullptr)
+        return result;
+    std::vector<std::string> names;
+    while (const auto *entry = ::readdir(dir))
+    {
+        const std::string name = entry->d_name;
+        if (name.empty() || name.front() == '.' || name.size() > 120 ||
+            name.find_first_of("|#;=\r\n\t") != std::string::npos)
+            continue;
+        std::string lower = name;
+        for (auto &c : lower)
+            if (c >= 'A' && c <= 'Z')
+                c += 'a' - 'A';
+        struct stat info
+        {
+        };
+        if ((lower.ends_with(".ps2") || lower.ends_with(".mcr") || lower.ends_with(".mcd") ||
+             lower.ends_with(".bin") || lower.ends_with(".mc2")) &&
+            ::stat((directory + "/" + name).c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
+            info.st_size >= 131072)
+            names.push_back(name);
+    }
+    ::closedir(dir);
+    std::sort(names.begin(), names.end());
+    for (const auto &name : names)
+        result += "|" + name;
+    return result;
+}
+
 constexpr std::size_t kProfileLimit = 128u << 10;
 
 } // namespace
@@ -793,6 +846,30 @@ bool GameProfile::open(const std::string &root, const std::string &serial,
 std::string GameProfile::ps5sx2_stem(const std::string &game)
 {
     return image_stem(game);
+}
+
+std::string GameProfile::ps5sx2_serial(const std::string &data, const std::string &path)
+{
+    std::string text;
+    if (!save::read_file(data + "/cache/chd-serials.txt", &text, 4u << 20))
+        return {};
+    for (std::string_view remaining(text); !remaining.empty();)
+    {
+        const auto end = remaining.find('\n');
+        auto line = remaining.substr(0, end);
+        remaining.remove_prefix(end == std::string_view::npos ? remaining.size() : end + 1);
+        const auto tab = line.find('\t');
+        if (tab == std::string_view::npos || line.substr(0, tab) != path)
+            continue;
+        line.remove_prefix(tab + 1);
+        for (int column = 0; column < 2; ++column)
+        {
+            const auto next = line.find('\t');
+            line.remove_prefix(next == std::string_view::npos ? line.size() : next + 1);
+        }
+        return std::string(trim_ini(line.substr(0, line.find('\t'))));
+    }
+    return {};
 }
 
 std::string GameProfile::ps5sx2_cached_crc(const std::string &data, const std::string &serial)
@@ -859,6 +936,7 @@ bool GameProfile::open_ps5sx2(const std::string &data, const std::string &game,
     }
     else if (errno != ENOENT)
         return false;
+    card_choices_ = card_choices(data + "/memcards");
     build_settings();
     return true;
 }
@@ -866,6 +944,8 @@ bool GameProfile::open_ps5sx2(const std::string &data, const std::string &game,
 std::string GameProfile::display_value(std::size_t row) const
 {
     const auto &entry = settings_[row];
+    if (entry.value == "@global")
+        return "Emulator default";
     if (entry.value.empty())
         return "Inherited";
     if (!entry.labels.empty())
@@ -898,18 +978,21 @@ bool GameProfile::load_current(std::string &text, bool &exists) const
 void GameProfile::build_settings()
 {
     settings_.clear();
-    for (const auto &f : profile_fields(ps2_))
+    for (auto f : profile_fields(ps2_))
     {
+        const bool card = card_field(f);
+        if (card)
+            f.options = card_choices_;
         const auto custom = locate_field(baseline_, f);
         const auto lower = locate_field(ps2_ ? inherited_ : recommended_, f);
-        const auto effective = !custom.value.empty() ? custom.value : lower.value;
+        const auto effective = !custom.value.empty() || card ? custom.value : lower.value;
         const auto actual = ps2_ ? effective : unquote(effective);
         const auto value = actual.empty() ? f.default_value : actual;
         settings_.push_back(
             {f.category, f.label, f.description, std::string(value), std::string(value),
              !ps2_ && lower.valid ? std::string(unquote(lower.value)) : "", f.options,
              !custom.valid || (custom.value.empty() && !lower.valid) ||
-                 (!actual.empty() && !editable_value(f, actual)),
+                 (!card && !actual.empty() && !editable_value(f, actual)),
              f.unit, f.labels});
     }
 }
@@ -980,9 +1063,11 @@ std::string GameProfile::import_values()
     bool loaded = false;
     for (std::size_t i = 0; i < staged.size(); ++i)
     {
-        const auto location = locate_field(text, profile_fields(ps2_)[i]);
+        auto field = profile_fields(ps2_)[i];
+        field.options = staged[i].options;
+        const auto location = locate_field(text, field);
         const auto value = ps2_ ? location.value : unquote(location.value);
-        if (!location.valid || (!value.empty() && !editable_value(profile_fields(ps2_)[i], value)))
+        if (!location.valid || (!value.empty() && !editable_value(field, value)))
             return "Import contains an invalid or ambiguous setting";
         if (!value.empty() && !staged[i].locked)
         {
@@ -1047,9 +1132,29 @@ std::string GameProfile::save()
         return {};
     auto next = baseline_;
     for (std::size_t i = 0; i < settings_.size(); ++i)
-        if (settings_[i].original != settings_[i].value &&
-            !change_field(next, profile_fields(ps2_)[i], settings_[i].value))
+    {
+        if (settings_[i].original == settings_[i].value)
+            continue;
+        auto field = profile_fields(ps2_)[i];
+        field.options = settings_[i].options;
+        if (card_field(field) && settings_[i].value == "@global")
+        {
+            const auto location = locate_field(next, field);
+            if (!location.valid)
+                return "A memory card override is ambiguous";
+            if (!location.value.empty())
+            {
+                const auto value_at = static_cast<std::size_t>(location.value.data() - next.data());
+                const auto before =
+                    value_at == 0 ? std::string::npos : next.rfind('\n', value_at - 1);
+                const auto after = next.find('\n', value_at);
+                const auto start = before == std::string::npos ? 0 : before + 1;
+                next.erase(start, after == std::string::npos ? after : after + 1 - start);
+            }
+        }
+        else if (!change_field(next, field, settings_[i].value))
             return "A changed field cannot be saved safely";
+    }
     return write_profile(next);
 }
 

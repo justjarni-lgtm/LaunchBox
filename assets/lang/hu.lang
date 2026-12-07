@@ -133,7 +133,6 @@ author = ORION
 "Nothing on this shelf" = "Ezen a polcon nincs semmi"
 "Now" = "Most"
 "OK" = "OK"
-"Opening {0}: choose {1} there" = "{0} megnyitása: ott válaszd ki ezt: {1}"
 "ORION cannot reach /data (see ShadowMountPlus)" = "Az ORION nem éri el a /data mappát (lásd ShadowMountPlus)"
 "ORION cannot reach /data: update ShadowMountPlus, keep its backport_fakelib on and turn BackPork off" = "Az ORION nem éri el a /data mappát: frissítsd a ShadowMountPlust, hagyd bekapcsolva a backport_fakelibet, és kapcsold ki a BackPorkot"
 "ORION could not update to {0}: {1}" = "Az ORION nem tudott frissülni erre: {0}: {1}"

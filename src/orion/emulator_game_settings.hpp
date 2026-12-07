@@ -79,6 +79,7 @@ class GameProfile
         return ps2_;
     }
     static std::string ps5sx2_stem(const std::string &game);
+    static std::string ps5sx2_serial(const std::string &data, const std::string &path);
     static std::string ps5sx2_cached_crc(const std::string &data, const std::string &serial);
     std::string display_value(std::size_t row) const;
     const std::vector<GameSetting> &settings() const
@@ -110,7 +111,7 @@ class GameProfile
     std::string directory_, path_, wiki_, exchange_, baseline_, recommended_;
     bool custom_ = false;
     bool ps2_ = false;
-    std::string inherited_;
+    std::string inherited_, card_choices_;
     std::vector<GameSetting> settings_;
 };
 

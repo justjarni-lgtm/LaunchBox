@@ -95,10 +95,12 @@ std::vector<ui::DetailItem> title_detail_rows(const TitleFacts &facts, const std
     items.push_back(header(tr("Game information")));
     add(i18n::marked("Description"),
         facts.description.empty() ? tr("Unavailable") : facts.description);
+    add("Description source", facts.description_source);
     add(i18n::marked("Platform"), facts.platform);
     add(i18n::marked("Title ID"), facts.id);
     add(i18n::marked("File"), facts.file);
-    add(i18n::marked("Base version"), facts.version);
+    if (facts.show_installed_content)
+        add(i18n::marked("Base version"), facts.version);
     add(i18n::marked("Kind"), facts.kind);
     add(i18n::marked("Plays with"), facts.plays_with);
     if (facts.show_installed_content)

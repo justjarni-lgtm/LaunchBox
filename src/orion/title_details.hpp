@@ -26,7 +26,8 @@ struct TitleFacts
     std::string installed_version;
     std::string version;     // base title metadata version, not necessarily the installed patch
     std::string description; // metadata description, empty when unavailable
-    std::string platform;    // PS5, PS4, or the emulator system
+    std::string description_source;
+    std::string platform; // PS5, PS4, or the emulator system
     std::string
         update_version; // installed patch version, "Unknown" when the system has not supplied it
     std::vector<std::string> dlc; // installed add-on labels for this title

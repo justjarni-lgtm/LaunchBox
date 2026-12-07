@@ -110,7 +110,6 @@ author = ORION
 "Nothing matches “{0}”" = "Nada coincide con “{0}”"
 "Nothing on this shelf" = "Nada en este estante"
 "Now" = "Ahora"
-"Opening {0}: choose {1} there" = "Abriendo {0}: elige {1} allí"
 "ORION could not update to {0}: {1}" = "ORION no pudo actualizarse a {0}: {1}"
 "ORION does not know its own folder" = "ORION no conoce su propia carpeta"
 "ORION is updated to {0}" = "ORION se actualizó a {0}"

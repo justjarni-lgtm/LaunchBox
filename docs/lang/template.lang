@@ -238,7 +238,6 @@ author =
 "On a network drive" = ""
 "On RomM" = ""
 "On the tab bar" = ""
-"Opening {0}: choose {1} there" = ""
 "or add a folder of your own there; then Scan for emulators." = ""
 "ORION cannot reach /data (see ShadowMountPlus)" = ""
 "ORION cannot reach /data: update ShadowMountPlus, keep its backport_fakelib on and turn BackPork off" = ""
@@ -360,7 +359,6 @@ author =
 "Tick titles with Cross first" = ""
 "Titles you move here stay here." = ""
 "Try fewer letters, or press Circle to clear the search." = ""
-"Unavailable" = ""
 "Unknown" = ""
 "Untick all" = ""
 "Up one folder" = ""
@@ -974,6 +972,7 @@ author =
 "PSP5 cheats" = ""
 "RetroArch soft patches" = ""
 "Size" = ""
+"Unavailable" = ""
 "Where it is" = ""
 
 # src/orion/whats_new.cpp

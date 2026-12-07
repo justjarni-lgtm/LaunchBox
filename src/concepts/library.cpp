@@ -41,6 +41,8 @@
 #include "orion/look.hpp"
 #include "orion/playtime.hpp"
 #include "orion/emulator_game_settings.hpp"
+#include "orion/game_description.hpp"
+#include "orion/ps2_content.hpp"
 #include "orion/prefs.hpp"
 #include "orion/settings_panel.hpp"
 #include "orion/sizes.hpp"
@@ -1087,6 +1089,7 @@ class Library final : public app::Concept
             update_browse(input, feedback);
         hub_open_ = std::min(1.0f, hub_open_ + dt * 4.5f);
         update_gameplay_preview(dt);
+        update_game_description(hub_mode_ >= 0 && hub_mode_ != kHubManage ? hub_title() : nullptr);
         if (hub_mode_ >= 0 && hub_mode_ != kHubManage)
         {
             const Title *title = hub_title();
@@ -1479,6 +1482,68 @@ class Library final : public app::Concept
         return hub_row_ >= 0 && hub_row_ < static_cast<int>(hub_rows_.size())
                    ? find_title(hub_rows_[static_cast<std::size_t>(hub_row_)])
                    : nullptr;
+    }
+
+    struct DescriptionRequest
+    {
+        std::atomic<bool> done{false};
+        std::string key;
+        orion::game_description::Synopsis synopsis;
+    };
+
+    void update_game_description(const Title *title)
+    {
+        namespace synopsis = orion::game_description;
+        if (description_request_ && description_request_->done.load())
+        {
+            const auto result = std::exchange(description_request_, nullptr);
+            if (result->key == description_key_)
+                description_ = result->synopsis;
+        }
+        const std::string next_id = title && title->description.empty() ? title->id : "";
+        if (next_id != description_id_)
+        {
+            description_id_ = next_id;
+            description_key_.clear();
+            description_ = {};
+            description_due_ = clock_ + 0.5f;
+            if (!next_id.empty())
+            {
+                const auto platform =
+                    title->is_rom() ? title->system : library::platform_name(title->platform);
+                description_platform_ = synopsis::platform_query(platform);
+                description_key_ = synopsis::cache_key(title->name, description_platform_);
+                if (!context_.library.state_dir.empty())
+                    description_ = synopsis::cached(context_.library.state_dir + "/descriptions/" +
+                                                    description_key_);
+            }
+        }
+        if (description_key_.empty() || !description_.text.empty() || description_request_ ||
+            !sys::on_console() || clock_ < description_due_ ||
+            description_attempts_.count(description_key_) != 0)
+            return;
+        auto request = std::make_shared<DescriptionRequest>();
+        request->key = description_key_;
+        description_attempts_.insert(description_key_);
+        description_request_ = request;
+        const auto &state = context_.library.state_dir;
+        std::thread(
+            [request, name = title->name, platform = description_platform_,
+             directory = state.empty() ? std::string() : state + "/descriptions"]
+            {
+                std::string body, error;
+                if (sys::http_get(synopsis::url(name, platform), 128u << 10, &body, &error))
+                {
+                    request->synopsis = synopsis::match(body, name, platform);
+                    const auto &found = request->synopsis;
+                    if (!found.text.empty() && !directory.empty() &&
+                        save::ensure_directory(directory))
+                        save::write_atomic(directory + "/" + request->key,
+                                           found.page + "\n" + found.text);
+                }
+                request->done.store(true);
+            })
+            .detach();
     }
 
     void update_gameplay_preview(float dt)
@@ -1882,8 +1947,10 @@ class Library final : public app::Concept
             return true;
         }
         game_profile_id_ = title.id;
-        game_profile_crc_ =
-            ps2 ? orion::GameProfile::ps5sx2_cached_crc(ps2_data, title.serial) : "";
+        const auto serial = ps2 && title.serial.empty()
+                                ? orion::GameProfile::ps5sx2_serial(ps2_data, title.path)
+                                : title.serial;
+        game_profile_crc_ = ps2 ? orion::GameProfile::ps5sx2_cached_crc(ps2_data, serial) : "";
         game_profile_category_ = 1;
         game_profile_row_ = 0;
         game_profile_edit_ = true;
@@ -1904,6 +1971,60 @@ class Library final : public app::Concept
         return rows;
     }
 
+    struct Ps2ContentRequest
+    {
+        std::atomic<bool> done{false};
+        std::string title, status;
+        bool ok = false;
+    };
+
+    bool game_settings_content_row() const
+    {
+        const auto category = game_settings_sections()[game_profile_category_].category;
+        return game_profile_.is_ps5sx2() &&
+               (category == SettingsCategory::patches || category == SettingsCategory::cheats ||
+                category == SettingsCategory::textures);
+    }
+
+    void download_ps2_content(app::Feedback &feedback)
+    {
+        const auto *title = find_title(game_profile_id_);
+        constexpr const char *data = "/data/PCSX2";
+        auto serial = title == nullptr ? std::string() : title->serial;
+        if (serial.empty() && title != nullptr)
+            serial = orion::GameProfile::ps5sx2_serial(data, title->path);
+        const auto category = game_settings_sections()[game_profile_category_].category;
+        if (ps2_content_)
+            return;
+        if (!sys::on_console())
+            game_profile_message_ = "PS5SX2 downloads are available on the console.";
+        else if (!orion::ps2_content::valid_serial(serial))
+            game_profile_message_ =
+                "PS5SX2 has not identified this disc yet. Start it once and reopen Game Settings.";
+        else if (category != SettingsCategory::textures && game_profile_crc_.empty())
+            game_profile_message_ =
+                "Start this disc once in PS5SX2 so it can record its exact CRC.";
+        else
+        {
+            auto request = std::make_shared<Ps2ContentRequest>();
+            request->title = game_profile_id_;
+            ps2_content_ = request;
+            game_profile_message_ = "Downloading PS5SX2 content…";
+            feedback.play(audio::Cue::select);
+            std::thread(
+                [request, serial, crc = game_profile_crc_, category]
+                {
+                    const auto result = orion::ps2_content::download(data, serial, crc, category);
+                    request->ok = result.first;
+                    request->status = result.second;
+                    request->done.store(true);
+                })
+                .detach();
+            return;
+        }
+        feedback.play(audio::Cue::error);
+    }
+
     bool game_settings_profile_actions() const
     {
         return game_settings_sections()[game_profile_category_].category ==
@@ -1913,6 +2034,15 @@ class Library final : public app::Concept
     void update_game_settings(const InputFrame &input, float dt, app::Feedback &feedback)
     {
         game_profile_age_ += dt;
+        if (ps2_content_ && ps2_content_->done.load())
+        {
+            const auto request = std::exchange(ps2_content_, nullptr);
+            if (request->title == game_profile_id_)
+            {
+                game_profile_message_ = request->status;
+                feedback.play(request->ok ? audio::Cue::saved : audio::Cue::error);
+            }
+        }
         if (input.is_pressed(Action::back))
         {
             if (game_profile_confirm_)
@@ -1936,8 +2066,9 @@ class Library final : public app::Concept
         }
         const auto rows = game_settings_rows();
         const bool actions = game_settings_profile_actions();
-        const int last =
-            actions ? static_cast<int>(std::size(kProfileActions)) : static_cast<int>(rows.size());
+        const bool content = game_settings_content_row();
+        const int last = actions ? static_cast<int>(std::size(kProfileActions))
+                                 : static_cast<int>(rows.size()) + (content ? 1 : 0);
         const int vertical = input.nav == Direction::up ? -1 : input.nav == Direction::down ? 1 : 0;
         if (input.nav != Direction::none)
         {
@@ -1976,6 +2107,11 @@ class Library final : public app::Concept
                 game_profile_message_ =
                     "Saved. Changes apply the next time the emulator starts this game.";
             feedback.play(saved ? audio::Cue::saved : audio::Cue::error);
+            return;
+        }
+        if (content && game_profile_row_ == static_cast<int>(rows.size()))
+        {
+            download_ps2_content(feedback);
             return;
         }
         if (!actions)
@@ -2085,8 +2221,10 @@ class Library final : public app::Concept
 
         const auto rows = game_settings_rows();
         const bool actions = game_settings_profile_actions();
+        const bool content = game_settings_content_row();
+        const int options = static_cast<int>(rows.size());
         const int count =
-            actions ? static_cast<int>(std::size(kProfileActions)) : static_cast<int>(rows.size());
+            actions ? static_cast<int>(std::size(kProfileActions)) : options + (content ? 1 : 0);
         ui::text(list, fonts.display, sections[game_profile_category_].name, 614, 280, 33, ink);
         constexpr int visible = 8;
         const int first =
@@ -2095,9 +2233,12 @@ class Library final : public app::Concept
         {
             const Rect rect{610, 310.0f + (i - first) * 52.0f, 1110, 45};
             hub_panel(list, rect, game_profile_edit_ && game_profile_row_ == i, violet);
-            const auto *option = actions ? nullptr : &game_profile_.settings()[rows[i]];
-            ui::text(list, fonts.semibold, option ? option->label : kProfileActions[i], 630,
-                     rect.y + 31, 23, ink);
+            const auto *option =
+                !actions && i < options ? &game_profile_.settings()[rows[i]] : nullptr;
+            const char *label = actions  ? kProfileActions[i]
+                                : option ? option->label
+                                         : "Download for this game";
+            ui::text(list, fonts.semibold, label, 630, rect.y + 31, 23, ink);
             if (option)
             {
                 const auto value = game_profile_.display_value(rows[i]);
@@ -2108,7 +2249,7 @@ class Library final : public app::Concept
         if (count == 0)
             ui::text(list, fonts.regular, "No verified per-game controls in this category", 630,
                      356, 23, muted);
-        if (!actions && game_profile_edit_ && game_profile_row_ < count)
+        if (!actions && game_profile_edit_ && game_profile_row_ < options)
         {
             const auto &option = game_profile_.settings()[rows[game_profile_row_]];
             ui::paragraph(list, fonts.regular,
@@ -2122,7 +2263,8 @@ class Library final : public app::Concept
                  game_profile_.dirty() ? "Save Game Settings *" : "Save Game Settings", save.cx(),
                  847, 25, ink, gfx::Align::center);
         const std::string status =
-            game_profile_message_.empty()
+            ps2_content_ && ps2_content_->title == game_profile_id_ ? "Downloading PS5SX2 content…"
+            : game_profile_message_.empty()
                 ? "Changes apply when the game starts again. Back cancels unsaved changes."
                 : game_profile_message_;
         ui::paragraph(list, fonts.regular, status, 630, 911, 22, 1050, 26, muted, 2);
@@ -2468,8 +2610,11 @@ class Library final : public app::Concept
     {
         if (!title.is_rom())
             return nullptr;
+        const auto *found_by = context_.library.emulator.app_of(title);
+        if (found_by != nullptr && found_by->key == "ps5sx3")
+            return found_by;
         const auto player = player_of(title);
-        return player.app != nullptr ? player.app : context_.library.emulator.app_of(title);
+        return player.app != nullptr ? player.app : found_by;
     }
 
     const library::EmulatorApp *platform_emulator() const
@@ -2530,7 +2675,9 @@ class Library final : public app::Concept
             return;
         if (const Title *title = find_title(id); title != nullptr && !hub_can_play(*title))
         {
-            show_note(false, "Direct game launch unavailable");
+            show_note(false, title->system == "Sony - PlayStation 3"
+                                 ? "This PS5SX3 build has no verified direct game launch"
+                                 : "Direct game launch unavailable");
             feedback.play(audio::Cue::error);
             return;
         }
@@ -2871,10 +3018,19 @@ class Library final : public app::Concept
             const float text_width = 1803.0f - title_x;
             const std::string name = fonts.display.font->fit(title->name, 38, text_width);
             ui::text(list, fonts.display, name.c_str(), title_x, 610, 38, ink);
-            const std::string description =
-                title->description.empty() ? "No description available" : title->description;
+            const bool online = title->description.empty() && description_id_ == title->id &&
+                                !description_.text.empty();
+            const std::string description = online                        ? description_.text
+                                            : !title->description.empty() ? title->description
+                                            : description_request_ &&
+                                                    description_request_->key == description_key_ &&
+                                                    description_id_ == title->id
+                                                ? "Looking up description…"
+                                                : "No description available";
             ui::paragraph(list, fonts.regular, description, title_x, 652, 23, text_width, 27, muted,
                           5);
+            if (online)
+                ui::text(list, fonts.regular, "Wikipedia · CC BY-SA 4.0", title_x, 782, 20, muted);
             const std::string location =
                 std::string("Location: ") + hub_storage_name(hub_storage_of(*title));
             ui::text(list, fonts.regular, location.c_str(), title_x, 801, 22, ink);
@@ -4653,6 +4809,8 @@ class Library final : public app::Concept
                   orion::SettingsPanel::Section section = orion::SettingsPanel::Section::library,
                   const std::string &emulator = {})
     {
+        settings_.set_hub_navigation(hub_mode_ != -2 &&
+                                     section != orion::SettingsPanel::Section::network);
         settings_.set_installing(game_install_.running() ? game_install_.name() : std::string());
         settings_.set_background(!background_file().empty());
         setup_.set_background(!background_file().empty());
@@ -8575,9 +8733,7 @@ class Library final : public app::Concept
         {
             log_launch(*title, "sent the helper to 127.0.0.1:" + std::to_string(kLoaderPort) +
                                    "; closing ORION");
-            launch_message_ = app != nullptr && !app->starts_games
-                                  ? trf("Opening {0}: choose {1} there", {app->name, title->name})
-                                  : trf("Starting {0}…", {title->name});
+            launch_message_ = trf("Starting {0}…", {title->name});
             // Long enough to read the card, then ORION gets out of the way.
             launch_exit_ = 0.9f;
             launch_pending_ = 30.0f;
@@ -9696,6 +9852,12 @@ class Library final : public app::Concept
                     return player;
             }
         }
+        if (title.system == "Sony - PlayStation 3")
+        {
+            const auto players = library::players_for(context_.library.emulator, title);
+            if (!players.empty())
+                return players.front();
+        }
         library::Player player;
         player.app = context_.library.emulator.app_of(title);
         player.rom = title.rom;
@@ -9821,7 +9983,12 @@ class Library final : public app::Concept
         facts.platform = title->is_rom() ? library::short_system_name(title->system)
                                          : library::platform_name(title->platform);
         // Keep the installed patch version independent of the base version.
-        facts.description = title->description.empty() ? tr("Unavailable") : title->description;
+        facts.description = title->description;
+        if (facts.description.empty() && description_id_ == id && !description_.text.empty())
+        {
+            facts.description = description_.text;
+            facts.description_source = description_.source();
+        }
         facts.show_installed_content = shows_installed_content(*title);
         if (facts.show_installed_content)
             facts.update_version = tr("Unknown");
@@ -11897,7 +12064,13 @@ class Library final : public app::Concept
     int hub_storage_ = 0;
     bool hub_reverse_ = false;
     float hub_open_ = 1.0f;
+    orion::game_description::Synopsis description_;
+    std::string description_id_, description_key_, description_platform_;
+    float description_due_ = 0.0f;
+    std::unordered_set<std::string> description_attempts_;
+    std::shared_ptr<DescriptionRequest> description_request_;
     orion::GameProfile game_profile_;
+    std::shared_ptr<Ps2ContentRequest> ps2_content_;
     std::string game_profile_crc_;
     std::string game_profile_id_;
     std::string game_profile_message_;

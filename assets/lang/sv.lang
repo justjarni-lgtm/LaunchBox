@@ -136,7 +136,6 @@ author = Svenska ORION-bidragsgivare
 "Nothing on this shelf" = "Inget på den här hyllan"
 "Now" = "Nu"
 "OK" = "OK"
-"Opening {0}: choose {1} there" = "Öppnar {0}: välj {1} där"
 "ORION cannot reach /data (see ShadowMountPlus)" = "ORION kan inte nå /data (se ShadowMountPlus)"
 "ORION cannot reach /data: update ShadowMountPlus, keep its backport_fakelib on and turn BackPork off" = "ORION kan inte nå /data: uppdatera ShadowMountPlus, behåll backport_fakelib aktiverat och stäng av BackPork"
 "ORION could not update to {0}: {1}" = "ORION kunde inte uppdatera till {0}: {1}"

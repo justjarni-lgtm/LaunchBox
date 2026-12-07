@@ -195,7 +195,6 @@ author = Deutsche ORION-Mitwirkende
 "OK" = "OK"
 "On a network drive" = "Auf einem Netzlaufwerk"
 "On RomM" = "Auf RomM"
-"Opening {0}: choose {1} there" = "{0} wird geöffnet: Wähle dort {1}"
 "or add a folder of your own there; then Scan for emulators." = "oder füge dort einen eigenen Ordner hinzu; dann Nach Emulatoren suchen."
 "ORION cannot reach /data (see ShadowMountPlus)" = "ORION erreicht /data nicht (siehe ShadowMountPlus)"
 "ORION cannot reach /data: update ShadowMountPlus, keep its backport_fakelib on and turn BackPork off" = "ORION erreicht /data nicht: Aktualisiere ShadowMountPlus, lass backport_fakelib an und schalte BackPork aus"

@@ -8,6 +8,8 @@
 #include "orion/cheatrunner.hpp"
 #include "orion/prefs.hpp"
 #include "orion/emulator_game_settings.hpp"
+#include "orion/game_description.hpp"
+#include "orion/ps2_content.hpp"
 #include "orion/theme_file.hpp"
 
 #include <gtest/gtest.h>
@@ -212,6 +214,72 @@ TEST(OrionPs5sx2, ProfileUsesTheBootReadersFlatKeysAndPreservesOtherGames)
     ASSERT_TRUE(save::read_file(path, &text));
     EXPECT_EQ(text, "upscale_multiplier=2\n");
     EXPECT_FALSE(profile.open_ps5sx2(root, "/games/Harbor.zip", root));
+}
+
+TEST(OrionPs5sx2, SelectsExistingMemoryCardsAndRestoresInheritance)
+{
+    const auto root = fresh_dir("orion-ps5sx2-cards");
+    ASSERT_TRUE(save::ensure_directory(root + "/settings"));
+    ASSERT_TRUE(save::ensure_directory(root + "/memcards"));
+    ASSERT_TRUE(save::ensure_directory(root + "/cache"));
+    ASSERT_TRUE(save::write_atomic(root + "/memcards/Backup.MC2", std::string(131072, 0)).empty());
+    ASSERT_TRUE(save::write_atomic(root + "/memcards/TooSmall.ps2", "invalid").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/cache/chd-serials.txt",
+                                   "/games/Harbor.CHD\t0\t0\tSLUS-20312\tHarbor\n")
+                    .empty());
+    const std::string original = "# Kept\r\nMemoryCards/Slot2_Enable=false\r\n";
+    const auto path = root + "/settings/Harbor.ini";
+    ASSERT_TRUE(save::write_atomic(path, original).empty());
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_ps5sx2(root, "/games/Harbor.CHD", root));
+    EXPECT_EQ(profile.ps5sx2_serial(root, "/games/Harbor.CHD"), "SLUS-20312");
+    const auto &fields = profile.settings();
+    const auto card = std::find_if(fields.begin(), fields.end(), [](const auto &row)
+                                   { return std::string_view(row.label) == "Slot 1 card file"; });
+    ASSERT_NE(card, fields.end());
+    const auto index = static_cast<std::size_t>(card - fields.begin());
+    EXPECT_EQ(profile.display_value(index), "Emulator default");
+    ASSERT_TRUE(profile.change(index, 1));
+    EXPECT_EQ(profile.display_value(index), "Backup.MC2");
+    ASSERT_TRUE(profile.save().empty());
+    std::string text;
+    ASSERT_TRUE(save::read_file(path, &text));
+    EXPECT_EQ(text, original + "MemoryCards/Slot1_Filename=Backup.MC2\r\n");
+    ASSERT_TRUE(profile.change(index, 1));
+    ASSERT_TRUE(profile.save().empty());
+    ASSERT_TRUE(save::read_file(path, &text));
+    EXPECT_EQ(text, original);
+}
+
+TEST(OrionPs5sx2, DownloadedCodesRequireMatchingDiscAndExplicitActivation)
+{
+    using namespace orion::ps2_content;
+    EXPECT_TRUE(valid_serial("SLUS-20312"));
+    EXPECT_FALSE(valid_serial("../SLUS203"));
+    EXPECT_TRUE(named_pnach("<html>not codes</html>", "").empty());
+    EXPECT_EQ(named_pnach("gametitle=Example\r\npatch=1,EE,1234,word,0\r\n"
+                          "[60 FPS]\r\npatch=1,EE,4321,word,0\r\n",
+                          "Gabominated"),
+              "gametitle=Example\n[Gabominated]\npatch=1,EE,1234,word,0\n"
+              "[60 FPS (Gabominated)]\npatch=1,EE,4321,word,0\n");
+}
+
+TEST(OrionDescriptions, MatchesTheGameAndUsesPlatformToResolveIdenticalNames)
+{
+    using namespace orion::game_description;
+    const auto reply = R"wiki({"query":{"pages":[
+        {"pageid":22,"title":"Harbor","extract":"Harbor is a novel about sailors."},
+        {"pageid":32,"title":"Harbor (1992 video game)","extract":"Harbor is a video game released for the Amiga."},
+        {"pageid":42,"title":"Harbor (2001 video game)","extract":"Harbor is a video game for PlayStation 2."},
+        {"pageid":52,"title":"Harbor II","extract":"Harbor II is a video game for PlayStation 2."}
+    ]}})wiki";
+    EXPECT_TRUE(match(reply, "Harbor", "PC").text.empty());
+    const auto chosen = match(reply, "Harbor", platform_query("Sony - PlayStation 2"));
+    EXPECT_EQ(chosen.text, "Harbor is a video game for PlayStation 2.");
+    EXPECT_EQ(chosen.page, "42");
+    EXPECT_TRUE(chosen.source().ends_with("curid=42"));
+    EXPECT_TRUE(url("Harbor & Valley", "PlayStation 2")
+                    .ends_with("Harbor%20%26%20Valley%20PlayStation%202%20video%20game"));
 }
 
 TEST(CheatRunner, RoutesNativeGamesToTheVerifiedCollections)

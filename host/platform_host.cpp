@@ -203,6 +203,13 @@ bool smb_shares(const SmbLogin &login, std::vector<std::string> *shares, std::st
     return false;
 }
 
+bool unpack_ps2_textures(const std::string &, const std::string &, const std::string &,
+                         std::string *error)
+{
+    *error = "Texture installation is available on the console";
+    return false;
+}
+
 bool copy_game(const GameSource &source, const std::string &into, CopyProgress *progress,
                std::string *error)
 {

@@ -457,10 +457,13 @@ void SettingsPanel::build_nav()
     // Emulators always, so Scan for emulators is there before one is found.
     sections_ = {Section::library,   Section::tabs, Section::labels,
                  Section::emulators, Section::romm, Section::network};
+    if (hub_navigation_)
+        sections_ = {Section::emulators, Section::tabs};
     if (emulator_ != nullptr && !emulator_->systems.empty())
         sections_.push_back(Section::art);
     sections_.push_back(Section::storage);
-    sections_.push_back(Section::appearance);
+    if (!hub_navigation_)
+        sections_.push_back(Section::appearance);
     if (app_settings_ != nullptr)
         sections_.push_back(Section::sound);
     sections_.push_back(Section::system);
