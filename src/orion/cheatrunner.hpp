@@ -9,6 +9,7 @@
 #include "library/library.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -118,6 +119,8 @@ struct Entry
     std::string key;
     bool active = false;
     bool available = false;
+    bool autoload = false;
+    bool profile_editable = false;
 };
 
 inline bool success(std::string_view body)
@@ -194,6 +197,38 @@ inline std::vector<Entry> saved_cheats(std::string_view body, std::string_view i
             break;
     }
     return entries;
+}
+
+inline std::optional<std::vector<std::string>> profile_entries(std::string_view body,
+                                                               std::string_view id, bool patches)
+{
+    json::Value result;
+    if (!json::parse(body, &result) || !title_response(result, id))
+        return std::nullopt;
+    const auto &rows = result[patches ? "entryIds" : "mods"];
+    if (!rows.is_array())
+        return std::nullopt;
+    std::vector<std::string> entries;
+    for (const auto &row : rows.elements())
+    {
+        auto name = row.string_or("");
+        if (name.empty())
+            return std::nullopt;
+        entries.push_back(std::move(name));
+    }
+    return entries;
+}
+
+inline std::string profile_body(const std::vector<std::string> &entries)
+{
+    std::string body = "[";
+    for (const auto &entry : entries)
+    {
+        if (body.size() > 1)
+            body += ',';
+        body += json::quote(entry);
+    }
+    return body + "]";
 }
 
 struct DownloadProgress

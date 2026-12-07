@@ -95,13 +95,23 @@ game folders and direct launch need a separate integration.
 Existing integrations for PSwanStation and PS5X360 retain their separate release
 IDs and launch paths.
 
-## Game descriptions
+## Game descriptions and gameplay previews
 
-ORION keeps local descriptions when available. For a focused game with no
-description, it searches Wikipedia using the game title and platform,
-discards ambiguous results, and caches any matching introductory excerpt
-locally. The library shows Wikipedia attribution and game details include the
-article address. Internet access is needed for a first lookup.
+ORION keeps available local descriptions. For missing descriptions, a Google
+Gemini API key in `/data/orion/keys.txt` on a line `gemini=YOUR_KEY` enables
+generation from the game name and console. The app labels the result as
+AI-generated and caches it locally. This calls the Gemini API directly.
+
+Put animated WebP or GIF previews named by title or ID in
+`/data/orion/media`. The original `/data/orion/videos` folder is also
+searched. To convert an MP4 on a computer with Python and FFmpeg installed:
+
+```sh
+python3 tools/import-gameplay.py recording.mp4 PPSA90101 media
+```
+
+Upload the converted file from the local `media` folder into ORION's media
+folder on the console. The PS5 app plays the converted preview.
 
 ## PS5SX2 downloads and memory cards
 
@@ -111,12 +121,13 @@ enable control. Selecting **Emulator default** and saving removes that slot's
 filename override so PS5SX2 can inherit the global assignment.
 
 **Cheats** and **Game Patches** download PNACH files for the exact disc serial
-and boot CRC. Run a disc once in PS5SX2 to populate its caches when either
-identifier is missing. ORION preserves existing PNACH files and downloads
-named groups as opt-in. The categories also list existing matching PNACH files
-and texture replacements directly from PS5SX2’s storage. A listed filename
-does not guarantee that the disc revision matches. Individual group selection
-still uses PS5SX2.
+and boot CRC. ORION can derive both from a supported uncompressed ISO.
+Other formats can use the emulator's cache after starting the disc in PS5SX2. ORION preserves existing PNACH files and downloads
+named groups as opt-in. The categories list PNACH files and texture
+replacements directly from PS5SX2's storage. Select a compatible PNACH file
+to toggle its named groups, then save the game profile. In Memory Cards,
+Square creates an erased 8 MB card, Left/Right cycles the available card
+files, and L2 moves focus to the categories.
 
 **Textures** downloads a matching RAR or ZIP from the standalone app's
 Internet Archive catalogue. ORION installs PNG and DDS replacements for the
@@ -164,9 +175,9 @@ R2 opens source downloads and the title’s saved cheats and patches. The
 download indicator follows CheatRunner’s repository status, using a progress
 bar while the backend reports percentages. The completion message reports
 saved, unchanged and failed files across the chosen collection, followed by
-the selected title’s entries where available. Saved entries are visible
-before a game is running. Applying an entry still requires a compatible
-live game.
+the selected title’s entries where available. Saved entries are visible before a game is running. Select an entry to toggle
+autoload while the game is closed. Applying an entry immediately requires a
+compatible live game.
 
 ## PS3 direct launch
 

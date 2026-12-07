@@ -12,6 +12,8 @@
 #include <charconv>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
+#include <unistd.h>
 #include <sys/stat.h>
 #include <span>
 #include <string_view>
@@ -258,6 +260,7 @@ struct ProfileField
     std::string_view section, key, options, default_value;
     std::string_view unit = {};
     std::string_view labels = {};
+    bool require_existing = false;
 };
 
 constexpr ProfileField kProfileFields[] = {
@@ -285,6 +288,76 @@ constexpr ProfileField kProfileFields[] = {
      "Fast reduces graphics synchronisation overhead. More precise modes can avoid rendering "
      "errors.",
      "Core:", "  RSX FIFO Fetch Accuracy:", "Fast|Atomic|Ordered & Atomic|PS3", ""},
+    {Category::cpu,
+     "Preferred SPU threads",
+     "Limits the number of host threads used for heavy SPU work. Auto lets the emulator decide.",
+     "Core:",
+     "  Preferred SPU Threads:",
+     "0|1|2|3|4|5|6",
+     "0",
+     {},
+     "Auto|1|2|3|4|5|6",
+     true},
+    {Category::cpu,
+     "SPU block size",
+     "Larger translated blocks can improve speed. Safe is the conservative compatibility setting.",
+     "Core:",
+     "  SPU Block Size:",
+     "Safe|Mega|Giga",
+     "Safe",
+     {},
+     {},
+     true},
+    {Category::performance,
+     "SPU loop detection",
+     "Yields host CPU time when an SPU is waiting. It can affect timing in sensitive games.",
+     "Core:",
+     "  SPU loop detection:",
+     "false|true",
+     "false",
+     {},
+     {},
+     true},
+    {Category::graphics,
+     "Anisotropic filtering",
+     "Sharpens textures seen at an oblique angle. Higher levels cost more GPU time.",
+     "Video:",
+     "  Anisotropic Filter Override:",
+     "0|2|4|8|16",
+     "0",
+     {},
+     "Game default|2×|4×|8×|16×",
+     true},
+    {Category::graphics,
+     "Write colour buffers",
+     "Lets games read back colour buffer data. Some effects need it and it can reduce performance.",
+     "Video:",
+     "  Write Color Buffers:",
+     "false|true",
+     "false",
+     {},
+     {},
+     true},
+    {Category::performance,
+     "Multithreaded RSX",
+     "Spreads RSX work across host threads. Disable it if a game becomes unstable.",
+     "Video:",
+     "  Multithreaded RSX:",
+     "false|true",
+     "false",
+     {},
+     {},
+     true},
+    {Category::performance,
+     "Disable disk shader cache",
+     "Recompiles shaders instead of reusing saved results, which may increase startup stutter.",
+     "Video:",
+     "  Disable On-Disk Shader Cache:",
+     "false|true",
+     "false",
+     {},
+     {},
+     true},
     {Category::network, "Internet connection", "Allows the emulated console to use the network.",
      "Net:", "  Internet enabled:", "Disconnected|Connected", ""},
     {Category::network, "PSN status",
@@ -1351,14 +1424,15 @@ void GameProfile::build_settings()
                            : is_psp5() && actual == "false" ? std::string_view("False")
                            : is_psp5() && actual == "true"  ? std::string_view("True")
                                                             : actual;
+        const bool missing = f.require_existing && actual.empty();
         settings_.push_back(
             {f.category, f.label, f.description, std::string(value), std::string(value),
              engine_ == ProfileEngine::ps5sx3 && lower.valid ? std::string(unquote(lower.value))
                                                              : "",
              f.options,
-             !custom.valid || (custom.value.empty() && !lower.valid) ||
+             missing || !custom.valid || (custom.value.empty() && !lower.valid) ||
                  (!card && !actual.empty() && !editable_value(f, value)),
-             f.unit, f.labels});
+             f.unit, f.labels, missing});
     }
 }
 
@@ -1379,9 +1453,100 @@ bool GameProfile::change(std::size_t row, int direction)
     return true;
 }
 
+bool GameProfile::is_memory_card_row(std::size_t row) const
+{
+    return is_ps5sx2() && row < settings_.size() && card_field(profile_fields(engine_)[row]);
+}
+
+std::string GameProfile::create_memory_card()
+{
+    if (!is_ps5sx2())
+        return "Memory card creation is available for PS5SX2.";
+    const auto folder = directory_.substr(0, directory_.rfind('/')) + "/memcards";
+    if (!save::ensure_directory(folder))
+        return "Could not open PS5SX2's memory cards folder.";
+    std::string staged = folder + "/.orion-card-XXXXXX";
+    const int fd = ::mkstemp(staged.data());
+    if (fd < 0)
+        return "Could not create a temporary memory card.";
+    auto *stream = ::fdopen(fd, "wb");
+    if (stream == nullptr)
+    {
+        ::close(fd);
+        std::remove(staged.c_str());
+        return "Could not open the new card for writing.";
+    }
+    // 16,384 raw pages of 512 data bytes and 16 spare bytes. The PS2 formats
+    // the erased card on first use, exactly as PS5SX2's own creator does.
+    std::array<unsigned char, 528 * 32> block;
+    block.fill(0xff);
+    bool ok = true;
+    for (int i = 0; i < 512 && ok; ++i)
+        ok = std::fwrite(block.data(), 1, block.size(), stream) == block.size();
+    ok = std::fclose(stream) == 0 && ok;
+    std::string name;
+    if (ok)
+    {
+        save::set_mode(staged, 0666, false);
+        for (int i = 1; i <= 400; ++i)
+        {
+            name = "ORION Card " + std::to_string(i) + ".ps2";
+            if (::link(staged.c_str(), (folder + "/" + name).c_str()) == 0)
+                break;
+            name.clear();
+            if (errno != EEXIST)
+                break;
+        }
+    }
+    std::remove(staged.c_str());
+    if (name.empty())
+        return "Could not save the new memory card in PS5SX2 storage.";
+    // Refresh the choices while preserving changes staged elsewhere in the panel.
+    const auto staged_settings = settings_;
+    card_choices_ = card_choices(folder);
+    build_settings();
+    for (std::size_t i = 0; i < settings_.size(); ++i)
+        settings_[i].value = staged_settings[i].value;
+    return "Created " + name + ". Choose it with left or right and save.";
+}
+
+bool GameProfile::mod_enabled(bool cheats, const std::string &name) const
+{
+    for (const auto &change : mod_changes_)
+        if (change.cheats == cheats && change.name == name)
+            return change.enabled;
+    const std::string_view key = cheats ? "Cheats/Enable" : "Patches/Enable";
+    for (std::string_view lines(baseline_); !lines.empty();)
+    {
+        const auto end = lines.find('\n');
+        const auto line = trim_ini(lines.substr(0, end));
+        lines.remove_prefix(end == std::string_view::npos ? lines.size() : end + 1);
+        const auto eq = line.find('=');
+        if (eq != std::string_view::npos && trim_ini(line.substr(0, eq)) == key &&
+            trim_ini(line.substr(eq + 1)) == name)
+            return true;
+    }
+    return false;
+}
+
+void GameProfile::toggle_mod(bool cheats, const std::string &name)
+{
+    if (!is_ps5sx2() || name.empty() || name.size() > 100 ||
+        name.find_first_of("\r\n#") != std::string::npos)
+        return;
+    for (auto &change : mod_changes_)
+        if (change.cheats == cheats && change.name == name)
+        {
+            change.enabled = !change.enabled;
+            return;
+        }
+    mod_changes_.push_back({name, cheats, !mod_enabled(cheats, name)});
+}
+
 bool GameProfile::dirty() const
 {
-    return std::any_of(settings_.begin(), settings_.end(),
+    return !mod_changes_.empty() ||
+           std::any_of(settings_.begin(), settings_.end(),
                        [](const auto &row) { return row.original != row.value; });
 }
 
@@ -1529,6 +1694,7 @@ std::string GameProfile::write_profile(const std::string &text)
         return "Could not replace the profile safely";
     }
     baseline_ = text;
+    mod_changes_.clear();
     custom_ = true;
     build_settings();
     return {};
@@ -1562,6 +1728,37 @@ std::string GameProfile::save()
         }
         else if (!change_field(next, field, settings_[i].value))
             return "A changed field cannot be saved safely";
+    }
+    for (const auto &change : mod_changes_)
+    {
+        const std::string key = change.cheats ? "Cheats/Enable" : "Patches/Enable";
+        std::string kept;
+        for (std::string_view lines(next); !lines.empty();)
+        {
+            const auto end = lines.find('\n');
+            const auto raw = lines.substr(0, end == std::string_view::npos ? end : end + 1);
+            lines.remove_prefix(raw.size());
+            auto line = trim_ini(raw.ends_with('\n') ? raw.substr(0, raw.size() - 1) : raw);
+            const auto eq = line.find('=');
+            if (eq == std::string_view::npos || trim_ini(line.substr(0, eq)) != key ||
+                trim_ini(line.substr(eq + 1)) != change.name)
+                kept.append(raw);
+        }
+        next = std::move(kept);
+        if (change.enabled)
+        {
+            const auto newline = next.find("\r\n") == std::string::npos ? "\n" : "\r\n";
+            if (!next.empty() && next.back() != '\n')
+                next += newline;
+            next += key + "=" + change.name + newline;
+            if (change.cheats)
+            {
+                const ProfileField enable{Category::cheats,       "",           "",     {},
+                                          "EmuCore/EnableCheats", "false|true", "false"};
+                if (!change_field(next, enable, "true"))
+                    return "The global cheat switch in this profile is ambiguous.";
+            }
+        }
     }
     return write_profile(next);
 }
@@ -1605,6 +1802,7 @@ std::string GameProfile::use_emulator_defaults()
                    std::remove(path_.c_str()) != 0))
         return "Could not safely disable this custom profile";
     baseline_.clear();
+    mod_changes_.clear();
     custom_ = false;
     build_settings();
     return {};

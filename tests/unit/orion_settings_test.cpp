@@ -41,7 +41,7 @@ TEST_F(OrionSettings, HubSettingsOnlyExposeTheRequestedSections)
     panel.set_hub_navigation(true);
     panel.open(look_, prefs_, feedback_);
     for (const auto section :
-         {Section::emulators, Section::tabs, Section::storage, Section::system, Section::about})
+         {Section::emulators, Section::storage, Section::system, Section::about})
     {
         EXPECT_EQ(panel.section(), section);
         send_to(panel, press(Action::page_next));

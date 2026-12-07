@@ -65,6 +65,7 @@ struct GameSetting
     bool locked;
     std::string_view unit;
     std::string_view labels;
+    bool hidden = false;
 };
 
 enum class ProfileEngine
@@ -113,6 +114,10 @@ class GameProfile
         return settings_;
     }
     bool change(std::size_t row, int direction);
+    std::string create_memory_card();
+    bool mod_enabled(bool cheats, const std::string &name) const;
+    void toggle_mod(bool cheats, const std::string &name);
+    bool is_memory_card_row(std::size_t row) const;
     bool dirty() const;
     bool has_recommended() const;
     bool has_custom() const
@@ -143,6 +148,12 @@ class GameProfile
     bool open_flat(const std::string &data, const std::string &disc, const std::string &global,
                    const std::string &exchange, ProfileEngine engine);
     std::string inherited_, card_choices_;
+    struct ModChange
+    {
+        std::string name;
+        bool cheats, enabled;
+    };
+    std::vector<ModChange> mod_changes_;
     std::vector<GameSetting> settings_;
 };
 

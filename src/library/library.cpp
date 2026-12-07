@@ -904,7 +904,8 @@ bool is_recompiled_game(const Title &title)
         (title.source != Source::folder && title.source != Source::installed))
         return false;
     // Upstream release metadata, documented in docs/PS5_EMULATORS.md.
-    return title.id == "PPSA92046" || title.id == "PPSA99314" || title.id == "PPSA99779";
+    return title.id == "PPSA92046" || title.id == "PPSA99314" || title.id == "PPSA99779" ||
+           title.id == "PPSA54107" || title.id == "PPSA99310";
 }
 
 const char *category_name(Category category)

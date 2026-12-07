@@ -11,6 +11,7 @@
 #include "platform/ps5/game_copy.hpp"
 #include "platform/ps5/system.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -232,6 +233,58 @@ inline std::vector<std::string> installed(const std::string &root, const std::st
     if (files.size() < 48)
         scan(folder + "/" + serial, true);
     return files;
+}
+
+inline std::vector<std::string> groups(const std::string &root, const std::string &serial,
+                                       const std::string &crc, GameSettingsCategory category,
+                                       const std::string &file)
+{
+    if (category == GameSettingsCategory::textures ||
+        file.find_first_of("/\\") != std::string::npos)
+        return {};
+    const auto available = installed(root, serial, crc, category);
+    if (std::find(available.begin(), available.end(), file) == available.end())
+        return {};
+    // The common PCSX2 filename embeds the exact executable CRC.
+    std::string folded = file;
+    for (auto &c : folded)
+        if (c >= 'a' && c <= 'z')
+            c -= 'a' - 'A';
+    const auto suffix = std::string_view(folded).substr(std::min(folded.size(), serial.size() + 1));
+    if (folded.starts_with(serial + "_") && suffix.size() > 8 &&
+        (suffix[8] == '.' || suffix[8] == '_') &&
+        suffix.substr(0, 8).find_first_not_of("0123456789ABCDEFabcdef") == std::string_view::npos)
+    {
+        std::string revision(suffix.substr(0, 8));
+        for (auto &c : revision)
+            if (c >= 'a' && c <= 'f')
+                c -= 'a' - 'A';
+        if (revision != crc)
+            return {};
+    }
+    const auto dir = root + (category == GameSettingsCategory::cheats ? "/cheats/" : "/patches/");
+    std::string text;
+    if (!save::read_file(dir + file, &text, 1u << 20) &&
+        !save::read_file(dir + serial + "/" + file, &text, 1u << 20))
+        return {};
+    std::vector<std::string> result;
+    for (std::string_view rest(text); !rest.empty() && result.size() < 64;)
+    {
+        const auto end = rest.find('\n');
+        auto line = rest.substr(0, end);
+        rest.remove_prefix(end == std::string_view::npos ? rest.size() : end + 1);
+        const auto first = line.find_first_not_of(" \t\r");
+        if (first == std::string_view::npos)
+            continue;
+        line = line.substr(first, line.find_last_not_of(" \t\r") - first + 1);
+        if (!line.starts_with('[') || !line.ends_with(']') || line.size() < 3 || line.size() > 102)
+            continue;
+        std::string name(line.substr(1, line.size() - 2));
+        if (name.find('#') == std::string::npos &&
+            std::find(result.begin(), result.end(), name) == result.end())
+            result.push_back(std::move(name));
+    }
+    return result;
 }
 
 inline Result download(const std::string &root, const std::string &serial, const std::string &crc,

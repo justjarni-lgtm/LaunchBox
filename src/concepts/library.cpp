@@ -286,6 +286,7 @@ enum : int
     kItemTabPlace = 12000, // where a new tab goes: 0 the tab bar, else 1 + an index in place_keys_
     kItemCheatRunnerEntry = 15000,
     kItemCopyGameSettings = 16000,
+    kItemPs2ModGroup = 17000,
     kItemCopy = 13000, // + the tab's index: shown there too (or not any more)
 };
 
@@ -1266,7 +1267,11 @@ class Library final : public app::Concept
             frame.backdrop.colors[0] = Color::rgb(hub_mode_ >= 0 ? 0x05070d : 0x070e22);
             frame.backdrop.colors[1] = Color::rgb(hub_mode_ >= 0 ? 0x101128 : 0x13234a);
             const float drift = context_.settings.reduced_motion || !shown_.motion ? 0.0f : clock_;
-            draw_clouds(frame.scene, drift * 5.0f);
+            // Use the shared backdrop shader on the hub. This avoids drawing four
+            // overlapping screen-sized shadow meshes every frame.
+            frame.backdrop.mode = gfx::BackdropMode::stars;
+            frame.backdrop.params[0] = drift * 2.0f;
+            frame.backdrop.params[1] = std::sin(drift * 0.05f) * 24.0f;
             const float wave = std::sin(drift * 0.35f);
             frame.scene.arc(930 + wave * 90, 1740, 1070, 4, -3.05f, -0.12f,
                             Color::rgb(0x438dff, 0.35f));
@@ -1410,7 +1415,7 @@ class Library final : public app::Concept
         {"N64", "Nintendo - Nintendo 64", true, "n64"},
         {"SEGA Genesis", "Sega - Mega Drive - Genesis", true, "genesis"},
         {"Dreamcast", "Sega - Dreamcast", true, "dreamcast"},
-        {"Recomp Games", "", true, ""},
+        {"Recomp Games", "", true, "recomp"},
     }};
     static constexpr int kHubSearch = static_cast<int>(kHubTiles.size());
     static constexpr int kHubFavourites = kHubSearch + 1;
@@ -1537,7 +1542,8 @@ class Library final : public app::Concept
                 const auto platform =
                     title->is_rom() ? title->system : library::platform_name(title->platform);
                 description_platform_ = synopsis::platform_query(platform);
-                description_key_ = synopsis::cache_key(title->name, description_platform_);
+                description_key_ =
+                    synopsis::cache_key(title->name, description_platform_ + "|gemini");
                 if (!context_.library.state_dir.empty())
                     description_ = synopsis::cached(context_.library.state_dir + "/descriptions/" +
                                                     description_key_);
@@ -1557,9 +1563,19 @@ class Library final : public app::Concept
              directory = state.empty() ? std::string() : state + "/descriptions"]
             {
                 std::string body, error;
-                if (sys::http_get(synopsis::url(name, platform), 128u << 10, &body, &error))
+                const auto state =
+                    directory.empty() ? std::string() : directory.substr(0, directory.rfind('/'));
+                const auto key = orion::read_service_key(state, "gemini");
+                if (!key.empty() && key.size() < 256 &&
+                    key.find_first_not_of(
+                        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") ==
+                        std::string::npos &&
+                    sys::http_post(synopsis::kGeminiUrl,
+                                   {"Content-Type: application/json", "x-goog-api-key: " + key},
+                                   synopsis::gemini_request(name, platform), 128u << 10, &body,
+                                   &error))
                 {
-                    request->synopsis = synopsis::match(body, name, platform);
+                    request->synopsis = synopsis::gemini_result(body);
                     const auto &found = request->synopsis;
                     if (!found.text.empty() && !directory.empty() &&
                         save::ensure_directory(directory))
@@ -1592,29 +1608,31 @@ class Library final : public app::Concept
         gameplay_dwell_ += dt;
         if (gameplay_dwell_ < 0.6f)
             return;
-        const std::string root = context_.library.state_dir + "/videos/";
+        const std::array<std::string, 2> roots = {context_.library.state_dir + "/media/",
+                                                  context_.library.state_dir + "/videos/"};
         // Search every local clip first, then user-configured HTTPS sources.
         for (const bool remote : {false, true})
-        {
-            for (const std::string *stem : {&title->id, &title->name, &title->own_name})
+            for (const auto &root : roots)
             {
-                if (stem->empty() || *stem == "." || *stem == ".." ||
-                    stem->find_first_of("/\\\r\n") != std::string::npos)
-                    continue;
-                for (const char *ext : {".webp", ".gif", ".url"})
+                for (const std::string *stem : {&title->id, &title->name, &title->own_name})
                 {
-                    if (remote != (std::string_view(ext) == ".url"))
+                    if (stem->empty() || *stem == "." || *stem == ".." ||
+                        stem->find_first_of("/\\\r\n") != std::string::npos)
                         continue;
-                    const std::string path = root + *stem + ext;
-                    struct stat info = {};
-                    if (::stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode))
+                    for (const char *ext : {".webp", ".gif", ".url"})
                     {
-                        context_.gameplay_preview_path = path;
-                        return;
+                        if (remote != (std::string_view(ext) == ".url"))
+                            continue;
+                        const std::string path = root + *stem + ext;
+                        struct stat info = {};
+                        if (::stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode))
+                        {
+                            context_.gameplay_preview_path = path;
+                            return;
+                        }
                     }
                 }
             }
-        }
     }
 
     void rebuild_hub()
@@ -2049,7 +2067,8 @@ class Library final : public app::Concept
         std::vector<std::size_t> rows;
         const auto &settings = game_profile_.settings();
         for (std::size_t i = 0; i < settings.size(); ++i)
-            if (settings[i].category == game_settings_sections()[game_profile_category_].category)
+            if (!settings[i].hidden &&
+                settings[i].category == game_settings_sections()[game_profile_category_].category)
                 rows.push_back(i);
         return rows;
     }
@@ -2057,7 +2076,7 @@ class Library final : public app::Concept
     struct Ps2ContentRequest
     {
         std::atomic<bool> done{false};
-        std::string title, status;
+        std::string title, status, serial, crc;
         bool ok = false;
     };
 
@@ -2090,13 +2109,7 @@ class Library final : public app::Concept
             return;
         if (!sys::on_console())
             game_profile_message_ = "PS5SX2 downloads are available on the console.";
-        else if (!orion::ps2_content::valid_serial(serial))
-            game_profile_message_ =
-                "PS5SX2 has not identified this disc yet. Start it once and reopen Game Settings.";
-        else if (category != SettingsCategory::textures && game_profile_crc_.empty())
-            game_profile_message_ =
-                "Start this disc once in PS5SX2 so it can record its exact CRC.";
-        else
+        else if (title != nullptr)
         {
             auto request = std::make_shared<Ps2ContentRequest>();
             request->title = game_profile_id_;
@@ -2104,9 +2117,26 @@ class Library final : public app::Concept
             game_profile_message_ = "Downloading PS5SX2 content…";
             feedback.play(audio::Cue::select);
             std::thread(
-                [request, serial, crc = game_profile_crc_, category]
+                [request, serial, crc = game_profile_crc_, category, path = title->path]() mutable
                 {
-                    const auto result = orion::ps2_content::download(data, serial, crc, category);
+                    if (!orion::ps2_content::valid_serial(serial) ||
+                        (category != SettingsCategory::textures && crc.empty()))
+                    {
+                        const auto disc = library::ps2_iso_identity(path);
+                        if (!disc.serial.empty())
+                        {
+                            serial = disc.serial;
+                            crc = disc.crc;
+                        }
+                    }
+                    request->serial = serial;
+                    request->crc = crc;
+                    const auto result =
+                        orion::ps2_content::valid_serial(serial) &&
+                                (category == SettingsCategory::textures || !crc.empty())
+                            ? orion::ps2_content::download(data, serial, crc, category)
+                            : orion::ps2_content::Result{false, "Disc identity unavailable. Start "
+                                                                "it once in PS5SX2 and try again."};
                     request->ok = result.first;
                     request->status = result.second;
                     request->done.store(true);
@@ -2132,6 +2162,10 @@ class Library final : public app::Concept
             if (request->title == game_profile_id_)
             {
                 game_profile_message_ = request->status;
+                if (!request->serial.empty())
+                    game_profile_serial_ = request->serial;
+                if (!request->crc.empty())
+                    game_profile_crc_ = request->crc;
                 refresh_ps2_content();
                 if (game_settings_content_row())
                     game_profile_row_ =
@@ -2165,6 +2199,30 @@ class Library final : public app::Concept
         const auto rows = game_settings_rows();
         const bool actions = game_settings_profile_actions();
         const bool content = game_settings_content_row();
+        const auto category = game_settings_sections()[game_profile_category_].category;
+        if (game_profile_.is_ps5sx2() && category == SettingsCategory::memory_cards)
+        {
+            if (input.is_pressed(Action::west))
+            {
+                game_profile_message_ = game_profile_.create_memory_card();
+                return;
+            }
+            if (input.is_pressed(Action::jump_prev))
+            {
+                game_profile_edit_ = false;
+                feedback.play(audio::Cue::focus);
+                return;
+            }
+            if (game_profile_edit_ && game_profile_row_ < static_cast<int>(rows.size()) &&
+                game_profile_.is_memory_card_row(rows[game_profile_row_]) &&
+                (input.nav == Direction::left || input.nav == Direction::right))
+            {
+                if (game_profile_.change(rows[game_profile_row_],
+                                         input.nav == Direction::left ? -1 : 1))
+                    feedback.play(audio::Cue::toggle);
+                return;
+            }
+        }
         const int last =
             actions ? static_cast<int>(std::size(kProfileActions))
                     : static_cast<int>(rows.size()) +
@@ -2219,9 +2277,31 @@ class Library final : public app::Concept
         }
         if (content && game_profile_row_ > static_cast<int>(rows.size()))
         {
-            game_profile_message_ = "Found in PS5SX2 storage. PS5SX2 checks the disc revision when "
-                                    "it loads PNACH files.";
-            feedback.play(audio::Cue::select);
+            const auto index = static_cast<std::size_t>(game_profile_row_ - rows.size() - 1);
+            ps2_group_names_ =
+                orion::ps2_content::groups("/data/PCSX2", game_profile_serial_, game_profile_crc_,
+                                           category, game_profile_content_[index]);
+            ps2_groups_cheats_ = category == SettingsCategory::cheats;
+            if (ps2_group_names_.empty())
+                game_profile_message_ =
+                    category == SettingsCategory::textures
+                        ? "Enable Texture Replacements above and save."
+                        : "This file has no named groups for the recorded disc revision.";
+            else
+            {
+                std::vector<ui::MenuItem> items;
+                for (std::size_t i = 0; i < ps2_group_names_.size(); ++i)
+                {
+                    auto item = menu_item(ps2_group_names_[i]);
+                    item.tag = kItemPs2ModGroup + static_cast<int>(i);
+                    item.shortcut =
+                        game_profile_.mod_enabled(ps2_groups_cheats_, ps2_group_names_[i]) ? "On"
+                                                                                           : "Off";
+                    items.push_back(std::move(item));
+                }
+                menu_.set_items(std::move(items));
+                menu_.open({720, 375, 480, 48}, feedback);
+            }
             return;
         }
         if (!actions)
@@ -2410,7 +2490,11 @@ class Library final : public app::Concept
         const std::string status =
             ps2_content_ && ps2_content_->title == game_profile_id_ ? "Downloading PS5SX2 content…"
             : game_profile_message_.empty()
-                ? "Changes apply when the game starts again. Back cancels unsaved changes."
+                ? (game_profile_.is_ps5sx2() && sections[game_profile_category_].category ==
+                                                    SettingsCategory::memory_cards
+                       ? "Square creates an 8 MB card. Left/Right selects a card, L2 selects "
+                         "categories."
+                       : "Changes apply when the game starts again. Back cancels unsaved changes.")
                 : game_profile_message_;
         ui::paragraph(list, fonts.regular, status, 630, 911, 22, 1050, 26, muted, 2);
         const ui::Hint hints[] = {
@@ -2481,7 +2565,8 @@ class Library final : public app::Concept
         if (tag >= kItemCheatRunnerEntry)
         {
             const auto i = static_cast<std::size_t>(tag - kItemCheatRunnerEntry);
-            if (i >= cheat_runner_entries_.size() || !cheat_runner_entries_[i].available)
+            if (i >= cheat_runner_entries_.size() ||
+                (!cheat_runner_entries_[i].available && !cheat_runner_entries_[i].profile_editable))
                 return;
             target = cheat_runner_entries_[i];
         }
@@ -2551,6 +2636,19 @@ class Library final : public app::Concept
                                 else
                                     request->entries = runner::saved_cheats(
                                         get("/api/cheats" + query), request->title);
+                                const auto saved = runner::profile_entries(
+                                    get((request->patches ? std::string("/api/patches")
+                                                          : std::string("/api/cheats")) +
+                                        "/profile" + query),
+                                    request->title, request->patches);
+                                if (saved)
+                                    for (auto &entry : request->entries)
+                                    {
+                                        const auto &key = request->patches ? entry.key : entry.name;
+                                        entry.profile_editable = !key.empty();
+                                        entry.autoload = std::find(saved->begin(), saved->end(),
+                                                                   key) != saved->end();
+                                    }
                                 if (progress.saved + progress.unchanged == 0)
                                     request->error = "The collection did not provide any files. " +
                                                      request->message;
@@ -2586,29 +2684,57 @@ class Library final : public app::Concept
                     const bool running = runner::running_title(state, request->title);
                     auto entries =
                         runner::read_entries(get(path), request->title, request->patches, running);
+                    if (!running && !request->patches && entries.empty())
+                        entries = runner::saved_cheats(get(root + query), request->title);
+                    auto profile = runner::profile_entries(get(root + "/profile" + query),
+                                                           request->title, request->patches);
                     if (target)
                     {
-                        const auto match = std::find_if(entries.begin(), entries.end(),
-                                                        [&](const auto &entry)
-                                                        {
-                                                            return entry.name == target->name &&
-                                                                   entry.key == target->key &&
-                                                                   entry.active == target->active &&
-                                                                   entry.available;
-                                                        });
+                        const auto match = std::find_if(
+                            entries.begin(), entries.end(), [&](const auto &entry)
+                            { return entry.name == target->name && entry.key == target->key; });
                         if (match == entries.end())
-                            request->error = "Trainer state changed. Select the entry again.";
-                        else
+                            request->error = "The selected entry changed. Open the list again.";
+                        else if (target->available && running && match->available &&
+                                 target->active == match->active)
                         {
                             const auto operation =
                                 runner::entry_path(request->title, request->patches, *match);
                             if (operation.empty() || !runner::success(get(operation)))
                                 request->error = "CheatRunner could not change this entry.";
+                            entries = runner::read_entries(
+                                get(path), request->title, request->patches,
+                                runner::running_title(get("/api/state"), request->title));
                         }
-                        entries = runner::read_entries(
-                            get(path), request->title, request->patches,
-                            runner::running_title(get("/api/state"), request->title));
+                        else if (!running && target->profile_editable && profile)
+                        {
+                            const auto &key = request->patches ? match->key : match->name;
+                            const auto it = std::find(profile->begin(), profile->end(), key);
+                            if (it == profile->end())
+                                profile->push_back(key);
+                            else
+                                profile->erase(it);
+                            if (runner::success(post(root + "/profile/save" + query,
+                                                     runner::profile_body(*profile))))
+                                request->message = "Autoload updated for this title.";
+                            else
+                            {
+                                request->error = "CheatRunner could not save the autoload entry.";
+                                profile = runner::profile_entries(get(root + "/profile" + query),
+                                                                  request->title, request->patches);
+                            }
+                        }
+                        else
+                            request->error = "Trainer state changed. Open the list again.";
                     }
+                    if (!running && profile)
+                        for (auto &entry : entries)
+                        {
+                            const auto &key = request->patches ? entry.key : entry.name;
+                            entry.profile_editable = !key.empty();
+                            entry.autoload =
+                                std::find(profile->begin(), profile->end(), key) != profile->end();
+                        }
                     if (request->list)
                     {
                         if (!request->patches && entries.empty() && !target)
@@ -2665,8 +2791,12 @@ class Library final : public app::Concept
             const auto &entry = cheat_runner_entries_[i];
             auto item = menu_item(entry.name.c_str());
             item.tag = kItemCheatRunnerEntry + i;
-            item.disabled = !entry.available;
-            item.shortcut = entry.active ? "Enabled" : entry.available ? "Disabled" : "Saved";
+            item.disabled = !entry.available && !entry.profile_editable;
+            item.shortcut = entry.active             ? "Enabled"
+                            : entry.available        ? "Disabled"
+                            : entry.autoload         ? "Autoload on"
+                            : entry.profile_editable ? "Autoload off"
+                                                     : "Saved";
             items.push_back(std::move(item));
         }
         menu_.set_items(std::move(items));
@@ -2954,6 +3084,15 @@ class Library final : public app::Concept
                             bool align_left = false) const
     {
         const std::string_view key(tile.logo);
+        if (key == "recomp")
+        {
+            const float h = bounds.h * 0.65f;
+            const float x = align_left ? bounds.x + h * 0.5f : bounds.cx();
+            list.arc(x, bounds.cy(), h * 0.5f, 3, 0.5f, 5.9f, ink);
+            ui::text(list, context_.fonts.semibold, "R", x, bounds.cy() + h * 0.23f, h * 0.70f, ink,
+                     gfx::Align::center);
+            return true;
+        }
         const bool switch2 = key == "switch2";
         const auto *logo = platform_image(switch2 ? "switch" : key);
         if (logo == nullptr)
@@ -3237,7 +3376,8 @@ class Library final : public app::Concept
             ui::paragraph(list, fonts.regular, description, title_x, 652, 23, text_width, 27, muted,
                           5);
             if (online)
-                ui::text(list, fonts.regular, "Wikipedia · CC BY-SA 4.0", title_x, 782, 20, muted);
+                ui::text(list, fonts.regular, "Google Gemini · AI-generated", title_x, 782, 20,
+                         muted);
             const std::string location =
                 std::string("Location: ") + hub_storage_name(hub_storage_of(*title));
             ui::text(list, fonts.regular, location.c_str(), title_x, 801, 22, ink);
@@ -3280,8 +3420,9 @@ class Library final : public app::Concept
             }
             else
             {
-                ui::text(list, fonts.regular, "Cheats: " + hub_cheats_, title_x, 873, 21, muted);
-                ui::text(list, fonts.regular, "Patches: " + hub_patches_, title_x + 350, 873, 21,
+                const float mods_y = shows_installed_content(*title) ? 873.0f : 837.0f;
+                ui::text(list, fonts.regular, "Cheats: " + hub_cheats_, title_x, mods_y, 21, muted);
+                ui::text(list, fonts.regular, "Patches: " + hub_patches_, title_x + 350, mods_y, 21,
                          muted);
             }
             const std::string size =
@@ -8312,6 +8453,17 @@ class Library final : public app::Concept
         const int tag = menu_.items()[static_cast<std::size_t>(menu_.focus())].tag;
         if (menu_.is_open())
             menu_.close(feedback);
+        if (tag >= kItemPs2ModGroup && !game_profile_id_.empty())
+        {
+            const auto index = static_cast<std::size_t>(tag - kItemPs2ModGroup);
+            if (index < ps2_group_names_.size())
+            {
+                game_profile_.toggle_mod(ps2_groups_cheats_, ps2_group_names_[index]);
+                game_profile_message_ = "Group changed. Select Save Game Settings to apply it.";
+                feedback.play(audio::Cue::toggle);
+            }
+            return;
+        }
         if (tag >= kItemCopyGameSettings && !game_profile_id_.empty())
         {
             const auto index = static_cast<std::size_t>(tag - kItemCopyGameSettings);
@@ -12297,7 +12449,8 @@ class Library final : public app::Concept
     orion::GameProfile game_profile_;
     std::shared_ptr<Ps2ContentRequest> ps2_content_;
     std::string game_profile_crc_, game_profile_serial_, game_profile_emulator_version_;
-    std::vector<std::string> game_profile_content_, game_profile_copy_sources_;
+    std::vector<std::string> game_profile_content_, game_profile_copy_sources_, ps2_group_names_;
+    bool ps2_groups_cheats_ = false;
     std::string game_profile_id_;
     std::string game_profile_message_;
     float game_profile_age_ = 0.0f;

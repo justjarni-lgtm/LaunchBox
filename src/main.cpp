@@ -505,6 +505,7 @@ int main()
     // a folder made here so it is there to copy songs into over FTP.
     save::ensure_directory("/data/orion/music");
     save::ensure_directory("/data/orion/videos");
+    save::ensure_directory("/data/orion/media");
     // And the folders a player fills over FTP: pictures and music per title.
     save::ensure_directory("/data/orion/custom-art");
     save::ensure_directory("/data/orion/hover-music");

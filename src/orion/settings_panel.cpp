@@ -458,7 +458,7 @@ void SettingsPanel::build_nav()
     sections_ = {Section::library,   Section::tabs, Section::labels,
                  Section::emulators, Section::romm, Section::network};
     if (hub_navigation_)
-        sections_ = {Section::emulators, Section::tabs};
+        sections_ = {Section::emulators};
     if (emulator_ != nullptr && !emulator_->systems.empty())
         sections_.push_back(Section::art);
     sections_.push_back(Section::storage);

@@ -10,6 +10,7 @@
 #include "library/json.hpp"
 
 #include <algorithm>
+#include <memory>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -1641,60 +1642,109 @@ bool read_psp_cheat_preferences(const std::string &root, const std::string &id, 
     return save::read_file(root + "/config/psp5.txt", text, 64u << 10);
 }
 
-// PSP ISO images have a 2048-byte ISO 9660 data sector. Follow only
-// the two exact entries needed for the disc ID, with bounded reads.
+constexpr long long kIsoSector = 2048;
+
+bool read_iso_entry(std::FILE *in, std::string_view entry, std::string *out,
+                    std::size_t limit = 64u << 10)
+{
+    if (entry.size() < 34 || (entry[25] & 0x80) != 0)
+        return false;
+    const auto size = little32(entry, 10);
+    return size > 0 && size <= limit &&
+           read_at(in, static_cast<long long>(little32(entry, 2)) * kIsoSector, size, out);
+}
+
+std::string_view find_iso_entry(std::string_view dir, std::string_view name, bool directory)
+{
+    for (std::size_t at = 0; at < dir.size();)
+    {
+        const unsigned length = static_cast<unsigned char>(dir[at]);
+        if (length == 0)
+        {
+            at = ((at / kIsoSector) + 1) * kIsoSector;
+            continue;
+        }
+        if (length < 34 || length > dir.size() - at)
+            break;
+        const auto entry = dir.substr(at, length);
+        at += length;
+        const unsigned name_size = static_cast<unsigned char>(entry[32]);
+        if (name_size > entry.size() - 33 || ((entry[25] & 2) != 0) != directory)
+            continue;
+        const auto filename = entry.substr(33, name_size);
+        if (filename.substr(0, filename.find(';')) == name)
+            return entry;
+    }
+    return {};
+}
+
+bool read_iso_root(std::FILE *in, std::string *root)
+{
+    std::string volume;
+    return read_at(in, 16 * kIsoSector, kIsoSector, &volume) &&
+           volume.substr(0, 7) == std::string_view("\x01"
+                                                   "CD001"
+                                                   "\x01",
+                                                   7) &&
+           read_iso_entry(in, std::string_view(volume).substr(156, 34), root);
+}
+
 std::string psp_iso_sfo(std::FILE *in)
 {
-    constexpr long long kSector = 2048;
-    constexpr std::uint32_t kMaxExtent = 64u << 10;
-    std::string volume;
-    if (!read_at(in, 16 * kSector, kSector, &volume) ||
-        volume.substr(0, 7) != std::string_view("\x01"
-                                                "CD001"
-                                                "\x01",
-                                                7))
-        return {};
-
-    const auto read_entry = [in](std::string_view entry, std::string *out)
-    {
-        const auto size = little32(entry, 10);
-        return size > 0 && size <= kMaxExtent &&
-               read_at(in, static_cast<long long>(little32(entry, 2)) * kSector, size, out);
-    };
-    const auto find_entry = [](std::string_view dir, std::string_view name,
-                               bool directory) -> std::string_view
-    {
-        for (std::size_t at = 0; at < dir.size();)
-        {
-            const unsigned length = static_cast<unsigned char>(dir[at]);
-            if (length == 0)
-            {
-                at = ((at / kSector) + 1) * kSector;
-                continue;
-            }
-            if (length < 34 || length > dir.size() - at)
-                break;
-            const auto entry = dir.substr(at, length);
-            at += length;
-            const unsigned name_size = static_cast<unsigned char>(entry[32]);
-            if (name_size > entry.size() - 33 || ((entry[25] & 2) != 0) != directory)
-                continue;
-            const auto filename = entry.substr(33, name_size);
-            if (filename.substr(0, filename.find(';')) == name)
-                return entry;
-        }
-        return {};
-    };
-
     std::string root, game, sfo;
-    if (!read_entry(std::string_view(volume).substr(156, 34), &root) ||
-        !read_entry(find_entry(root, "PSP_GAME", true), &game) ||
-        !read_entry(find_entry(game, "PARAM.SFO", false), &sfo))
+    if (!read_iso_root(in, &root) ||
+        !read_iso_entry(in, find_iso_entry(root, "PSP_GAME", true), &game) ||
+        !read_iso_entry(in, find_iso_entry(game, "PARAM.SFO", false), &sfo))
         return {};
     return sfo;
 }
 
 } // namespace
+
+Ps2DiscIdentity ps2_iso_identity(const std::string &game)
+{
+    if (extension_of(game) != "iso")
+        return {};
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> in(std::fopen(game.c_str(), "rb"),
+                                                          &std::fclose);
+    std::string root, config;
+    if (!in || !read_iso_root(in.get(), &root) ||
+        !read_iso_entry(in.get(), find_iso_entry(root, "SYSTEM.CNF", false), &config))
+        return {};
+    for (const auto &line : split(config, '\n', false))
+    {
+        const auto eq = line.find('=');
+        if (eq == std::string::npos || lower(trim(line.substr(0, eq))) != "boot2")
+            continue;
+        const auto boot = trim(line.substr(eq + 1));
+        const auto delim = boot.find(':');
+        if (delim == std::string::npos || lower(boot.substr(0, delim)) != "cdrom0")
+            return {};
+        const auto start = boot.find_first_not_of("/\\", delim + 1);
+        if (start == std::string::npos)
+            return {};
+        const auto name = boot.substr(start, boot.find(';', start) - start);
+        if (name.size() != 11 || name[4] != '_' || name[8] != '.')
+            return {};
+        const auto serial = name.substr(0, 4) + name.substr(5, 3) + name.substr(9);
+        if (!is_title_id(serial))
+            return {};
+        std::string executable;
+        if (!read_iso_entry(in.get(), find_iso_entry(root, name, false), &executable, 16u << 20) ||
+            !executable.starts_with("\x7f"
+                                    "ELF"))
+            return {};
+        std::uint32_t crc = 0;
+        for (std::size_t i = 0; i + 4 <= executable.size(); i += 4)
+            crc ^= little32(executable, i);
+        if (crc == 0)
+            return {};
+        char hex[9];
+        std::snprintf(hex, sizeof(hex), "%08X", crc);
+        return {serial.substr(0, 4) + "-" + serial.substr(4), hex};
+    }
+    return {};
+}
 
 std::string psp5_disc_id(const std::string &game)
 {

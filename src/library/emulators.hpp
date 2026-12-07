@@ -71,6 +71,13 @@ struct KnownEmulator
 std::span<const KnownEmulator> known_emulators();
 bool supports_emulator_scan(std::string_view key);
 
+struct Ps2DiscIdentity
+{
+    std::string serial;
+    std::string crc;
+};
+Ps2DiscIdentity ps2_iso_identity(const std::string &game);
+
 std::string psp5_disc_id(const std::string &game);
 
 // PSP5 reads its per-disc switch from config/psp5.txt. Expose it only when

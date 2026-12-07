@@ -474,6 +474,47 @@ TEST(OrionSwanStation, SelectsTheActiveProfileAndRejectsStaleDiscIdentity)
     EXPECT_EQ(content, "internal_scale=2\n");
 }
 
+TEST(OrionPs5sx2, CreatesRawCardsAndSavesSelectedPnachGroups)
+{
+    const auto root = fresh_dir("orion-ps2-cards-and-groups");
+    ASSERT_TRUE(save::ensure_directory(root + "/settings"));
+    ASSERT_TRUE(save::ensure_directory(root + "/memcards"));
+    std::remove((root + "/memcards/ORION Card 1.ps2").c_str());
+    const auto profile_file = root + "/settings/Harbor.ini";
+    ASSERT_TRUE(save::write_atomic(profile_file, "Patches/Enable=Keep\n").empty());
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_ps5sx2(root, "/games/Harbor.chd", root));
+    EXPECT_TRUE(profile.create_memory_card().starts_with("Created ORION Card 1.ps2"));
+    std::string bytes;
+    ASSERT_TRUE(save::read_file(root + "/memcards/ORION Card 1.ps2", &bytes, 9u << 20));
+    EXPECT_EQ(bytes.size(), 528u * 16384u);
+    EXPECT_EQ(bytes.find_first_not_of(static_cast<char>(0xff)), std::string::npos);
+    profile.toggle_mod(false, "Widescreen");
+    profile.toggle_mod(true, "Health");
+    ASSERT_TRUE(profile.save().empty());
+    ASSERT_TRUE(save::read_file(profile_file, &bytes));
+    EXPECT_TRUE(bytes.find("Patches/Enable=Keep") != std::string::npos);
+    EXPECT_TRUE(bytes.find("Patches/Enable=Widescreen") != std::string::npos);
+    EXPECT_TRUE(bytes.find("Cheats/Enable=Health") != std::string::npos);
+    EXPECT_TRUE(bytes.find("EmuCore/EnableCheats=true") != std::string::npos);
+    profile.toggle_mod(false, "Widescreen");
+    EXPECT_TRUE(profile.save().empty());
+    EXPECT_FALSE(profile.mod_enabled(false, "Widescreen"));
+    EXPECT_TRUE(profile.mod_enabled(false, "Keep"));
+}
+
+TEST(OrionDescriptions, AcceptsGeminiCandidateText)
+{
+    using namespace orion::game_description;
+    json::Value request;
+    ASSERT_TRUE(json::parse(gemini_request("Harbor", "PlayStation 2"), &request));
+    const auto reply = gemini_result(
+        R"({"candidates":[{"content":{"parts":[{"text":"A nautical adventure."}]}}]})");
+    EXPECT_EQ(reply.text, "A nautical adventure.");
+    EXPECT_EQ(reply.page, "gemini");
+    EXPECT_TRUE(gemini_result("{}").text.empty());
+}
+
 TEST(OrionPs5sx2, FindsInstalledContentByDisc)
 {
     const auto root = fresh_dir("orion-ps5sx2-content");

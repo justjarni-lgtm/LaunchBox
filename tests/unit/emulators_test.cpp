@@ -1094,6 +1094,45 @@ TEST(Emulators, DiscoversPs3AndTrinityWithoutAddingUnverifiedPlayers)
     fs::remove_all(root);
 }
 
+TEST(Emulators, ReadsPs2IsoSerialAndExecutableChecksumWithoutBooting)
+{
+    namespace fs = std::filesystem;
+    const auto file = fs::path(::testing::TempDir()) / "orion-ps2-disc-identity.iso";
+    constexpr std::size_t sector = 2048;
+    std::string image(21 * sector, '\0');
+    image.replace(16 * sector, 7,
+                  std::string("\x01"
+                              "CD001"
+                              "\x01",
+                              7));
+    const auto entry =
+        [&](std::size_t at, unsigned extent, std::size_t bytes, std::string_view name, bool dir)
+    {
+        image[at] = static_cast<char>(33 + name.size());
+        put_little(image, at + 2, extent, 4);
+        put_little(image, at + 10, bytes, 4);
+        image[at + 25] = dir ? 2 : 0;
+        image[at + 32] = static_cast<char>(name.size());
+        image.replace(at + 33, name.size(), name);
+    };
+    entry(16 * sector + 156, 18, sector, ".", true);
+    const std::string config = "BOOT2 = cdrom0:\\SLUS_203.12;1\r\n";
+    entry(18 * sector, 19, config.size(), "SYSTEM.CNF;1", false);
+    entry(18 * sector + 33 + std::string_view("SYSTEM.CNF;1").size(), 20, 8, "SLUS_203.12;1",
+          false);
+    image.replace(19 * sector, config.size(), config);
+    image.replace(20 * sector, 8,
+                  std::string("\x7f"
+                              "ELF"
+                              "\x01\x02\x03\x04",
+                              8));
+    write_file(file, image);
+    const auto result = library::ps2_iso_identity(file.string());
+    EXPECT_EQ(result.serial, "SLUS-20312");
+    EXPECT_EQ(result.crc, "424F477E");
+    fs::remove(file);
+}
+
 TEST(Emulators, Ps3DirectLaunchRequiresAnInstalledCompatibleRpcs3Core)
 {
     namespace fs = std::filesystem;
