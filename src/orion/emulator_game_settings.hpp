@@ -74,6 +74,11 @@ class GameProfile
     bool open(const std::string &root, const std::string &serial, const std::string &state_dir);
     bool open_ps5sx2(const std::string &data, const std::string &game,
                      const std::string &state_dir);
+    bool open_psp5(const std::string &root, const std::string &disc, const std::string &state_dir);
+    bool is_psp5() const
+    {
+        return psp_;
+    }
     bool is_ps5sx2() const
     {
         return ps2_;
@@ -111,6 +116,7 @@ class GameProfile
     std::string directory_, path_, wiki_, exchange_, baseline_, recommended_;
     bool custom_ = false;
     bool ps2_ = false;
+    bool psp_ = false;
     std::string inherited_, card_choices_;
     std::vector<GameSetting> settings_;
 };

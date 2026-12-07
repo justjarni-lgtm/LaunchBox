@@ -1097,9 +1097,9 @@ int main(void)
     // in front before asking for the next one.
     int waited = 0;
     int app = sceSystemServiceGetAppIdOfRunningBigApp();
-    for (; app > 0 && waited < WAIT_FOR_EXIT_MS; waited += 200)
+    for (; app > 0 && waited < WAIT_FOR_EXIT_MS; waited += 50)
     {
-        usleep(200 * 1000);
+        usleep(50 * 1000);
         app = sceSystemServiceGetAppIdOfRunningBigApp();
     }
     if (app > 0)
@@ -1164,7 +1164,6 @@ int main(void)
             return 1;
         }
     }
-    usleep(500 * 1000); // let the system finish tearing the last one down
     sceUserServiceInitialize(NULL);
     // -1: no answer yet (the title may still come up); below that, refused.
     // A refusal is not always the end: PS5SX2 has come up three seconds

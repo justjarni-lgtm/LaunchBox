@@ -1694,7 +1694,7 @@ std::string psp_iso_sfo(std::FILE *in)
 
 } // namespace
 
-std::string psp5_cheat_disc_id(const std::string &game, const std::string &app_root)
+std::string psp5_disc_id(const std::string &game)
 {
     const std::string extension = extension_of(game);
     if (extension != "pbp" && extension != "iso")
@@ -1734,11 +1734,17 @@ std::string psp5_cheat_disc_id(const std::string &game, const std::string &app_r
             return {};
         const auto value = std::string_view(sfo).substr(offset, length);
         const std::string id(value.substr(0, value.find('\0')));
-        std::string config;
-        if (read_psp_cheat_preferences(app_root, id, &config))
+        if (valid_psp_disc_id(id))
             return id;
     }
     return {};
+}
+
+std::string psp5_cheat_disc_id(const std::string &game, const std::string &app_root)
+{
+    const auto id = psp5_disc_id(game);
+    std::string config;
+    return read_psp_cheat_preferences(app_root, id, &config) ? id : std::string();
 }
 
 namespace

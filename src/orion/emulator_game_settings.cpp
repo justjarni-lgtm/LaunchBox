@@ -12,7 +12,6 @@
 #include <charconv>
 #include <cerrno>
 #include <cstdio>
-#include <dirent.h>
 #include <sys/stat.h>
 #include <span>
 #include <string_view>
@@ -593,8 +592,34 @@ constexpr ProfileField kPs2Fields[] = {
      "false"},
 };
 
-std::span<const ProfileField> profile_fields(bool ps2)
+// PPSSPP 1.20.4 fields marked PER_GAME and exposed by PSP5's settings.
+constexpr ProfileField kPspFields[] = {
+    {Category::graphics,
+     "Internal resolution",
+     "Renders at a multiple of the PSP resolution. Higher values increase GPU load.",
+     "[Graphics]",
+     "InternalResolution",
+     "0|1|2|3|4|5",
+     "0",
+     {},
+     "Auto|1×|2×|3×|4×|5×"},
+    {Category::graphics, "Vertical sync",
+     "Synchronises presentation to reduce tearing. This can increase latency.", "[Graphics]",
+     "VerticalSync", "False|True", "True"},
+    {Category::performance, "Frame skip",
+     "Skips rendered frames to reduce GPU load. Higher values reduce motion smoothness.",
+     "[Graphics]", "FrameSkip", "0|1|2|3|4", "0"},
+    {Category::performance, "Automatic frame skip",
+     "Lets the emulator skip frames when rendering cannot keep up.", "[Graphics]", "AutoFrameSkip",
+     "False|True", "False"},
+    {Category::audio, "Sound", "Controls whether this game outputs audio.", "[Sound]", "Enable",
+     "False|True", "True"},
+};
+
+std::span<const ProfileField> profile_fields(bool ps2, bool psp)
 {
+    if (psp)
+        return kPspFields;
     return ps2 ? std::span<const ProfileField>(kPs2Fields)
                : std::span<const ProfileField>(kProfileFields);
 }
@@ -643,15 +668,31 @@ std::string_view trim_ini(std::string_view value)
     return value.substr(first, value.find_last_not_of(" \t\r") - first + 1);
 }
 
-ScalarLocation locate_ini_field(std::string_view text, std::string_view key)
+ScalarLocation locate_ini_field(std::string_view text, std::string_view key,
+                                std::string_view section = {})
 {
     ScalarLocation out;
+    bool active = section.empty(), seen = false;
     for (std::size_t pos = 0; pos < text.size();)
     {
         const auto end = text.find('\n', pos);
         const auto raw = text.substr(pos, end == std::string_view::npos ? end : end - pos);
-        const auto line = trim_ini(raw);
-        if (!line.empty() && line.front() != '#' && line.front() != ';')
+        const auto line =
+            trim_ini(pos == 0 && raw.starts_with("\xef\xbb\xbf") ? raw.substr(3) : raw);
+        if (!section.empty() && line.starts_with('[') && line.ends_with(']'))
+        {
+            if (active)
+                out.section_end = pos;
+            active = line == section;
+            if (active)
+            {
+                if (seen)
+                    return {std::string_view::npos, {}, false};
+                seen = true;
+                out.section_end = text.size();
+            }
+        }
+        else if (active && !line.empty() && line.front() != '#' && line.front() != ';')
         {
             const auto eq = line.find('=');
             if (eq != std::string_view::npos)
@@ -679,8 +720,8 @@ ScalarLocation locate_ini_field(std::string_view text, std::string_view key)
 // comments remain byte-for-byte. Ambiguous YAML is left to the emulator.
 ScalarLocation locate_field(std::string_view text, const ProfileField &field)
 {
-    if (field.section.empty())
-        return locate_ini_field(text, field.key);
+    if (field.section.empty() || field.section.starts_with('['))
+        return locate_ini_field(text, field.key, field.section);
     ScalarLocation out;
     const auto key_name = [](std::string_view line)
     {
@@ -755,7 +796,9 @@ bool change_field(std::string &text, const ProfileField &field, const std::strin
         return false;
     if (!location.value.empty())
     {
-        const auto old = field.section.empty() ? location.value : unquote(location.value);
+        const auto old = field.section.empty() || field.section.starts_with('[')
+                             ? location.value
+                             : unquote(location.value);
         text.replace(static_cast<std::size_t>(old.data() - text.data()), old.size(), value);
         return true;
     }
@@ -768,7 +811,9 @@ bool change_field(std::string &text, const ProfileField &field, const std::strin
         text += std::string(field.key) + "=" + value + newline;
         return true;
     }
-    const auto line = std::string(field.key) + " " + yaml_value(field, value) + newline;
+    const auto line =
+        std::string(field.key) +
+        (field.section.starts_with('[') ? "=" + value : " " + yaml_value(field, value)) + newline;
     if (location.section_end == std::string_view::npos)
         text += std::string(field.section) + newline + line;
     else
@@ -791,14 +836,12 @@ bool card_field(const ProfileField &field)
 std::string card_choices(const std::string &directory)
 {
     std::string result = "@global";
-    DIR *dir = ::opendir(directory.c_str());
-    if (dir == nullptr)
-        return result;
     std::vector<std::string> names;
-    while (const auto *entry = ::readdir(dir))
+    // The console runtime supplies getdents through list_directory.
+    for (const auto &entry : save::list_directory(directory))
     {
-        const std::string name = entry->d_name;
-        if (name.empty() || name.front() == '.' || name.size() > 120 ||
+        const auto &name = entry.name;
+        if (entry.directory || name.empty() || name.front() == '.' || name.size() > 120 ||
             name.find_first_of("|#;=\r\n\t") != std::string::npos)
             continue;
         std::string lower = name;
@@ -814,7 +857,6 @@ std::string card_choices(const std::string &directory)
             info.st_size >= 131072)
             names.push_back(name);
     }
-    ::closedir(dir);
     std::sort(names.begin(), names.end());
     for (const auto &name : names)
         result += "|" + name;
@@ -851,7 +893,8 @@ std::string GameProfile::ps5sx2_stem(const std::string &game)
 std::string GameProfile::ps5sx2_serial(const std::string &data, const std::string &path)
 {
     std::string text;
-    if (!save::read_file(data + "/cache/chd-serials.txt", &text, 4u << 20))
+    if (!save::read_file(data + "/cache/chd-serials.txt", &text, 4u << 20) &&
+        !save::read_file(data + "/chd-serials.txt", &text, 4u << 20))
         return {};
     for (std::string_view remaining(text); !remaining.empty();)
     {
@@ -941,6 +984,34 @@ bool GameProfile::open_ps5sx2(const std::string &data, const std::string &game,
     return true;
 }
 
+bool GameProfile::open_psp5(const std::string &root, const std::string &disc,
+                            const std::string &state_dir)
+{
+    *this = GameProfile{};
+    if (root.empty() || root.front() != '/' || !library::is_title_id(disc))
+        return false;
+    psp_ = true;
+    directory_ = root + "/memstick/PSP/SYSTEM";
+    path_ = directory_ + "/" + disc + "_ppsspp.ini";
+    if (!state_dir.empty())
+        exchange_ = state_dir + "/psp5-config-" + disc + ".ini";
+    if (!load_current(baseline_, custom_))
+        return false;
+    const auto global = directory_ + "/ppsspp.ini";
+    struct stat info
+    {
+    };
+    if (::stat(global.c_str(), &info) == 0)
+    {
+        if (!S_ISREG(info.st_mode) || !save::read_file(global, &inherited_, kProfileLimit))
+            return false;
+    }
+    else if (errno != ENOENT)
+        return false;
+    build_settings();
+    return true;
+}
+
 std::string GameProfile::display_value(std::size_t row) const
 {
     const auto &entry = settings_[row];
@@ -956,8 +1027,9 @@ std::string GameProfile::display_value(std::size_t row) const
         if (it != values.end() && static_cast<std::size_t>(it - values.begin()) < labels.size())
             return std::string(labels[it - values.begin()]);
     }
-    if (entry.value == "true" || entry.value == "false")
-        return entry.value == "true" ? "Enabled" : "Disabled";
+    if (entry.value == "true" || entry.value == "false" || entry.value == "True" ||
+        entry.value == "False")
+        return entry.value == "true" || entry.value == "True" ? "Enabled" : "Disabled";
     return entry.value + std::string(entry.unit);
 }
 
@@ -978,21 +1050,24 @@ bool GameProfile::load_current(std::string &text, bool &exists) const
 void GameProfile::build_settings()
 {
     settings_.clear();
-    for (auto f : profile_fields(ps2_))
+    for (auto f : profile_fields(ps2_, psp_))
     {
         const bool card = card_field(f);
         if (card)
             f.options = card_choices_;
         const auto custom = locate_field(baseline_, f);
-        const auto lower = locate_field(ps2_ ? inherited_ : recommended_, f);
+        const auto lower = locate_field(ps2_ || psp_ ? inherited_ : recommended_, f);
         const auto effective = !custom.value.empty() || card ? custom.value : lower.value;
-        const auto actual = ps2_ ? effective : unquote(effective);
-        const auto value = actual.empty() ? f.default_value : actual;
+        const auto actual = ps2_ || psp_ ? effective : unquote(effective);
+        const auto value = actual.empty()              ? f.default_value
+                           : psp_ && actual == "false" ? std::string_view("False")
+                           : psp_ && actual == "true"  ? std::string_view("True")
+                                                       : actual;
         settings_.push_back(
             {f.category, f.label, f.description, std::string(value), std::string(value),
-             !ps2_ && lower.valid ? std::string(unquote(lower.value)) : "", f.options,
+             !ps2_ && !psp_ && lower.valid ? std::string(unquote(lower.value)) : "", f.options,
              !custom.valid || (custom.value.empty() && !lower.valid) ||
-                 (!card && !actual.empty() && !editable_value(f, actual)),
+                 (!card && !actual.empty() && !editable_value(f, value)),
              f.unit, f.labels});
     }
 }
@@ -1024,7 +1099,7 @@ bool GameProfile::has_recommended() const
 {
     for (std::size_t i = 0; i < settings_.size(); ++i)
         if (!settings_[i].locked &&
-            editable_value(profile_fields(ps2_)[i], settings_[i].recommended))
+            editable_value(profile_fields(ps2_, psp_)[i], settings_[i].recommended))
             return true;
     return false;
 }
@@ -1033,13 +1108,13 @@ void GameProfile::apply_recommended()
 {
     for (std::size_t i = 0; i < settings_.size(); ++i)
         if (!settings_[i].locked &&
-            editable_value(profile_fields(ps2_)[i], settings_[i].recommended))
+            editable_value(profile_fields(ps2_, psp_)[i], settings_[i].recommended))
             settings_[i].value = settings_[i].recommended;
 }
 
 void GameProfile::reset_defaults()
 {
-    const auto fields = profile_fields(ps2_);
+    const auto fields = profile_fields(ps2_, psp_);
     for (std::size_t i = 0; i < settings_.size(); ++i)
         if (!settings_[i].locked && !fields[i].default_value.empty())
             settings_[i].value = fields[i].default_value;
@@ -1047,7 +1122,7 @@ void GameProfile::reset_defaults()
 
 void GameProfile::reset_category(GameSettingsCategory category)
 {
-    const auto fields = profile_fields(ps2_);
+    const auto fields = profile_fields(ps2_, psp_);
     for (std::size_t i = 0; i < settings_.size(); ++i)
         if (settings_[i].category == category && !settings_[i].locked &&
             !fields[i].default_value.empty())
@@ -1063,10 +1138,14 @@ std::string GameProfile::import_values()
     bool loaded = false;
     for (std::size_t i = 0; i < staged.size(); ++i)
     {
-        auto field = profile_fields(ps2_)[i];
+        auto field = profile_fields(ps2_, psp_)[i];
         field.options = staged[i].options;
         const auto location = locate_field(text, field);
-        const auto value = ps2_ ? location.value : unquote(location.value);
+        auto value = ps2_ || psp_ ? location.value : unquote(location.value);
+        if (psp_ && value == "true")
+            value = "True";
+        else if (psp_ && value == "false")
+            value = "False";
         if (!location.valid || (!value.empty() && !editable_value(field, value)))
             return "Import contains an invalid or ambiguous setting";
         if (!value.empty() && !staged[i].locked)
@@ -1135,7 +1214,7 @@ std::string GameProfile::save()
     {
         if (settings_[i].original == settings_[i].value)
             continue;
-        auto field = profile_fields(ps2_)[i];
+        auto field = profile_fields(ps2_, psp_)[i];
         field.options = settings_[i].options;
         if (card_field(field) && settings_[i].value == "@global")
         {
@@ -1175,10 +1254,12 @@ std::string GameProfile::enable_custom()
     // Pin the current effective scale without changing other inherited settings.
     for (std::size_t i = 0; i < settings_.size(); ++i)
     {
-        if (profile_fields(ps2_)[i].key != (ps2_ ? "upscale_multiplier" : "  Resolution Scale:"))
+        if (profile_fields(ps2_, psp_)[i].key != (ps2_   ? "upscale_multiplier"
+                                                  : psp_ ? "InternalResolution"
+                                                         : "  Resolution Scale:"))
             continue;
         std::string next;
-        if (change_field(next, profile_fields(ps2_)[i], settings_[i].value))
+        if (change_field(next, profile_fields(ps2_, psp_)[i], settings_[i].value))
             return write_profile(next);
     }
     return "The current resolution scale could not be saved safely";

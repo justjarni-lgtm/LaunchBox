@@ -113,7 +113,10 @@ filename override so PS5SX2 can inherit the global assignment.
 **Cheats** and **Game Patches** download PNACH files for the exact disc serial
 and boot CRC. Run a disc once in PS5SX2 to populate its caches when either
 identifier is missing. ORION preserves existing PNACH files and downloads
-named groups as opt-in. Individual group selection still uses PS5SX2.
+named groups as opt-in. The categories also list existing matching PNACH files
+and texture replacements directly from PS5SX2’s storage. A listed filename
+does not guarantee that the disc revision matches. Individual group selection
+still uses PS5SX2.
 
 **Textures** downloads a matching RAR or ZIP from the standalone app's
 Internet Archive catalogue. ORION installs PNG and DDS replacements for the
@@ -121,6 +124,26 @@ selected serial and preserves an existing installation. Enable **Texture
 replacements** and save after installing. The standalone Google Drive
 catalogue and pack selection menu are separate. Console access to
 `/data/PCSX2` is required for all three download types and for settings.
+
+## PSP5 per-game settings
+
+Square opens the shared Game Settings panel for PSP ISO and PBP games with a
+readable disc ID. Graphics, frame skipping and audio are read from PSP5’s
+PPSSPP profile and saved as overrides in
+`memstick/PSP/SYSTEM/<disc ID>_ppsspp.ini`. The profile preserves unrelated
+settings, including other games' files. Triangle opens Game Options, which
+includes the existing CWCheat control when a cheat file is available. PSP5’s
+direct-game interface remains pending.
+
+## Native CheatRunner downloads
+
+R2 opens source downloads and the title’s saved cheats and patches. The
+download indicator follows CheatRunner’s repository status, using a progress
+bar while the backend reports percentages. The completion message reports
+saved, unchanged and failed files across the chosen collection, followed by
+the selected title’s entries where available. Saved entries are visible
+before a game is running. Applying an entry still requires a compatible
+live game.
 
 ## PS3 direct launch
 

@@ -192,6 +192,48 @@ inline Result download_textures(const std::string &root, const std::string &seri
                      : Result{false, error.empty() ? "Could not install the texture pack." : error};
 }
 
+inline std::vector<std::string> installed(const std::string &root, const std::string &serial,
+                                          const std::string &crc, GameSettingsCategory category)
+{
+    std::vector<std::string> files;
+    if (!valid_serial(serial))
+        return files;
+    if (category == GameSettingsCategory::textures)
+    {
+        const auto base = root + "/textures/" + serial;
+        if (exists(base + "/replacements.pak"))
+            files.push_back("replacements.pak");
+        if (!save::list_directory(base + "/replacements").empty())
+            files.push_back("replacements folder");
+        return files;
+    }
+    const auto folder = root + (category == GameSettingsCategory::cheats ? "/cheats" : "/patches");
+    const auto scan = [&](const std::string &dir, bool scoped)
+    {
+        for (const auto &entry : save::list_directory(dir))
+        {
+            if (entry.directory)
+                continue;
+            std::string name = entry.name;
+            for (auto &c : name)
+                if (c >= 'a' && c <= 'z')
+                    c -= 'a' - 'A';
+            if (!name.ends_with(".PNACH"))
+                continue;
+            if (!scoped && name != serial + ".PNACH" && !name.starts_with(serial + "_") &&
+                (crc.empty() || (name != crc + ".PNACH" && !name.starts_with(crc + "_"))))
+                continue;
+            files.push_back(entry.name);
+            if (files.size() >= 48)
+                break;
+        }
+    };
+    scan(folder, false);
+    if (files.size() < 48)
+        scan(folder + "/" + serial, true);
+    return files;
+}
+
 inline Result download(const std::string &root, const std::string &serial, const std::string &crc,
                        GameSettingsCategory category)
 {

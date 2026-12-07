@@ -269,6 +269,8 @@ enum : int
     kItemCheatRunnerSources,
     kItemCheatRunnerAutoCheats,
     kItemCheatRunnerAutoPatches,
+    kItemCheatRunnerExtraCheats,
+    kItemCheatRunnerExtraPatches,
     kItemMove = 100,          // + the tab's index
     kItemShelf = 250,         // + a built-in shelf's index in kShelves
     kItemPlayer = 300,        // 0: the default, then 1 + an index in library::players_for
@@ -1340,6 +1342,24 @@ class Library final : public app::Concept
         setup_.draw(canvas);
         if (keyboard_shown_.value > 0.01f && over_settings)
             draw_keyboard(canvas, paint);
+        if (cheat_runner_request_ && cheat_runner_request_->downloading.load())
+        {
+            const auto fonts = canvas.fonts;
+            const auto ink = Color::rgb(0xf4f1ff);
+            const auto violet = Color::rgb(0xa280ff);
+            const Rect panel{1310, 68, 500, 88};
+            hub_panel(list, panel, false, violet);
+            const int percent = cheat_runner_request_->percent.load();
+            const auto label = percent < 0 ? std::string("CheatRunner · Downloading")
+                                           : "CheatRunner · " + std::to_string(percent) + "%";
+            ui::text(list, fonts.semibold, label.c_str(), 1334, 106, 23, ink);
+            list.rounded_rect({1334, 122, 452, 8}, 4, violet.with_alpha(0.25f));
+            if (percent < 0)
+                list.rounded_rect({1334 + 340 * std::abs(std::sin(clock_ * 2)), 122, 112, 8}, 4,
+                                  violet);
+            else if (percent > 0)
+                list.rounded_rect({1334, 122, 452 * percent / 100.0f, 8}, 4, violet);
+        }
         menu_.draw(canvas);   // last: it belongs to whatever it was opened over
         dialog_.draw(canvas); // a question over everything
         sort_.draw_popover(canvas);
@@ -1682,16 +1702,17 @@ class Library final : public app::Concept
                 open_settings(feedback);
             return;
         }
-        const bool settings_library = has_platform_game_settings();
-        if (settings_library && input.is_pressed(Action::north))
+        const Title *selected = hub_title();
+        const bool emulator_game = selected != nullptr && selected->is_rom();
+        if (emulator_game && input.is_pressed(Action::north))
         {
             if (hub_pane_ != HubPane::platforms)
                 if (const Title *title = hub_title())
-                    open_hub_more(*title, feedback);
+                    open_details(title->id, feedback, orion::TitleDetails::Page::options);
             return;
         }
         if (input.is_pressed(Action::north) ||
-            (settings_library && input.is_pressed(Action::jump_prev)))
+            (emulator_game && input.is_pressed(Action::jump_prev)))
         {
             if (hub_mode_ == -1)
                 open_hub(kHubSearch, feedback);
@@ -1891,16 +1912,24 @@ class Library final : public app::Concept
         {SettingsCategory::saves, "Save Management"},
         {SettingsCategory::advanced, "Advanced Settings"}};
 
+    static constexpr GameSettingsSection kPspSettingsSections[] = {
+        {SettingsCategory::graphics, "Graphics"},
+        {SettingsCategory::performance, "Performance"},
+        {SettingsCategory::audio, "Audio"},
+        {SettingsCategory::advanced, "Advanced Settings"}};
+
     bool has_platform_game_settings() const
     {
         if (hub_mode_ < 0 || hub_mode_ >= kHubSearch)
             return false;
         const std::string_view logo(kHubTiles[hub_mode_].logo);
-        return logo == "ps2" || logo == "ps3";
+        return logo == "ps2" || logo == "ps3" || logo == "psp";
     }
 
     std::span<const GameSettingsSection> game_settings_sections() const
     {
+        if (game_profile_.is_psp5())
+            return kPspSettingsSections;
         return game_profile_.is_ps5sx2()
                    ? std::span<const GameSettingsSection>(kPs2SettingsSections)
                    : std::span<const GameSettingsSection>(kPs3SettingsSections);
@@ -1914,9 +1943,13 @@ class Library final : public app::Concept
     bool open_game_settings(const Title &title, app::Feedback &feedback)
     {
         const auto *app = game_emulator(title);
-        if (app == nullptr || (app->key != "ps5sx3" && app->key != "ps5sx2"))
+        if (app == nullptr || (app->key != "ps5sx3" && app->key != "ps5sx2" && app->key != "psp5"))
             return false;
         const bool ps2 = app->key == "ps5sx2";
+        const bool psp = app->key == "psp5";
+        const auto disc = psp ? library::psp5_disc_id(title.path) : std::string();
+        if (psp && disc.empty())
+            return false;
         constexpr const char *ps2_data = "/data/PCSX2";
         if (ps2)
         {
@@ -1938,8 +1971,9 @@ class Library final : public app::Concept
             }
         }
         const bool loaded =
-            ps2 ? game_profile_.open_ps5sx2(ps2_data, title.path, context_.library.state_dir)
-                : game_profile_.open(app->root, title.serial, context_.library.state_dir);
+            ps2   ? game_profile_.open_ps5sx2(ps2_data, title.path, context_.library.state_dir)
+            : psp ? game_profile_.open_psp5(app->root, disc, context_.library.state_dir)
+                  : game_profile_.open(app->root, title.serial, context_.library.state_dir);
         if (!loaded)
         {
             show_note(false, "Could not read this game's emulator configuration");
@@ -1950,8 +1984,12 @@ class Library final : public app::Concept
         const auto serial = ps2 && title.serial.empty()
                                 ? orion::GameProfile::ps5sx2_serial(ps2_data, title.path)
                                 : title.serial;
+        game_profile_serial_ = ps2 ? serial : psp ? disc : "";
+        const auto *emulator_title = find_title(app->title_id);
+        game_profile_emulator_version_ = emulator_title ? emulator_title->version : "";
         game_profile_crc_ = ps2 ? orion::GameProfile::ps5sx2_cached_crc(ps2_data, serial) : "";
-        game_profile_category_ = 1;
+        game_profile_content_.clear();
+        game_profile_category_ = psp ? 0 : 1;
         game_profile_row_ = 0;
         game_profile_edit_ = true;
         game_profile_confirm_ = false;
@@ -1984,6 +2022,15 @@ class Library final : public app::Concept
         return game_profile_.is_ps5sx2() &&
                (category == SettingsCategory::patches || category == SettingsCategory::cheats ||
                 category == SettingsCategory::textures);
+    }
+
+    void refresh_ps2_content()
+    {
+        game_profile_content_.clear();
+        if (game_settings_content_row())
+            game_profile_content_ = orion::ps2_content::installed(
+                "/data/PCSX2", game_profile_serial_, game_profile_crc_,
+                game_settings_sections()[game_profile_category_].category);
     }
 
     void download_ps2_content(app::Feedback &feedback)
@@ -2040,6 +2087,12 @@ class Library final : public app::Concept
             if (request->title == game_profile_id_)
             {
                 game_profile_message_ = request->status;
+                refresh_ps2_content();
+                if (game_settings_content_row())
+                    game_profile_row_ =
+                        std::min(game_profile_row_, static_cast<int>(game_settings_rows().size() +
+                                                                     game_profile_content_.size()) +
+                                                        1);
                 feedback.play(request->ok ? audio::Cue::saved : audio::Cue::error);
             }
         }
@@ -2067,8 +2120,10 @@ class Library final : public app::Concept
         const auto rows = game_settings_rows();
         const bool actions = game_settings_profile_actions();
         const bool content = game_settings_content_row();
-        const int last = actions ? static_cast<int>(std::size(kProfileActions))
-                                 : static_cast<int>(rows.size()) + (content ? 1 : 0);
+        const int last =
+            actions ? static_cast<int>(std::size(kProfileActions))
+                    : static_cast<int>(rows.size()) +
+                          (content ? 1 + static_cast<int>(game_profile_content_.size()) : 0);
         const int vertical = input.nav == Direction::up ? -1 : input.nav == Direction::down ? 1 : 0;
         if (input.nav != Direction::none)
         {
@@ -2082,7 +2137,10 @@ class Library final : public app::Concept
                                        ? last
                                        : static_cast<int>(game_settings_sections().size()) - 1);
                 if (!game_profile_edit_)
+                {
                     game_profile_row_ = 0;
+                    refresh_ps2_content();
+                }
             }
             else if (!game_profile_edit_ && input.nav == Direction::right)
                 game_profile_edit_ = true;
@@ -2112,6 +2170,13 @@ class Library final : public app::Concept
         if (content && game_profile_row_ == static_cast<int>(rows.size()))
         {
             download_ps2_content(feedback);
+            return;
+        }
+        if (content && game_profile_row_ > static_cast<int>(rows.size()))
+        {
+            game_profile_message_ = "Found in PS5SX2 storage. PS5SX2 checks the disc revision when "
+                                    "it loads PNACH files.";
+            feedback.play(audio::Cue::select);
             return;
         }
         if (!actions)
@@ -2195,9 +2260,14 @@ class Library final : public app::Concept
         const float title_x = image != 0 ? 313.0f : 185.0f;
         const auto name = fonts.display.font->fit(title->name, 42, 1330);
         ui::text(list, fonts.display, name.c_str(), title_x, 120, 42, ink);
-        std::string subtitle = game_profile_.is_ps5sx2() ? "PS2  /  PS5SX2" : "PS3  /  PS5SX3";
-        if (!title->serial.empty())
-            subtitle += "  /  " + title->serial;
+        std::string subtitle = game_profile_.is_ps5sx2() ? "PS2  /  PS5SX2"
+                               : game_profile_.is_psp5() ? "PSP  /  PSP5"
+                                                         : "PS3  /  PS5SX3";
+        const auto &serial = game_profile_serial_.empty() ? title->serial : game_profile_serial_;
+        if (!serial.empty())
+            subtitle += "  /  " + serial;
+        if (!game_profile_emulator_version_.empty())
+            subtitle += "  /  Emulator " + game_profile_emulator_version_;
         if (!game_profile_crc_.empty())
             subtitle += "  /  Last detected CRC " + game_profile_crc_;
         ui::text(list, fonts.regular, subtitle.c_str(), title_x, 157, 22, muted);
@@ -2224,7 +2294,8 @@ class Library final : public app::Concept
         const bool content = game_settings_content_row();
         const int options = static_cast<int>(rows.size());
         const int count =
-            actions ? static_cast<int>(std::size(kProfileActions)) : options + (content ? 1 : 0);
+            actions ? static_cast<int>(std::size(kProfileActions))
+                    : options + (content ? 1 + static_cast<int>(game_profile_content_.size()) : 0);
         ui::text(list, fonts.display, sections[game_profile_category_].name, 614, 280, 33, ink);
         constexpr int visible = 8;
         const int first =
@@ -2235,10 +2306,14 @@ class Library final : public app::Concept
             hub_panel(list, rect, game_profile_edit_ && game_profile_row_ == i, violet);
             const auto *option =
                 !actions && i < options ? &game_profile_.settings()[rows[i]] : nullptr;
-            const char *label = actions  ? kProfileActions[i]
-                                : option ? option->label
-                                         : "Download for this game";
-            ui::text(list, fonts.semibold, label, 630, rect.y + 31, 23, ink);
+            const char *label =
+                actions  ? kProfileActions[i]
+                : option ? option->label
+                : i == options
+                    ? "Download for this game"
+                    : game_profile_content_[static_cast<std::size_t>(i - options - 1)].c_str();
+            const auto visible_label = fonts.semibold.font->fit(label, 23, 1030);
+            ui::text(list, fonts.semibold, visible_label.c_str(), 630, rect.y + 31, 23, ink);
             if (option)
             {
                 const auto value = game_profile_.display_value(rows[i]);
@@ -2293,8 +2368,11 @@ class Library final : public app::Concept
         add("Patches", kItemCheatRunnerPatches);
         add("Download Cheat Collection", kItemCheatRunnerDownloadCheats);
         add("Download Patch Collection", kItemCheatRunnerDownloadPatches);
+        if (title.platform == library::Platform::ps5)
+            add("Get PS5 Cheats", kItemCheatRunnerExtraCheats);
+        add("Get CheatRunner Patches", kItemCheatRunnerExtraPatches);
         add("Save Active Cheats to Autoload", kItemCheatRunnerAutoCheats);
-        add("Save Applied Patches to Autoload", kItemCheatRunnerAutoPatches);
+        add("Save Patches for Autoload", kItemCheatRunnerAutoPatches);
         add("Download Progress", kItemCheatRunnerSources);
         menu_.set_items(std::move(items));
         menu_.open(hub_action_button(kHubActionCount - 1), feedback);
@@ -2303,6 +2381,8 @@ class Library final : public app::Concept
     struct CheatRunnerRequest
     {
         std::atomic<bool> done{false};
+        std::atomic<bool> downloading{false};
+        std::atomic<int> percent{-1};
         std::string title, error, message;
         std::vector<orion::cheatrunner::Entry> entries;
         bool list = false;
@@ -2338,6 +2418,8 @@ class Library final : public app::Concept
         const auto download = runner::download_path(
             tag == kItemCheatRunnerDownloadCheats    ? runner::Action::download_cheats
             : tag == kItemCheatRunnerDownloadPatches ? runner::Action::download_patches
+            : tag == kItemCheatRunnerExtraCheats     ? runner::Action::download_extra_cheats
+            : tag == kItemCheatRunnerExtraPatches    ? runner::Action::download_extra_patches
                                                      : runner::Action::cheats,
             *title);
         cheat_runner_request_ = request;
@@ -2369,7 +2451,58 @@ class Library final : public app::Concept
                 else if (!download.empty())
                 {
                     if (runner::download_started(post(download, "")))
-                        request->message = "Collection download started.";
+                    {
+                        request->downloading.store(true);
+                        const auto source =
+                            download.substr(download.find("source=") + 7,
+                                            download.find('&') - download.find("source=") - 7);
+                        int missed = 0;
+                        for (;;)
+                        {
+                            const auto progress =
+                                runner::read_download(get("/api/cheats/repo/download/status"));
+                            if (progress.source == source && progress.state == "running")
+                            {
+                                missed = 0;
+                                request->percent.store(progress.percent);
+                            }
+                            else if (progress.source == source && progress.state == "done")
+                            {
+                                request->message = std::to_string(progress.saved) + " saved, " +
+                                                   std::to_string(progress.unchanged) +
+                                                   " already present, " +
+                                                   std::to_string(progress.failed) + " failed.";
+                                request->patches = tag == kItemCheatRunnerDownloadPatches ||
+                                                   tag == kItemCheatRunnerExtraPatches;
+                                request->list = true;
+                                if (request->patches)
+                                    request->entries = runner::read_entries(
+                                        get("/api/patches" + query), request->title, true, false);
+                                else
+                                    request->entries = runner::saved_cheats(
+                                        get("/api/cheats" + query), request->title);
+                                if (progress.saved + progress.unchanged == 0)
+                                    request->error = "The collection did not provide any files. " +
+                                                     request->message;
+                                break;
+                            }
+                            else if (progress.source == source && progress.state == "error")
+                            {
+                                request->error = progress.error.empty()
+                                                     ? "CheatRunner download failed."
+                                                     : progress.error;
+                                break;
+                            }
+                            else if (++missed == 3)
+                            {
+                                request->error =
+                                    "Lost the collection download status. Check Download Progress.";
+                                break;
+                            }
+                            std::this_thread::sleep_for(std::chrono::seconds(2));
+                        }
+                        request->downloading.store(false);
+                    }
                     else
                         request->error =
                             "Could not start the collection download. Check Download Progress.";
@@ -2407,7 +2540,11 @@ class Library final : public app::Concept
                             runner::running_title(get("/api/state"), request->title));
                     }
                     if (request->list)
+                    {
+                        if (!request->patches && entries.empty() && !target)
+                            entries = runner::saved_cheats(get(root + query), request->title);
                         request->entries = std::move(entries);
+                    }
                     else
                     {
                         const auto profile = runner::active_profile(entries, request->patches);
@@ -2459,7 +2596,7 @@ class Library final : public app::Concept
             auto item = menu_item(entry.name.c_str());
             item.tag = kItemCheatRunnerEntry + i;
             item.disabled = !entry.available;
-            item.shortcut = entry.active ? "Enabled" : entry.available ? "Disabled" : "Unavailable";
+            item.shortcut = entry.active ? "Enabled" : entry.available ? "Disabled" : "Saved";
             items.push_back(std::move(item));
         }
         menu_.set_items(std::move(items));
@@ -3099,13 +3236,14 @@ class Library final : public app::Concept
         list.pop_opacity();
         const char *enter = results ? "Details" : "Play";
         const bool per_game = has_platform_game_settings();
-        const ui::Hint hints[] = {{confirm, enter},
-                                  {back, "Back"},
-                                  {ui::Button::triangle, per_game ? "Game Options" : "Search"},
-                                  {ui::Button::square, per_game ? "Game Settings" : "Game Options"},
-                                  {ui::Button::l1, "Storage"},
-                                  {ui::Button::r1, "Sort"},
-                                  {ui::Button::r2, "Cheats and Patches"}};
+        const ui::Hint hints[] = {
+            {confirm, enter},
+            {back, "Back"},
+            {ui::Button::triangle, title && title->is_rom() ? "Game Options" : "Search"},
+            {ui::Button::square, per_game ? "Game Settings" : "Game Options"},
+            {ui::Button::l1, "Storage"},
+            {ui::Button::r1, "Sort"},
+            {ui::Button::r2, "Cheats and Patches"}};
         ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints,
                        std::size(hints) - (title && orion::cheatrunner::supports(*title) ? 0 : 1),
                        1824, true, {.size = 32, .text_size = 22, .cy = 1004});
@@ -8104,7 +8242,7 @@ class Library final : public app::Concept
         const int tag = menu_.items()[static_cast<std::size_t>(menu_.focus())].tag;
         if (menu_.is_open())
             menu_.close(feedback);
-        if ((tag >= kItemCheatRunnerCheats && tag <= kItemCheatRunnerAutoPatches) ||
+        if ((tag >= kItemCheatRunnerCheats && tag <= kItemCheatRunnerExtraPatches) ||
             tag >= kItemCheatRunnerEntry)
         {
             run_cheat_runner(tag, feedback);
@@ -12071,7 +12209,8 @@ class Library final : public app::Concept
     std::shared_ptr<DescriptionRequest> description_request_;
     orion::GameProfile game_profile_;
     std::shared_ptr<Ps2ContentRequest> ps2_content_;
-    std::string game_profile_crc_;
+    std::string game_profile_crc_, game_profile_serial_, game_profile_emulator_version_;
+    std::vector<std::string> game_profile_content_;
     std::string game_profile_id_;
     std::string game_profile_message_;
     float game_profile_age_ = 0.0f;

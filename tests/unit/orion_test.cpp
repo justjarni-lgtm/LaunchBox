@@ -342,6 +342,81 @@ TEST(CheatRunner, OnlyBuildsNativeActionsForVerifiedCompatibleLiveEntries)
     EXPECT_EQ(active_profile(patches, true), R"(["entry-a"])");
 }
 
+TEST(CheatRunner, ShowsSavedEntriesAndReadsBackgroundProgress)
+{
+    using namespace orion::cheatrunner;
+    const auto entries = saved_cheats(R"({"mods":[{"name":"Health"}]})", "CUSA01234");
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_FALSE(entries.front().available);
+    EXPECT_TRUE(entry_path("CUSA01234", false, entries.front()).empty());
+    const auto patches = read_entries(
+        R"({"ok":true,"titleId":"CUSA01234","entries":[{"entryId":"example","name":"Patch","versionStatus":"unknown"}]})",
+        "CUSA01234", true, false);
+    ASSERT_EQ(patches.size(), 1u);
+    EXPECT_FALSE(patches.front().available);
+    const auto progress = read_download(
+        R"({"state":"running","source":"goldhen","pct":34,"downloaded":3,"skipped":2,"unchanged":4,"failed":1})");
+    EXPECT_EQ(progress.percent, 34);
+    EXPECT_EQ(progress.saved, 3);
+    EXPECT_EQ(progress.unchanged, 6);
+    EXPECT_EQ(progress.failed, 1);
+    EXPECT_EQ(read_download(R"({"state":"running","phase":"archive","pct":0})").percent, -1);
+}
+
+TEST(OrionPsp5, SavesOnlyTheSelectedDiscsVerifiedSettings)
+{
+    const auto root = fresh_dir("orion-psp5-profile");
+    const auto system = root + "/memstick/PSP/SYSTEM";
+    for (const auto *dir : {"/memstick", "/memstick/PSP", "/memstick/PSP/SYSTEM"})
+        ASSERT_TRUE(save::ensure_directory(root + dir));
+    const auto global = system + "/ppsspp.ini";
+    const auto game = system + "/ULUS12345_ppsspp.ini";
+    const auto another = system + "/ULUS54321_ppsspp.ini";
+    const std::string global_text = "[Graphics]\nInternalResolution=2\n[Sound]\nEnable=True\n";
+    const std::string other_text = "[Graphics]\nInternalResolution=6\n";
+    ASSERT_TRUE(save::write_atomic(global, global_text).empty());
+    ASSERT_TRUE(save::write_atomic(another, other_text).empty());
+    ASSERT_TRUE(save::write_atomic(
+                    game, "# Preserve\r\n[Graphics]\r\nUIOnlyFlag=1\r\n[Other]\r\nName=Kept\r\n")
+                    .empty());
+
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_psp5(root, "ULUS12345", root));
+    ASSERT_TRUE(profile.is_psp5());
+    EXPECT_EQ(profile.display_value(0), "2×");
+    ASSERT_TRUE(profile.change(0, 1));
+    ASSERT_TRUE(profile.change(4, 1));
+    EXPECT_TRUE(profile.save().empty());
+    std::string text;
+    ASSERT_TRUE(save::read_file(game, &text));
+    EXPECT_EQ(text, "# Preserve\r\n[Graphics]\r\nUIOnlyFlag=1\r\nInternalResolution=3\r\n"
+                    "[Other]\r\nName=Kept\r\n[Sound]\r\nEnable=False\r\n");
+    ASSERT_TRUE(save::read_file(global, &text));
+    EXPECT_EQ(text, global_text);
+    ASSERT_TRUE(save::read_file(another, &text));
+    EXPECT_EQ(text, other_text);
+    EXPECT_FALSE(profile.open_psp5(root, "../escape", root));
+}
+
+TEST(OrionPs5sx2, FindsInstalledContentByDisc)
+{
+    const auto root = fresh_dir("orion-ps5sx2-content");
+    for (const auto *dir : {"/patches", "/cheats", "/textures", "/textures/SLUS-20312"})
+        ASSERT_TRUE(save::ensure_directory(root + dir));
+    ASSERT_TRUE(save::write_atomic(root + "/patches/SLUS-20312_AB123456.pnach", "a").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/patches/SLUS-99999_FFFFFFFF.pnach", "b").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/cheats/AB123456.pnach", "c").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/textures/SLUS-20312/replacements.pak", "d").empty());
+    using C = orion::GameSettingsCategory;
+    using orion::ps2_content::installed;
+    EXPECT_EQ(installed(root, "SLUS-20312", "", C::patches),
+              std::vector<std::string>{"SLUS-20312_AB123456.pnach"});
+    EXPECT_EQ(installed(root, "SLUS-20312", "AB123456", C::cheats),
+              std::vector<std::string>{"AB123456.pnach"});
+    EXPECT_EQ(installed(root, "SLUS-20312", "", C::textures),
+              std::vector<std::string>{"replacements.pak"});
+}
+
 TEST(Json, QuotesWhatAWriterNeeds)
 {
     EXPECT_EQ(json::quote("plain"), "\"plain\"");

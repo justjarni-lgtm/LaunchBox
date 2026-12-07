@@ -8,6 +8,7 @@
 #include "library/json.hpp"
 #include "library/library.hpp"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 
@@ -23,6 +24,8 @@ enum class Action
     sources,
     download_cheats,
     download_patches,
+    download_extra_cheats,
+    download_extra_patches,
 };
 
 inline bool supports(const library::Title &title)
@@ -39,8 +42,10 @@ inline std::string download_path(Action action, const library::Title &title)
         return {};
     const char *source = action == Action::download_cheats
                              ? (title.platform == library::Platform::ps4 ? "goldhen" : "henppsa")
-                         : action == Action::download_patches ? "psgamepatch"
-                                                              : nullptr;
+                         : action == Action::download_patches       ? "psgamepatch"
+                         : action == Action::download_extra_patches ? "crpatches"
+                         : action == Action::download_extra_cheats  ? "ps5cheats"
+                                                                    : nullptr;
     if (source == nullptr)
         return {};
     return std::string("/api/cheats/repo/download?source=") + source + "&overwrite=0";
@@ -144,7 +149,7 @@ inline std::vector<Entry> read_entries(std::string_view body, std::string_view i
         if (patches)
         {
             const auto version = row["versionStatus"].string_or("");
-            if (version != "match" && version != "mask")
+            if (running && version != "match" && version != "mask")
                 continue;
             entry.key = row["entryId"].string_or("");
             entry.active =
@@ -154,7 +159,7 @@ inline std::vector<Entry> read_entries(std::string_view body, std::string_view i
         }
         else
         {
-            if (!result["versionMatch"].bool_or(false))
+            if (running && !result["versionMatch"].bool_or(false))
                 continue;
             const auto index = row["index"].number_or(-1);
             if (index < 0 || index > 10000 || static_cast<int>(index) != index)
@@ -171,6 +176,50 @@ inline std::vector<Entry> read_entries(std::string_view body, std::string_view i
             break;
     }
     return entries;
+}
+
+// The standalone frontend reads the saved document independently of live state.
+inline std::vector<Entry> saved_cheats(std::string_view body, std::string_view id)
+{
+    json::Value doc;
+    if (!json::parse(body, &doc) || doc["titleId"].string_or(id) != id)
+        return {};
+    std::vector<Entry> entries;
+    for (const auto &row : doc["mods"].elements())
+    {
+        const auto name = row["name"].string_or("");
+        if (!name.empty())
+            entries.push_back({name, {}, false, false});
+        if (entries.size() == 64)
+            break;
+    }
+    return entries;
+}
+
+struct DownloadProgress
+{
+    std::string state, source, error;
+    int percent = -1;
+    int saved = 0, unchanged = 0, failed = 0;
+};
+
+inline DownloadProgress read_download(std::string_view body)
+{
+    json::Value result;
+    if (!json::parse(body, &result))
+        return {};
+    const auto count = [&](const char *key)
+    { return static_cast<int>(std::clamp(result[key].number_or(0), 0.0, 1000000.0)); };
+    const auto percent = result["pct"].number_or(-1);
+    return {result["state"].string_or(""),
+            result["source"].string_or(""),
+            result["error"].string_or(""),
+            result["phase"].string_or("") == "archive"
+                ? -1
+                : static_cast<int>(std::clamp(percent, -1.0, 100.0)),
+            count("downloaded"),
+            count("skipped") + count("unchanged"),
+            count("failed")};
 }
 
 inline std::string entry_path(std::string_view id, bool patches, const Entry &entry)
