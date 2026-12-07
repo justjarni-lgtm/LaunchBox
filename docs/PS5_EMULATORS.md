@@ -125,6 +125,29 @@ replacements** and save after installing. The standalone Google Drive
 catalogue and pack selection menu are separate. Console access to
 `/data/PCSX2` is required for all three download types and for settings.
 
+## Porpoise and SwanStationPS5 per-game settings
+
+Square opens the shared settings panel for original Porpoise builds with a
+readable Wii or GameCube disc ID. ORION reads Porpoise's active data location
+and edits `game-settings/<disc ID>.ini`. The supported controls include
+resolution, anisotropic filtering, VSync, dual core, shader startup, volume,
+vibration, texture replacement and the cheat switch. Both discs in a game
+share the profile when the emulator assigns them the same ID.
+
+For SwanStationPS5, ORION uses the disc ID from the emulator's serial cache
+after checking the image path, size and modification time. Scan the game in
+SwanStationPS5 first if the profile panel cannot identify it. ORION saves
+resolution, dithering, PGXP, smoothing and vibration in the selected
+SwanStationPS5 user's `game-settings/<disc serial>.ini`.
+
+**Advanced Settings → Copy Settings from Another Game** stages recognised
+values from another saved profile in the same emulator store. The original
+profile and global settings stay intact, and PS5SX2 memory-card assignments
+are excluded from copying. Save to apply the changes to the selected game.
+
+Sources: [Porpoise profile path](https://github.com/elripalda/Porpoise/blob/db5b439/src/ui_app_settings.cpp)
+and [SwanStationPS5 profile writer](https://github.com/darkxex/SwanStationPS5/blob/0a97ead/src/main.c).
+
 ## PSP5 per-game settings
 
 Square opens the shared Game Settings panel for PSP ISO and PBP games with a
@@ -230,7 +253,7 @@ launched game's platform and row if the game is still available.
 ### Title options in ORION
 
 Highlight a title and press **Square** to open its per-game controls.
-PS5SX2, PS5SX3 and PSP5 use the Game Settings panel where ORION can identify
+PS5SX2, PS5SX3, PSP5, Porpoise and SwanStationPS5 use the Game Settings panel where ORION can identify
 the relevant per-game profile. Other platforms open Game Options with an
 **Emulator settings** entry for the associated installed emulator. **Triangle**
 opens Game Options for the highlighted emulator game, and **R3** opens the
@@ -362,8 +385,8 @@ an in-memory ORION session.
 | PS5SX3 | No verified standalone interface. An installed compatible RPCS3 core can be a separate direct player | Per-title YAML | Pending for the standalone |
 | PS5SX2 | Disc-image launch file | Per-image INI | Helper on process close |
 | PSP5 | No verified direct launch interface | Per-disc PPSSPP graphics, frame skipping and audio, plus CWCheat and supported PSP5 preferences | Pending |
-| SwanStationPS5 / PSwanStation | Supported disc arguments | Player and library settings | Helper on process close |
-| Porpoise | Supported Wii and GameCube arguments | Player and library settings | Separate app exit after game where supported |
+| SwanStationPS5 / PSwanStation | Supported disc arguments | Per-disc frontend settings in SwanStationPS5, player and library settings in PSwanStation | Helper on process close |
+| Porpoise | Supported Wii and GameCube arguments | Per-disc settings and library settings | Separate app exit after game where supported |
 | Porpoise2 | Detection | Library settings | Pending |
 | Genesis Plus GX PS5 / MegaStation | Supported file arguments | Player and library settings | Helper on process close |
 | XPSemu | Single-file launch note | Player and library settings | Helper on process close |

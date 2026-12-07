@@ -616,12 +616,154 @@ constexpr ProfileField kPspFields[] = {
      "False|True", "True"},
 };
 
-std::span<const ProfileField> profile_fields(bool ps2, bool psp)
+// Porpoise's frontend directly overlays these values before booting Dolphin.
+constexpr ProfileField kPorpoiseFields[] = {
+    {Category::graphics,
+     "Internal resolution",
+     "Higher resolutions sharpen edges and increase GPU load.",
+     {},
+     "resolution",
+     "1|2|3|4|5|6",
+     "3",
+     "×"},
+    {Category::graphics,
+     "Anisotropic filtering",
+     "Sharpens textures at oblique angles.",
+     {},
+     "anisotropy",
+     "0|1|2|3|4",
+     "2",
+     {},
+     "1×|2×|4×|8×|16×"},
+    {Category::graphics,
+     "VSync",
+     "Synchronises frames to the TV refresh to reduce tearing.",
+     {},
+     "vsync",
+     "0|1",
+     "1",
+     {},
+     "Off|On"},
+    {Category::performance,
+     "Dual core",
+     "Runs CPU and GPU emulation separately. Some games need this disabled.",
+     {},
+     "dual_core",
+     "0|1",
+     "1",
+     {},
+     "Off|On"},
+    {Category::performance,
+     "Wait for shaders",
+     "Builds known shaders at startup to reduce interruptions in play.",
+     {},
+     "wait_shaders",
+     "0|1",
+     "1",
+     {},
+     "Off|On"},
+    {Category::audio,
+     "Volume",
+     "Adjusts the game's audio output.",
+     {},
+     "volume",
+     "0|1|2|3|4|5|6|7|8|9|10",
+     "10",
+     {},
+     "0%|10%|20%|30%|40%|50%|60%|70%|80%|90%|100%"},
+    {Category::controller,
+     "Vibration",
+     "Enables vibration for compatible controllers.",
+     {},
+     "rumble",
+     "0|1",
+     "1",
+     {},
+     "Off|On"},
+    {Category::textures,
+     "Custom textures",
+     "Loads installed texture replacements for this disc.",
+     {},
+     "custom_textures",
+     "0|1",
+     "0",
+     {},
+     "Off|On"},
+    {Category::cheats,
+     "Cheats",
+     "Allows Dolphin to load enabled cheat codes for this game.",
+     {},
+     "cheats",
+     "0|1",
+     "0",
+     {},
+     "Off|On"},
+};
+
+// These are frontend keys. SwanStation core options have separate inheritance rules.
+constexpr ProfileField kSwanFields[] = {
+    {Category::graphics,
+     "Internal resolution",
+     "Higher resolutions sharpen 3D graphics and increase GPU load.",
+     {},
+     "internal_scale",
+     "1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16",
+     "9",
+     "×"},
+    {Category::graphics,
+     "Dithering",
+     "Uses the original console's dithering pattern.",
+     {},
+     "dithering",
+     "0|1",
+     "1",
+     {},
+     "Off|On"},
+    {Category::graphics,
+     "PGXP",
+     "Reduces polygon wobble. Disable it if a game shows geometry errors.",
+     {},
+     "pgxp",
+     "0|1",
+     "1",
+     {},
+     "Off|On"},
+    {Category::graphics,
+     "Smooth final scaling",
+     "Filters the final image as it is fitted to the display.",
+     {},
+     "smooth",
+     "0|1",
+     "0",
+     {},
+     "Off|On"},
+    {Category::controller,
+     "Vibration",
+     "Adjusts DualShock vibration strength.",
+     {},
+     "vibration",
+     "0|1|2|3|4",
+     "4",
+     {},
+     "Off|Low|Medium|High|Full"},
+};
+
+std::span<const ProfileField> profile_fields(ProfileEngine engine)
 {
-    if (psp)
+    switch (engine)
+    {
+    case ProfileEngine::ps5sx2:
+        return kPs2Fields;
+    case ProfileEngine::psp5:
         return kPspFields;
-    return ps2 ? std::span<const ProfileField>(kPs2Fields)
-               : std::span<const ProfileField>(kProfileFields);
+    case ProfileEngine::porpoise:
+        return kPorpoiseFields;
+    case ProfileEngine::swanstation:
+        return kSwanFields;
+    case ProfileEngine::ps5sx3:
+        return kProfileFields;
+    }
+    return {};
 }
 
 std::vector<std::string_view> choices(std::string_view text)
@@ -961,7 +1103,7 @@ bool GameProfile::open_ps5sx2(const std::string &data, const std::string &game,
     const auto stem = image_stem(game);
     if (stem.empty() || data.empty())
         return false;
-    ps2_ = true;
+    engine_ = ProfileEngine::ps5sx2;
     directory_ = data + "/settings";
     path_ = directory_ + "/" + stem + ".ini";
     if (!state_dir.empty())
@@ -990,7 +1132,7 @@ bool GameProfile::open_psp5(const std::string &root, const std::string &disc,
     *this = GameProfile{};
     if (root.empty() || root.front() != '/' || !library::is_title_id(disc))
         return false;
-    psp_ = true;
+    engine_ = ProfileEngine::psp5;
     directory_ = root + "/memstick/PSP/SYSTEM";
     path_ = directory_ + "/" + disc + "_ppsspp.ini";
     if (!state_dir.empty())
@@ -1010,6 +1152,151 @@ bool GameProfile::open_psp5(const std::string &root, const std::string &disc,
         return false;
     build_settings();
     return true;
+}
+
+namespace
+{
+bool has_file(const std::string &path)
+{
+    struct stat info
+    {
+    };
+    return ::stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode);
+}
+
+bool safe_root(std::string_view path)
+{
+    return path.starts_with('/') && path.size() < 512 &&
+           path.find("..") == std::string_view::npos &&
+           path.find_first_of("\r\n\t") == std::string_view::npos &&
+           path.find('\0') == std::string_view::npos;
+}
+
+bool swan_serial(std::string_view disc)
+{
+    return disc.size() == 10 && disc[4] == '-' &&
+           library::is_title_id(std::string(disc.substr(0, 4)) + std::string(disc.substr(5)));
+}
+} // namespace
+
+std::string GameProfile::porpoise_data(const std::string &data, const std::string &app)
+{
+    const auto local = app + "/porpoise";
+    if (has_file(local + "/stay-in-sandbox"))
+        return has_file(local + "/settings.ini") ? local : std::string();
+    std::string location;
+    if (save::read_file(data + "/location.txt", &location, 512))
+    {
+        const auto target =
+            std::string(trim_ini(std::string_view(location).substr(0, location.find('\n'))));
+        if (safe_root(target) && has_file(target + "/settings.ini"))
+            return target;
+        return {};
+    }
+    // Porpoise migrates the app-folder config to /data and leaves the original.
+    if (has_file(data + "/settings.ini"))
+        return data;
+    return has_file(local + "/settings.ini") ? local : std::string();
+}
+
+std::string GameProfile::swanstation_user(const std::string &data)
+{
+    std::string selected;
+    if (save::read_file(data + "/profile.txt", &selected, 128))
+    {
+        const auto name = trim_ini(std::string_view(selected).substr(0, selected.find('\n')));
+        if (!name.empty())
+        {
+            if (name.find_first_not_of(
+                    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 _-") !=
+                std::string_view::npos)
+                return {};
+            std::string profiles;
+            if (!save::read_file(data + "/profiles.txt", &profiles, 16384))
+                return {};
+            bool found = false;
+            for (std::string_view remaining(profiles); !remaining.empty();)
+            {
+                const auto end = remaining.find('\n');
+                found |= trim_ini(remaining.substr(0, end)) == name;
+                remaining.remove_prefix(end == std::string_view::npos ? remaining.size() : end + 1);
+            }
+            if (!found)
+                return {};
+            const auto profile = data + "/profiles/" + std::string(name);
+            return has_file(profile + "/SwanStationPS5.ini") ? profile : std::string();
+        }
+    }
+    return has_file(data + "/SwanStationPS5.ini") ? data : std::string();
+}
+
+std::string GameProfile::swanstation_disc(const std::string &data, const std::string &game,
+                                          const std::string &emulator_path)
+{
+    struct stat info
+    {
+    };
+    std::string records;
+    if (::stat(game.c_str(), &info) != 0 || !S_ISREG(info.st_mode) ||
+        !save::read_file(data + "/cache/serials.tsv", &records, 4u << 20))
+        return {};
+    const auto identity =
+        "\t" + std::to_string(info.st_size) + "\t" + std::to_string(info.st_mtime) + "\t";
+    const auto physical = game + identity;
+    const auto virtual_path = emulator_path.empty() ? physical : emulator_path + identity;
+    std::string result;
+    for (std::string_view rest(records); !rest.empty();)
+    {
+        const auto end = rest.find('\n');
+        const auto line = trim_ini(rest.substr(0, end));
+        rest.remove_prefix(end == std::string_view::npos ? rest.size() : end + 1);
+        if (!line.starts_with(physical) && !line.starts_with(virtual_path))
+            continue;
+        const auto candidate = line.substr(line.rfind('\t') + 1);
+        if (!swan_serial(candidate) || (!result.empty() && result != candidate))
+            return {};
+        result = candidate;
+    }
+    return result;
+}
+
+bool GameProfile::open_flat(const std::string &data, const std::string &disc,
+                            const std::string &global, const std::string &exchange,
+                            ProfileEngine engine)
+{
+    *this = GameProfile{};
+    if (!safe_root(data))
+        return false;
+    engine_ = engine;
+    directory_ = data + "/game-settings";
+    path_ = directory_ + "/" + disc + ".ini";
+    exchange_ = exchange;
+    if (!save::read_file(data + "/" + global, &inherited_, kProfileLimit) ||
+        !load_current(baseline_, custom_))
+        return false;
+    build_settings();
+    return true;
+}
+
+bool GameProfile::open_porpoise(const std::string &data, const std::string &disc,
+                                const std::string &state_dir)
+{
+    if (disc.size() != 6 ||
+        disc.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != std::string::npos)
+        return false;
+    return open_flat(data, disc, "settings.ini",
+                     state_dir.empty() ? "" : state_dir + "/porpoise-config-" + disc + ".ini",
+                     ProfileEngine::porpoise);
+}
+
+bool GameProfile::open_swanstation(const std::string &user, const std::string &disc,
+                                   const std::string &state_dir)
+{
+    if (!swan_serial(disc))
+        return false;
+    return open_flat(user, disc, "SwanStationPS5.ini",
+                     state_dir.empty() ? "" : state_dir + "/swanstation-config-" + disc + ".ini",
+                     ProfileEngine::swanstation);
 }
 
 std::string GameProfile::display_value(std::size_t row) const
@@ -1050,22 +1337,25 @@ bool GameProfile::load_current(std::string &text, bool &exists) const
 void GameProfile::build_settings()
 {
     settings_.clear();
-    for (auto f : profile_fields(ps2_, psp_))
+    for (auto f : profile_fields(engine_))
     {
         const bool card = card_field(f);
         if (card)
             f.options = card_choices_;
         const auto custom = locate_field(baseline_, f);
-        const auto lower = locate_field(ps2_ || psp_ ? inherited_ : recommended_, f);
+        const auto lower =
+            locate_field(engine_ != ProfileEngine::ps5sx3 ? inherited_ : recommended_, f);
         const auto effective = !custom.value.empty() || card ? custom.value : lower.value;
-        const auto actual = ps2_ || psp_ ? effective : unquote(effective);
-        const auto value = actual.empty()              ? f.default_value
-                           : psp_ && actual == "false" ? std::string_view("False")
-                           : psp_ && actual == "true"  ? std::string_view("True")
-                                                       : actual;
+        const auto actual = engine_ != ProfileEngine::ps5sx3 ? effective : unquote(effective);
+        const auto value = actual.empty()                   ? f.default_value
+                           : is_psp5() && actual == "false" ? std::string_view("False")
+                           : is_psp5() && actual == "true"  ? std::string_view("True")
+                                                            : actual;
         settings_.push_back(
             {f.category, f.label, f.description, std::string(value), std::string(value),
-             !ps2_ && !psp_ && lower.valid ? std::string(unquote(lower.value)) : "", f.options,
+             engine_ == ProfileEngine::ps5sx3 && lower.valid ? std::string(unquote(lower.value))
+                                                             : "",
+             f.options,
              !custom.valid || (custom.value.empty() && !lower.valid) ||
                  (!card && !actual.empty() && !editable_value(f, value)),
              f.unit, f.labels});
@@ -1099,7 +1389,7 @@ bool GameProfile::has_recommended() const
 {
     for (std::size_t i = 0; i < settings_.size(); ++i)
         if (!settings_[i].locked &&
-            editable_value(profile_fields(ps2_, psp_)[i], settings_[i].recommended))
+            editable_value(profile_fields(engine_)[i], settings_[i].recommended))
             return true;
     return false;
 }
@@ -1108,13 +1398,13 @@ void GameProfile::apply_recommended()
 {
     for (std::size_t i = 0; i < settings_.size(); ++i)
         if (!settings_[i].locked &&
-            editable_value(profile_fields(ps2_, psp_)[i], settings_[i].recommended))
+            editable_value(profile_fields(engine_)[i], settings_[i].recommended))
             settings_[i].value = settings_[i].recommended;
 }
 
 void GameProfile::reset_defaults()
 {
-    const auto fields = profile_fields(ps2_, psp_);
+    const auto fields = profile_fields(engine_);
     for (std::size_t i = 0; i < settings_.size(); ++i)
         if (!settings_[i].locked && !fields[i].default_value.empty())
             settings_[i].value = fields[i].default_value;
@@ -1122,7 +1412,7 @@ void GameProfile::reset_defaults()
 
 void GameProfile::reset_category(GameSettingsCategory category)
 {
-    const auto fields = profile_fields(ps2_, psp_);
+    const auto fields = profile_fields(engine_);
     for (std::size_t i = 0; i < settings_.size(); ++i)
         if (settings_[i].category == category && !settings_[i].locked &&
             !fields[i].default_value.empty())
@@ -1134,17 +1424,56 @@ std::string GameProfile::import_values()
     std::string text;
     if (exchange_.empty() || !save::read_file(exchange_, &text, kProfileLimit))
         return "No readable import file for this title";
+    return stage_values(text, false);
+}
+
+std::vector<std::string> GameProfile::copy_sources() const
+{
+    const std::string_view suffix = engine_ == ProfileEngine::ps5sx3 ? ".yml"
+                                    : is_psp5()                      ? "_ppsspp.ini"
+                                                                     : ".ini";
+    std::vector<std::string> sources;
+    for (const auto &entry : save::list_directory(directory_))
+    {
+        if (entry.directory || entry.name.starts_with('.') || !entry.name.ends_with(suffix) ||
+            entry.name.find_first_of("/\\\r\n") != std::string::npos)
+            continue;
+        if (engine_ == ProfileEngine::ps5sx3 &&
+            !std::string_view(entry.name).starts_with("config_"))
+            continue;
+        const auto candidate = directory_ + "/" + entry.name;
+        if (candidate != path_ && has_file(candidate))
+            sources.push_back(entry.name);
+    }
+    std::sort(sources.begin(), sources.end());
+    return sources;
+}
+
+std::string GameProfile::copy_from(const std::string &file)
+{
+    const auto sources = copy_sources();
+    std::string text;
+    if (std::find(sources.begin(), sources.end(), file) == sources.end() ||
+        !save::read_file(directory_ + "/" + file, &text, kProfileLimit))
+        return "The selected profile is unavailable";
+    return stage_values(text, true);
+}
+
+std::string GameProfile::stage_values(const std::string &text, bool copying)
+{
     auto staged = settings_;
     bool loaded = false;
     for (std::size_t i = 0; i < staged.size(); ++i)
     {
-        auto field = profile_fields(ps2_, psp_)[i];
+        auto field = profile_fields(engine_)[i];
+        if (copying && card_field(field))
+            continue;
         field.options = staged[i].options;
         const auto location = locate_field(text, field);
-        auto value = ps2_ || psp_ ? location.value : unquote(location.value);
-        if (psp_ && value == "true")
+        auto value = engine_ != ProfileEngine::ps5sx3 ? location.value : unquote(location.value);
+        if (is_psp5() && value == "true")
             value = "True";
-        else if (psp_ && value == "false")
+        else if (is_psp5() && value == "false")
             value = "False";
         if (!location.valid || (!value.empty() && !editable_value(field, value)))
             return "Import contains an invalid or ambiguous setting";
@@ -1214,7 +1543,7 @@ std::string GameProfile::save()
     {
         if (settings_[i].original == settings_[i].value)
             continue;
-        auto field = profile_fields(ps2_, psp_)[i];
+        auto field = profile_fields(engine_)[i];
         field.options = settings_[i].options;
         if (card_field(field) && settings_[i].value == "@global")
         {
@@ -1251,15 +1580,16 @@ std::string GameProfile::enable_custom()
         return "A custom profile is already enabled";
     if (dirty())
         return save();
-    // Pin the current effective scale without changing other inherited settings.
+    // Pin the current effective resolution without editing the global file.
+    const auto fields = profile_fields(engine_);
     for (std::size_t i = 0; i < settings_.size(); ++i)
     {
-        if (profile_fields(ps2_, psp_)[i].key != (ps2_   ? "upscale_multiplier"
-                                                  : psp_ ? "InternalResolution"
-                                                         : "  Resolution Scale:"))
+        const auto key = fields[i].key;
+        if (key != "upscale_multiplier" && key != "InternalResolution" &&
+            key != "  Resolution Scale:" && key != "resolution" && key != "internal_scale")
             continue;
         std::string next;
-        if (change_field(next, profile_fields(ps2_, psp_)[i], settings_[i].value))
+        if (change_field(next, fields[i], settings_[i].value))
             return write_profile(next);
     }
     return "The current resolution scale could not be saved safely";

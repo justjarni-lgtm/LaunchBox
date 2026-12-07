@@ -67,6 +67,15 @@ struct GameSetting
     std::string_view labels;
 };
 
+enum class ProfileEngine
+{
+    ps5sx3,
+    ps5sx2,
+    psp5,
+    porpoise,
+    swanstation
+};
+
 // Stages changes to one installed title. An empty string returned by an action means success.
 class GameProfile
 {
@@ -75,13 +84,25 @@ class GameProfile
     bool open_ps5sx2(const std::string &data, const std::string &game,
                      const std::string &state_dir);
     bool open_psp5(const std::string &root, const std::string &disc, const std::string &state_dir);
+    bool open_porpoise(const std::string &data, const std::string &disc,
+                       const std::string &state_dir);
+    bool open_swanstation(const std::string &user, const std::string &disc,
+                          const std::string &state_dir);
+    static std::string porpoise_data(const std::string &data, const std::string &app);
+    static std::string swanstation_user(const std::string &data);
+    static std::string swanstation_disc(const std::string &data, const std::string &game,
+                                        const std::string &emulator_path);
+    ProfileEngine engine() const
+    {
+        return engine_;
+    }
     bool is_psp5() const
     {
-        return psp_;
+        return engine_ == ProfileEngine::psp5;
     }
     bool is_ps5sx2() const
     {
-        return ps2_;
+        return engine_ == ProfileEngine::ps5sx2;
     }
     static std::string ps5sx2_stem(const std::string &game);
     static std::string ps5sx2_serial(const std::string &data, const std::string &path);
@@ -102,6 +123,8 @@ class GameProfile
     void reset_defaults();
     void reset_category(GameSettingsCategory category);
     std::string import_values();
+    std::vector<std::string> copy_sources() const;
+    std::string copy_from(const std::string &file);
     std::string export_config() const;
     std::string backup() const;
     std::string restore();
@@ -111,12 +134,14 @@ class GameProfile
 
   private:
     void build_settings();
+    std::string stage_values(const std::string &text, bool copying);
     bool load_current(std::string &text, bool &exists) const;
     std::string write_profile(const std::string &text);
     std::string directory_, path_, wiki_, exchange_, baseline_, recommended_;
     bool custom_ = false;
-    bool ps2_ = false;
-    bool psp_ = false;
+    ProfileEngine engine_ = ProfileEngine::ps5sx3;
+    bool open_flat(const std::string &data, const std::string &disc, const std::string &global,
+                   const std::string &exchange, ProfileEngine engine);
     std::string inherited_, card_choices_;
     std::vector<GameSetting> settings_;
 };

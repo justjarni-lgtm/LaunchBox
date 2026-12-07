@@ -285,6 +285,7 @@ enum : int
     kItemFoundShare = 11500,  // + an index in found_shares_
     kItemTabPlace = 12000, // where a new tab goes: 0 the tab bar, else 1 + an index in place_keys_
     kItemCheatRunnerEntry = 15000,
+    kItemCopyGameSettings = 16000,
     kItemCopy = 13000, // + the tab's index: shown there too (or not any more)
 };
 
@@ -1360,12 +1361,16 @@ class Library final : public app::Concept
             else if (percent > 0)
                 list.rounded_rect({1334, 122, 452 * percent / 100.0f, 8}, 4, violet);
         }
-        menu_.draw(canvas);   // last: it belongs to whatever it was opened over
-        dialog_.draw(canvas); // a question over everything
+        if (game_profile_id_.empty())
+            menu_.draw(canvas); // it belongs to whatever it was opened over
+        dialog_.draw(canvas);   // a question over everything
         sort_.draw_popover(canvas);
         view_pick_.draw_popover(canvas);
         if (!game_profile_id_.empty())
+        {
             draw_game_settings(list);
+            menu_.draw(canvas);
+        }
         list.pop_opacity();
         if (starting_up())
             draw_startup(list);
@@ -1918,38 +1923,73 @@ class Library final : public app::Concept
         {SettingsCategory::audio, "Audio"},
         {SettingsCategory::advanced, "Advanced Settings"}};
 
+    static constexpr GameSettingsSection kPorpoiseSettingsSections[] = {
+        {SettingsCategory::graphics, "Graphics"},
+        {SettingsCategory::performance, "Performance"},
+        {SettingsCategory::audio, "Audio"},
+        {SettingsCategory::controller, "Controller"},
+        {SettingsCategory::textures, "Textures"},
+        {SettingsCategory::cheats, "Cheats"},
+        {SettingsCategory::advanced, "Advanced Settings"}};
+
+    static constexpr GameSettingsSection kSwanSettingsSections[] = {
+        {SettingsCategory::graphics, "Graphics"},
+        {SettingsCategory::controller, "Controller"},
+        {SettingsCategory::advanced, "Advanced Settings"}};
+
     bool has_platform_game_settings() const
     {
-        if (hub_mode_ < 0 || hub_mode_ >= kHubSearch)
+        const auto *title = hub_title();
+        const auto *app = title ? game_emulator(*title) : nullptr;
+        if (app == nullptr)
             return false;
-        const std::string_view logo(kHubTiles[hub_mode_].logo);
-        return logo == "ps2" || logo == "ps3" || logo == "psp";
+        return app->key == "ps5sx2" || app->key == "ps5sx3" || app->key == "psp5" ||
+               app->key == "porpoise" || app->key == "swanstationps5";
     }
 
     std::span<const GameSettingsSection> game_settings_sections() const
     {
         if (game_profile_.is_psp5())
             return kPspSettingsSections;
+        if (game_profile_.engine() == orion::ProfileEngine::porpoise)
+            return kPorpoiseSettingsSections;
+        if (game_profile_.engine() == orion::ProfileEngine::swanstation)
+            return kSwanSettingsSections;
         return game_profile_.is_ps5sx2()
                    ? std::span<const GameSettingsSection>(kPs2SettingsSections)
                    : std::span<const GameSettingsSection>(kPs3SettingsSections);
     }
 
     static constexpr const char *kProfileActions[] = {
-        "Apply Recommended Settings", "Use Emulator Defaults",      "Reset Known Defaults",
-        "Import Configuration",       "Export Configuration",       "Backup Configuration",
-        "Restore Configuration",      "Enable Custom Game Settings"};
+        "Apply Recommended Settings",     "Use Emulator Defaults",
+        "Reset Known Defaults",           "Import Configuration",
+        "Export Configuration",           "Backup Configuration",
+        "Restore Configuration",          "Enable Custom Game Settings",
+        "Copy Settings from Another Game"};
 
     bool open_game_settings(const Title &title, app::Feedback &feedback)
     {
         const auto *app = game_emulator(title);
-        if (app == nullptr || (app->key != "ps5sx3" && app->key != "ps5sx2" && app->key != "psp5"))
+        if (app == nullptr || (app->key != "ps5sx3" && app->key != "ps5sx2" && app->key != "psp5" &&
+                               app->key != "porpoise" && app->key != "swanstationps5"))
             return false;
         const bool ps2 = app->key == "ps5sx2";
         const bool psp = app->key == "psp5";
-        const auto disc = psp ? library::psp5_disc_id(title.path) : std::string();
-        if (psp && disc.empty())
-            return false;
+        const bool porpoise = app->key == "porpoise";
+        const bool swan = app->key == "swanstationps5";
+        constexpr const char *swan_data = "/data/SwanStationPS5";
+        const auto disc =
+            psp    ? library::psp5_disc_id(title.path)
+            : swan ? orion::GameProfile::swanstation_disc(swan_data, title.path, title.rom)
+                   : title.serial;
+        if ((psp || porpoise || swan) && disc.empty())
+        {
+            show_note(
+                false,
+                "This emulator's disc ID is unavailable. Scan the disc in the emulator first.");
+            feedback.play(audio::Cue::error);
+            return true;
+        }
         constexpr const char *ps2_data = "/data/PCSX2";
         if (ps2)
         {
@@ -1971,9 +2011,14 @@ class Library final : public app::Concept
             }
         }
         const bool loaded =
-            ps2   ? game_profile_.open_ps5sx2(ps2_data, title.path, context_.library.state_dir)
-            : psp ? game_profile_.open_psp5(app->root, disc, context_.library.state_dir)
-                  : game_profile_.open(app->root, title.serial, context_.library.state_dir);
+            ps2        ? game_profile_.open_ps5sx2(ps2_data, title.path, context_.library.state_dir)
+            : psp      ? game_profile_.open_psp5(app->root, disc, context_.library.state_dir)
+            : porpoise ? game_profile_.open_porpoise(
+                             orion::GameProfile::porpoise_data("/data/porpoise", app->root), disc,
+                             context_.library.state_dir)
+            : swan ? game_profile_.open_swanstation(orion::GameProfile::swanstation_user(swan_data),
+                                                    disc, context_.library.state_dir)
+                   : game_profile_.open(app->root, title.serial, context_.library.state_dir);
         if (!loaded)
         {
             show_note(false, "Could not read this game's emulator configuration");
@@ -1984,12 +2029,12 @@ class Library final : public app::Concept
         const auto serial = ps2 && title.serial.empty()
                                 ? orion::GameProfile::ps5sx2_serial(ps2_data, title.path)
                                 : title.serial;
-        game_profile_serial_ = ps2 ? serial : psp ? disc : "";
+        game_profile_serial_ = ps2 ? serial : disc;
         const auto *emulator_title = find_title(app->title_id);
         game_profile_emulator_version_ = emulator_title ? emulator_title->version : "";
         game_profile_crc_ = ps2 ? orion::GameProfile::ps5sx2_cached_crc(ps2_data, serial) : "";
         game_profile_content_.clear();
-        game_profile_category_ = psp ? 0 : 1;
+        game_profile_category_ = psp || porpoise || swan ? 0 : 1;
         game_profile_row_ = 0;
         game_profile_edit_ = true;
         game_profile_confirm_ = false;
@@ -2233,6 +2278,26 @@ class Library final : public app::Concept
             game_profile_message_ = game_profile_.enable_custom();
             success = "Custom settings enabled for this game.";
             break;
+        case 8:
+        {
+            game_profile_copy_sources_ = game_profile_.copy_sources();
+            if (game_profile_copy_sources_.empty())
+            {
+                game_profile_message_ = "No other saved profiles for this emulator.";
+                break;
+            }
+            std::vector<ui::MenuItem> items;
+            for (std::size_t i = 0;
+                 i < std::min<std::size_t>(100, game_profile_copy_sources_.size()); ++i)
+            {
+                auto item = menu_item(game_profile_copy_sources_[i]);
+                item.tag = kItemCopyGameSettings + static_cast<int>(i);
+                items.push_back(std::move(item));
+            }
+            menu_.set_items(std::move(items));
+            menu_.open({720, 375, 480, 48}, feedback);
+            return;
+        }
         }
         const bool ok = game_profile_message_.empty();
         if (ok)
@@ -2260,9 +2325,14 @@ class Library final : public app::Concept
         const float title_x = image != 0 ? 313.0f : 185.0f;
         const auto name = fonts.display.font->fit(title->name, 42, 1330);
         ui::text(list, fonts.display, name.c_str(), title_x, 120, 42, ink);
-        std::string subtitle = game_profile_.is_ps5sx2() ? "PS2  /  PS5SX2"
-                               : game_profile_.is_psp5() ? "PSP  /  PSP5"
-                                                         : "PS3  /  PS5SX3";
+        const auto engine = game_profile_.engine();
+        std::string subtitle = engine == orion::ProfileEngine::ps5sx2 ? "PS2  /  PS5SX2"
+                               : engine == orion::ProfileEngine::psp5 ? "PSP  /  PSP5"
+                               : engine == orion::ProfileEngine::swanstation
+                                   ? "PS1  /  SwanStationPS5"
+                               : engine == orion::ProfileEngine::porpoise
+                                   ? library::short_system_name(title->system) + "  /  Porpoise"
+                                   : "PS3  /  PS5SX3";
         const auto &serial = game_profile_serial_.empty() ? title->serial : game_profile_serial_;
         if (!serial.empty())
             subtitle += "  /  " + serial;
@@ -8242,6 +8312,23 @@ class Library final : public app::Concept
         const int tag = menu_.items()[static_cast<std::size_t>(menu_.focus())].tag;
         if (menu_.is_open())
             menu_.close(feedback);
+        if (tag >= kItemCopyGameSettings && !game_profile_id_.empty())
+        {
+            const auto index = static_cast<std::size_t>(tag - kItemCopyGameSettings);
+            if (index < game_profile_copy_sources_.size())
+            {
+                game_profile_message_ = game_profile_.copy_from(game_profile_copy_sources_[index]);
+                if (game_profile_message_.empty())
+                {
+                    game_profile_message_ =
+                        "Settings copied. Select Save Game Settings to apply them.";
+                    feedback.play(audio::Cue::select);
+                }
+                else
+                    feedback.play(audio::Cue::error);
+            }
+            return;
+        }
         if ((tag >= kItemCheatRunnerCheats && tag <= kItemCheatRunnerExtraPatches) ||
             tag >= kItemCheatRunnerEntry)
         {
@@ -12210,7 +12297,7 @@ class Library final : public app::Concept
     orion::GameProfile game_profile_;
     std::shared_ptr<Ps2ContentRequest> ps2_content_;
     std::string game_profile_crc_, game_profile_serial_, game_profile_emulator_version_;
-    std::vector<std::string> game_profile_content_;
+    std::vector<std::string> game_profile_content_, game_profile_copy_sources_;
     std::string game_profile_id_;
     std::string game_profile_message_;
     float game_profile_age_ = 0.0f;

@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <string>
+#include <sys/stat.h>
 
 namespace hui
 {
@@ -396,6 +397,81 @@ TEST(OrionPsp5, SavesOnlyTheSelectedDiscsVerifiedSettings)
     ASSERT_TRUE(save::read_file(another, &text));
     EXPECT_EQ(text, other_text);
     EXPECT_FALSE(profile.open_psp5(root, "../escape", root));
+}
+
+TEST(OrionPorpoise, UsesSelectedStorageAndPreservesUnrelatedSettings)
+{
+    const auto root = fresh_dir("orion-porpoise-profiles");
+    const auto data = root + "/data";
+    const auto moved = root + "/moved";
+    ASSERT_TRUE(save::ensure_directory(data));
+    ASSERT_TRUE(save::ensure_directory(moved));
+    ASSERT_TRUE(save::ensure_directory(moved + "/game-settings"));
+    ASSERT_TRUE(save::write_atomic(data + "/location.txt", moved + "\n").empty());
+    const std::string global = "resolution = 2\nvolume = 5\n";
+    ASSERT_TRUE(save::write_atomic(moved + "/settings.ini", global).empty());
+    const auto selected = moved + "/game-settings/GM8E01.ini";
+    const auto other = moved + "/game-settings/GM8P01.ini";
+    ASSERT_TRUE(save::write_atomic(selected, "# Kept\ndolphin.Video_Hacks.EFBAccessEnable = True\n")
+                    .empty());
+    ASSERT_TRUE(save::write_atomic(other, "resolution=6\n").empty());
+    EXPECT_EQ(orion::GameProfile::porpoise_data(data, root), moved);
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_porpoise(moved, "GM8E01", root));
+    EXPECT_EQ(profile.display_value(0), "2×");
+    ASSERT_TRUE(profile.change(0, 1));
+    ASSERT_TRUE(profile.save().empty());
+    std::string content;
+    ASSERT_TRUE(save::read_file(selected, &content));
+    EXPECT_EQ(content, "# Kept\ndolphin.Video_Hacks.EFBAccessEnable = True\nresolution=3\n");
+    ASSERT_TRUE(save::read_file(other, &content));
+    EXPECT_EQ(content, "resolution=6\n");
+    ASSERT_TRUE(save::read_file(moved + "/settings.ini", &content));
+    EXPECT_EQ(content, global);
+    EXPECT_EQ(profile.copy_sources(), std::vector<std::string>{"GM8P01.ini"});
+    EXPECT_FALSE(profile.copy_from("../settings.ini").empty());
+    ASSERT_TRUE(profile.copy_from("GM8P01.ini").empty());
+    EXPECT_EQ(profile.display_value(0), "6×");
+    ASSERT_TRUE(save::read_file(selected, &content));
+    EXPECT_TRUE(content.ends_with("resolution=3\n"));
+    EXPECT_FALSE(profile.open_porpoise(moved, "../bad", root));
+}
+
+TEST(OrionSwanStation, SelectsTheActiveProfileAndRejectsStaleDiscIdentity)
+{
+    const auto root = fresh_dir("orion-swan-profiles");
+    ASSERT_TRUE(save::ensure_directory(root + "/cache"));
+    ASSERT_TRUE(save::ensure_directory(root + "/profiles"));
+    const auto user = root + "/profiles/Player Two";
+    ASSERT_TRUE(save::ensure_directory(user));
+    ASSERT_TRUE(save::ensure_directory(user + "/game-settings"));
+    ASSERT_TRUE(save::write_atomic(user + "/game-settings/SLUS-01234.ini", "# Own\n").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/profile.txt", "Player Two\n").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/profiles.txt", "Player Two\n").empty());
+    ASSERT_TRUE(save::write_atomic(user + "/SwanStationPS5.ini", "internal_scale=2\n").empty());
+    const auto game = root + "/disc.chd";
+    ASSERT_TRUE(save::write_atomic(game, "disc").empty());
+    const auto cache = root + "/cache/serials.tsv";
+    struct stat info
+    {
+    };
+    ASSERT_EQ(::stat(game.c_str(), &info), 0);
+    const auto record = [&](const std::string &size)
+    { return game + "\t" + size + "\t" + std::to_string(info.st_mtime) + "\tSLUS-01234\n"; };
+    ASSERT_TRUE(save::write_atomic(cache, record("5")).empty());
+    EXPECT_TRUE(orion::GameProfile::swanstation_disc(root, game, "").empty());
+    ASSERT_TRUE(save::write_atomic(cache, record("4")).empty());
+    EXPECT_EQ(orion::GameProfile::swanstation_disc(root, game, ""), "SLUS-01234");
+    EXPECT_EQ(orion::GameProfile::swanstation_user(root), user);
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_swanstation(user, "SLUS-01234", root));
+    ASSERT_TRUE(profile.change(0, 1));
+    ASSERT_TRUE(profile.save().empty());
+    std::string content;
+    ASSERT_TRUE(save::read_file(user + "/game-settings/SLUS-01234.ini", &content));
+    EXPECT_EQ(content, "# Own\ninternal_scale=3\n");
+    ASSERT_TRUE(save::read_file(user + "/SwanStationPS5.ini", &content));
+    EXPECT_EQ(content, "internal_scale=2\n");
 }
 
 TEST(OrionPs5sx2, FindsInstalledContentByDisc)

@@ -1481,6 +1481,8 @@ int add_app_folder(Emulator &emulator, std::size_t app_index, const std::string 
         if (porpoise != nintendo)
             continue;
         rom.system = !system.empty() ? system : porpoise ? disc.system : std::string(kPs2);
+        if (porpoise)
+            rom.serial = disc.id;
         rom.name = !disc.title.empty() ? disc.title : rom_display_name(entry.name);
         // Porpoise keeps the covers it downloads by the disc's ID.
         if (porpoise && !disc.id.empty())
