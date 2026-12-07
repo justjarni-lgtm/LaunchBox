@@ -189,5 +189,25 @@ extended-storage title where available.
    the new foreground title alone.
 
 ORION reports the version supplied by installed metadata. A separate active
-patch version requires a console source that identifies it. Native cheat and
-patch injection needs a verified game-specific interface.
+patch version requires a console source that identifies it.
+
+### CheatRunner for PS4 and PS5
+
+Start [CheatRunner v0.18.1](https://github.com/notmaj0r/CheatRunner/releases/tag/v0.18.1)
+on the same PS5 using its normal setup and default HTTP port (9999).
+Highlight a PS4 or PS5 game in ORION and press **R2**.
+
+1. Download the cheat collection or patch collection. CheatRunner fetches
+   the selected repository in the background and keeps existing files.
+   Use Download Progress to check the backend state.
+2. Select Cheats or Patches from ORION's R2 menu. The native list uses the
+   selected game's ID and hides incompatible entries. On a running game,
+   toggle a compatible entry, then save the active selections to autoload
+   if desired. CheatRunner performs the application and verification.
+3. Return to ORION and check the information panel. **Enabled** in green
+   means CheatRunner verified an active entry for the selected running title.
+   **Autoload saved** means a profile is configured for a future start.
+4. Repeat with a different title and with CheatRunner stopped. A missing
+   service or unknown live state should not show an enabled entry.
+
+Activation and the local backend connection still need physical PS5 verification.

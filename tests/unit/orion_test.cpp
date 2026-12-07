@@ -5,6 +5,7 @@
 #include "core/save_file.hpp"
 #include "library/json.hpp"
 #include "orion/look.hpp"
+#include "orion/cheatrunner.hpp"
 #include "orion/prefs.hpp"
 #include "orion/emulator_game_settings.hpp"
 #include "orion/theme_file.hpp"
@@ -211,6 +212,66 @@ TEST(OrionPs5sx2, ProfileUsesTheBootReadersFlatKeysAndPreservesOtherGames)
     ASSERT_TRUE(save::read_file(path, &text));
     EXPECT_EQ(text, "upscale_multiplier=2\n");
     EXPECT_FALSE(profile.open_ps5sx2(root, "/games/Harbor.zip", root));
+}
+
+TEST(CheatRunner, RoutesNativeGamesToTheVerifiedCollections)
+{
+    using namespace orion::cheatrunner;
+    library::Title game;
+    game.category = library::Category::game;
+    game.id = "CUSA01234";
+    game.platform = library::Platform::ps4;
+    EXPECT_TRUE(supports(game));
+    EXPECT_EQ(download_path(Action::download_cheats, game),
+              "/api/cheats/repo/download?source=goldhen&overwrite=0");
+    game.id = "PPSA01234";
+    game.platform = library::Platform::ps5;
+    EXPECT_TRUE(supports(game));
+    EXPECT_EQ(download_path(Action::download_cheats, game),
+              "/api/cheats/repo/download?source=henppsa&overwrite=0");
+    EXPECT_EQ(download_path(Action::download_patches, game),
+              "/api/cheats/repo/download?source=psgamepatch&overwrite=0");
+    game.id = "PPSA1234?";
+    EXPECT_FALSE(supports(game));
+    EXPECT_TRUE(download_path(Action::download_patches, game).empty());
+    EXPECT_FALSE(service_ready(R"({"ok":true,"version":"0.18.1","httpPort":9999})"));
+    EXPECT_TRUE(service_ready(
+        R"({"ok":true,"version":"0.18.1","httpPort":9999,"cheatSource":"local","cheats":{}})"));
+    EXPECT_TRUE(download_started(R"({"ok":true,"state":"running"})"));
+}
+
+TEST(CheatRunner, KeepsLiveStateSeparateFromSavedAutoload)
+{
+    using namespace orion::cheatrunner;
+    constexpr auto id = "PPSA01234";
+    constexpr auto on = R"({"ok":true,"titleId":"PPSA01234","mods":[{"state":"on"}]})";
+    constexpr auto autoload = R"({"ok":true,"titleId":"PPSA01234","mods":["Infinite health"]})";
+    constexpr auto off = R"({"ok":true,"titleId":"PPSA01234","mods":[]})";
+    constexpr auto patch =
+        R"({"ok":true,"titleId":"PPSA01234","gameRunning":true,"entries":[{"applied":true}]})";
+    EXPECT_EQ(mod_state(on, autoload, id, false, true), ModState::enabled);
+    EXPECT_EQ(mod_state(on, autoload, id, false, false), ModState::autoload);
+    EXPECT_EQ(mod_state(on, off, id, false, false), ModState::disabled);
+    EXPECT_EQ(mod_state(on, autoload, "PPSA01235", false, true), ModState::unknown);
+    EXPECT_EQ(mod_state(patch, "", id, true, true), ModState::enabled);
+    EXPECT_EQ(mod_state(patch, "", id, true, false), ModState::unknown);
+}
+
+TEST(CheatRunner, OnlyBuildsNativeActionsForVerifiedCompatibleLiveEntries)
+{
+    using namespace orion::cheatrunner;
+    const auto cheats = read_entries(
+        R"({"ok":true,"titleId":"PPSA01234","versionMatch":true,"mods":[{"index":0,"name":"Health","state":"off","canEnable":true},{"index":1,"name":"Unsafe","state":"crash_suspect","canEnable":true}]})",
+        "PPSA01234", false, true);
+    ASSERT_EQ(cheats.size(), 2u);
+    EXPECT_EQ(entry_path("PPSA01234", false, cheats[0]),
+              "/api/cheats/toggle?titleId=PPSA01234&index=0&on=1");
+    EXPECT_TRUE(entry_path("PPSA01234", false, cheats[1]).empty());
+    const auto patches = read_entries(
+        R"({"ok":true,"titleId":"PPSA01234","gameRunning":true,"entries":[{"entryId":"entry-a","name":"Example","versionStatus":"match","applied":true},{"entryId":"entry-b","name":"Other version","versionStatus":"mismatch"}]})",
+        "PPSA01234", true, true);
+    ASSERT_EQ(patches.size(), 1u);
+    EXPECT_EQ(active_profile(patches, true), R"(["entry-a"])");
 }
 
 TEST(Json, QuotesWhatAWriterNeeds)

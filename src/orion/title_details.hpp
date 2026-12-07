@@ -30,15 +30,16 @@ struct TitleFacts
     std::string
         update_version; // installed patch version, "Unknown" when the system has not supplied it
     std::vector<std::string> dlc; // installed add-on labels for this title
-    bool dlc_known = false;       // false when the system's add-on list is unavailable
-    std::string kind;             // "Game", "Homebrew", "Media", or the system ("GBA")
-    std::string plays_with;       // "PS5", or the emulator ("RetroArch, mGBA")
-    std::string kept_as;          // "Folder", "Image", "Installed"
-    std::string drive;            // "USB drive 2"
-    std::string path;             // the folder, image or game file
-    std::string play_time;        // "12 h 4 m"; empty: not played yet
-    std::string last_played;      // "yesterday"
-    std::string added;            // "3 weeks ago"
+    bool show_installed_content = true;
+    bool dlc_known = false;  // false when the system's add-on list is unavailable
+    std::string kind;        // "Game", "Homebrew", "Media", or the system ("GBA")
+    std::string plays_with;  // "PS5", or the emulator ("RetroArch, mGBA")
+    std::string kept_as;     // "Folder", "Image", "Installed"
+    std::string drive;       // "USB drive 2"
+    std::string path;        // the folder, image or game file
+    std::string play_time;   // "12 h 4 m"; empty: not played yet
+    std::string last_played; // "yesterday"
+    std::string added;       // "3 weeks ago"
     bool favourite = false;
     std::string emulator_name;
     int resolution_scale = 0;

@@ -101,18 +101,21 @@ std::vector<ui::DetailItem> title_detail_rows(const TitleFacts &facts, const std
     add(i18n::marked("Base version"), facts.version);
     add(i18n::marked("Kind"), facts.kind);
     add(i18n::marked("Plays with"), facts.plays_with);
-    items.push_back(header(tr("DLC")));
-    if (!facts.dlc_known)
-        items.push_back(row(tr("Installed DLC"), tr("Unknown")));
-    else if (facts.dlc.empty())
-        items.push_back(row(tr("Installed DLC"), tr("None reported")));
-    else
-        for (const std::string &label : facts.dlc)
-            items.push_back(row(tr("Installed"), label));
-    items.push_back(header(tr("Updates")));
-    add(i18n::marked("Installed version"), facts.installed_version);
-    add(i18n::marked("Installed update version"),
-        facts.update_version.empty() ? tr("Unknown") : facts.update_version);
+    if (facts.show_installed_content)
+    {
+        items.push_back(header(tr("DLC")));
+        if (!facts.dlc_known)
+            items.push_back(row(tr("Installed DLC"), tr("Unknown")));
+        else if (facts.dlc.empty())
+            items.push_back(row(tr("Installed DLC"), tr("None reported")));
+        else
+            for (const std::string &label : facts.dlc)
+                items.push_back(row(tr("Installed"), label));
+        items.push_back(header(tr("Updates")));
+        add(i18n::marked("Installed version"), facts.installed_version);
+        add(i18n::marked("Installed update version"),
+            facts.update_version.empty() ? tr("Unknown") : facts.update_version);
+    }
     items.push_back(header(tr("Media")));
     items.push_back(row(tr("Artwork"), facts.texture != 0 ? tr("Available") : tr("Unavailable")));
     items.push_back(header(tr("Where it is")));

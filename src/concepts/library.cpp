@@ -23,6 +23,7 @@
 #include "library/favourites.hpp"
 #include "library/json.hpp"
 #include "orion/art_fetcher.hpp"
+#include "orion/cheatrunner.hpp"
 #include "core/i18n.hpp"
 #include "orion/backdrop_copies.hpp"
 #include "orion/languages.hpp"
@@ -231,34 +232,41 @@ enum : int
     kItemRemoveRom,
     kItemHdArt,
     kItemRename,
-    kItemPicture,             // Choose picture…
-    kItemOwnPicture,          // Use its own picture
-    kItemFindArt,             // Find other art… (SteamGridDB)
-    kItemMusic,               // Choose music…
-    kItemOwnMusic,            // Use its own music
-    kItemPickUp,              // the picture browser: up one folder
-    kItemPickMore,            // its next page
-    kItemPickLess,            // its page before
-    kItemMoveMenu,            // Move to tab…: the list of tabs
-    kItemDetails,             // Details…: the title's page
-    kItemFindArtName,         // Find art by name… (SteamGridDB)
-    kItemContinue,            // Continue from the last save state (RetroArch)
-    kItemLabelMenu,           // Label…: ORION's label, then the player's
-    kItemLabelOwn,            // ORION's label again
-    kItemNewLabel,            // New label…: typed, then worn
-    kItemInstallUp,           // the install browser: up one folder
-    kItemInstallMore,         // its next page
-    kItemInstallLess,         // its page before
-    kItemInstallHere,         // Install this game folder
-    kItemInstallMissing,      // Install every package here that is not in
-    kItemSelFavourite,        // the selection's menu: star (or unstar) them all
-    kItemSelHide,             // hide them all, or show them again on Hidden
-    kItemSelDelete,           // Delete…: every one that can be
-    kItemSelAll,              // tick every title in the tab, or untick them all
-    kItemCopyMenu,            // Also show in…: the player's tabs
-    kItemUncopy,              // Remove from this tab, where it is a copy
-    kItemPageMore,            // a paged menu of tabs or labels: its next page
-    kItemPageLess,            // its page before
+    kItemPicture,        // Choose picture…
+    kItemOwnPicture,     // Use its own picture
+    kItemFindArt,        // Find other art… (SteamGridDB)
+    kItemMusic,          // Choose music…
+    kItemOwnMusic,       // Use its own music
+    kItemPickUp,         // the picture browser: up one folder
+    kItemPickMore,       // its next page
+    kItemPickLess,       // its page before
+    kItemMoveMenu,       // Move to tab…: the list of tabs
+    kItemDetails,        // Details…: the title's page
+    kItemFindArtName,    // Find art by name… (SteamGridDB)
+    kItemContinue,       // Continue from the last save state (RetroArch)
+    kItemLabelMenu,      // Label…: ORION's label, then the player's
+    kItemLabelOwn,       // ORION's label again
+    kItemNewLabel,       // New label…: typed, then worn
+    kItemInstallUp,      // the install browser: up one folder
+    kItemInstallMore,    // its next page
+    kItemInstallLess,    // its page before
+    kItemInstallHere,    // Install this game folder
+    kItemInstallMissing, // Install every package here that is not in
+    kItemSelFavourite,   // the selection's menu: star (or unstar) them all
+    kItemSelHide,        // hide them all, or show them again on Hidden
+    kItemSelDelete,      // Delete…: every one that can be
+    kItemSelAll,         // tick every title in the tab, or untick them all
+    kItemCopyMenu,       // Also show in…: the player's tabs
+    kItemUncopy,         // Remove from this tab, where it is a copy
+    kItemPageMore,       // a paged menu of tabs or labels: its next page
+    kItemPageLess,       // its page before
+    kItemCheatRunnerCheats,
+    kItemCheatRunnerPatches,
+    kItemCheatRunnerDownloadCheats,
+    kItemCheatRunnerDownloadPatches,
+    kItemCheatRunnerSources,
+    kItemCheatRunnerAutoCheats,
+    kItemCheatRunnerAutoPatches,
     kItemMove = 100,          // + the tab's index
     kItemShelf = 250,         // + a built-in shelf's index in kShelves
     kItemPlayer = 300,        // 0: the default, then 1 + an index in library::players_for
@@ -272,7 +280,8 @@ enum : int
     kItemFoundServer = 11000, // + an index in found_servers_
     kItemFoundShare = 11500,  // + an index in found_shares_
     kItemTabPlace = 12000, // where a new tab goes: 0 the tab bar, else 1 + an index in place_keys_
-    kItemCopy = 13000,     // + the tab's index: shown there too (or not any more)
+    kItemCheatRunnerEntry = 15000,
+    kItemCopy = 13000, // + the tab's index: shown there too (or not any more)
 };
 
 // The picture browser shows this many folders and pictures at a time: the
@@ -309,6 +318,9 @@ constexpr app::TourStep kTour[] = {
     {0.2f, 0, Direction::none, "emulator-shelf"},
     {0.3f, action_bit(Action::confirm)},
     {0.9f, 0, Direction::none, "platform-library"},
+    {0.3f, action_bit(Action::jump_next)},
+    {0.4f, 0, Direction::none, "cheatrunner-menu"},
+    {0.3f, action_bit(Action::back)},
     {0.3f, action_bit(Action::west)},
     {0.5f, 0, Direction::none, "game-options"},
     {0.3f, action_bit(Action::back)},
@@ -1011,6 +1023,7 @@ class Library final : public app::Concept
         // or Settings, then the library itself. Activity (L3) opens over any
         // of them but a question or the keyboard.
         poll_preview(feedback);
+        poll_cheat_runner(feedback);
         activity_.set_jobs(jobs());
         if (!hub_launch_id_.empty())
         {
@@ -1426,6 +1439,16 @@ class Library final : public app::Concept
         return storage == 0 ? "Unknown" : kHubStorage[storage];
     }
 
+    static bool shows_installed_content(const Title &title)
+    {
+        if (!title.is_rom())
+            return orion::cheatrunner::supports(title) && !library::is_recompiled_game(title);
+        static constexpr std::string_view systems[] = {"Sony - PlayStation 3", "Nintendo - Switch",
+                                                       "Nintendo - Switch 2",
+                                                       "Microsoft - Xbox 360", "Nintendo - Wii U"};
+        return std::find(std::begin(systems), std::end(systems), title.system) != std::end(systems);
+    }
+
     int hub_category(const Title &title) const
     {
         if (removed_ids_.count(title.id) != 0 || prefs_.title_hidden(title.id))
@@ -1560,6 +1583,8 @@ class Library final : public app::Concept
         manage_focus_ = 0;
         hub_storage_ = 0;
         hub_open_ = 0.0f;
+        hub_mods_id_.clear();
+        hub_native_mods_ = {};
         hub_rows_.clear();
         hub_row_ = 0;
         query_.clear();
@@ -1575,6 +1600,14 @@ class Library final : public app::Concept
         {
             update_manage(input, feedback);
             return;
+        }
+        if (input.is_pressed(Action::jump_next))
+        {
+            if (const Title *title = hub_title(); title && orion::cheatrunner::supports(*title))
+            {
+                open_cheat_runner(*title, feedback);
+                return;
+            }
         }
         if (input.is_pressed(Action::r3))
         {
@@ -2104,6 +2137,255 @@ class Library final : public app::Concept
         list.pop_opacity();
     }
 
+    void open_cheat_runner(const Title &title, app::Feedback &feedback)
+    {
+        menu_title_ = title.id;
+        std::vector<ui::MenuItem> items;
+        const auto add = [&](const char *name, int tag)
+        {
+            auto item = menu_item(name);
+            item.tag = tag;
+            items.push_back(std::move(item));
+        };
+        add("Cheats", kItemCheatRunnerCheats);
+        add("Patches", kItemCheatRunnerPatches);
+        add("Download Cheat Collection", kItemCheatRunnerDownloadCheats);
+        add("Download Patch Collection", kItemCheatRunnerDownloadPatches);
+        add("Save Active Cheats to Autoload", kItemCheatRunnerAutoCheats);
+        add("Save Applied Patches to Autoload", kItemCheatRunnerAutoPatches);
+        add("Download Progress", kItemCheatRunnerSources);
+        menu_.set_items(std::move(items));
+        menu_.open(hub_action_button(kHubActionCount - 1), feedback);
+    }
+
+    struct CheatRunnerRequest
+    {
+        std::atomic<bool> done{false};
+        std::string title, error, message;
+        std::vector<orion::cheatrunner::Entry> entries;
+        bool list = false;
+        bool patches = false;
+    };
+
+    void run_cheat_runner(int tag, app::Feedback &feedback)
+    {
+        namespace runner = orion::cheatrunner;
+        const Title *title = find_title(menu_title_);
+        if (!title || !runner::supports(*title))
+            return;
+        if (!sys::on_console() || cheat_runner_request_)
+        {
+            show_note(false, cheat_runner_request_ ? "Waiting for CheatRunner"
+                                                   : "CheatRunner runs on the PS5");
+            return;
+        }
+        auto request = std::make_shared<CheatRunnerRequest>();
+        request->title = title->id;
+        request->list = tag == kItemCheatRunnerCheats || tag == kItemCheatRunnerPatches ||
+                        tag >= kItemCheatRunnerEntry;
+        request->patches = tag == kItemCheatRunnerPatches || tag == kItemCheatRunnerAutoPatches ||
+                           (tag >= kItemCheatRunnerEntry && cheat_runner_list_patches_);
+        std::optional<runner::Entry> target;
+        if (tag >= kItemCheatRunnerEntry)
+        {
+            const auto i = static_cast<std::size_t>(tag - kItemCheatRunnerEntry);
+            if (i >= cheat_runner_entries_.size() || !cheat_runner_entries_[i].available)
+                return;
+            target = cheat_runner_entries_[i];
+        }
+        const auto download = runner::download_path(
+            tag == kItemCheatRunnerDownloadCheats    ? runner::Action::download_cheats
+            : tag == kItemCheatRunnerDownloadPatches ? runner::Action::download_patches
+                                                     : runner::Action::cheats,
+            *title);
+        cheat_runner_request_ = request;
+        std::thread(
+            [request, download, target, tag]
+            {
+                const std::string base(runner::kLocal);
+                const std::string query = "?titleId=" + request->title;
+                const std::string root = request->patches ? "/api/patches" : "/api/cheats";
+                const auto get = [&](const std::string &path)
+                {
+                    std::string body, error;
+                    if (!sys::http_get(base + path, 128u << 10, &body, &error))
+                        body.clear();
+                    return body;
+                };
+                const auto post = [&](const std::string &path, const std::string &data)
+                {
+                    std::string body, error;
+                    if (!sys::http_post(base + path, {"Content-Type: application/json"}, data,
+                                        16384, &body, &error))
+                        body.clear();
+                    return body;
+                };
+                const auto state = get("/api/state");
+                if (!runner::service_ready(state))
+                    request->error =
+                        "Start CheatRunner on this PS5 with port 9999, then try R2 again.";
+                else if (!download.empty())
+                {
+                    if (runner::download_started(post(download, "")))
+                        request->message = "Collection download started.";
+                    else
+                        request->error =
+                            "Could not start the collection download. Check Download Progress.";
+                }
+                else if (tag == kItemCheatRunnerSources)
+                    request->message =
+                        runner::download_status(get("/api/cheats/repo/download/status"));
+                else
+                {
+                    const auto path = root + (request->patches ? "" : "/state") + query;
+                    const bool running = runner::running_title(state, request->title);
+                    auto entries =
+                        runner::read_entries(get(path), request->title, request->patches, running);
+                    if (target)
+                    {
+                        const auto match = std::find_if(entries.begin(), entries.end(),
+                                                        [&](const auto &entry)
+                                                        {
+                                                            return entry.name == target->name &&
+                                                                   entry.key == target->key &&
+                                                                   entry.active == target->active &&
+                                                                   entry.available;
+                                                        });
+                        if (match == entries.end())
+                            request->error = "Trainer state changed. Select the entry again.";
+                        else
+                        {
+                            const auto operation =
+                                runner::entry_path(request->title, request->patches, *match);
+                            if (operation.empty() || !runner::success(get(operation)))
+                                request->error = "CheatRunner could not change this entry.";
+                        }
+                        entries = runner::read_entries(
+                            get(path), request->title, request->patches,
+                            runner::running_title(get("/api/state"), request->title));
+                    }
+                    if (request->list)
+                        request->entries = std::move(entries);
+                    else
+                    {
+                        const auto profile = runner::active_profile(entries, request->patches);
+                        if (profile == "[]")
+                            request->error = "No compatible, verified active entries to save.";
+                        else if (runner::success(post(root + "/profile/save" + query, profile)))
+                            request->message = "Autoload profile saved.";
+                        else
+                            request->error = "CheatRunner could not save the profile.";
+                    }
+                }
+                request->done.store(true);
+            })
+            .detach();
+        feedback.play(audio::Cue::select);
+    }
+
+    void poll_cheat_runner(app::Feedback &feedback)
+    {
+        if (!cheat_runner_request_ || !cheat_runner_request_->done.load())
+            return;
+        const auto request = std::exchange(cheat_runner_request_, nullptr);
+        cheat_runner_status_due_ = 0.0f;
+        if (!request->error.empty())
+        {
+            show_note(false, request->error);
+            feedback.play(audio::Cue::error);
+        }
+        else if (!request->message.empty())
+            show_note(true, request->message);
+        const Title *title = hub_title();
+        if (!request->list || !title || title->id != request->title || menu_.is_open() ||
+            details_.is_open() || settings_.is_open() || dialog_.is_open() ||
+            !game_profile_id_.empty() || !hub_launch_id_.empty())
+            return;
+        cheat_runner_entries_ = request->entries;
+        cheat_runner_list_patches_ = request->patches;
+        std::vector<ui::MenuItem> items;
+        if (cheat_runner_entries_.empty())
+        {
+            auto unavailable = menu_item(request->patches ? "No matching patches reported"
+                                                          : "No matching cheats reported");
+            unavailable.disabled = true;
+            items.push_back(std::move(unavailable));
+        }
+        for (int i = 0; i < static_cast<int>(cheat_runner_entries_.size()); ++i)
+        {
+            const auto &entry = cheat_runner_entries_[i];
+            auto item = menu_item(entry.name.c_str());
+            item.tag = kItemCheatRunnerEntry + i;
+            item.disabled = !entry.available;
+            item.shortcut = entry.active ? "Enabled" : entry.available ? "Disabled" : "Unavailable";
+            items.push_back(std::move(item));
+        }
+        menu_.set_items(std::move(items));
+        menu_.open(hub_action_button(kHubActionCount - 1), feedback);
+    }
+
+    struct CheatRunnerStatus
+    {
+        std::atomic<bool> done{false};
+        std::string title;
+        orion::cheatrunner::ModStatus status;
+    };
+
+    void update_cheat_runner_status(const Title *title)
+    {
+        namespace runner = orion::cheatrunner;
+        if (cheat_runner_status_request_ && cheat_runner_status_request_->done.load())
+        {
+            const auto done = std::exchange(cheat_runner_status_request_, nullptr);
+            if (title && title->id == done->title)
+            {
+                hub_native_mods_ = done->status;
+                cheat_runner_status_due_ = clock_ + 10.0f;
+            }
+        }
+        if (!title || !sys::on_console() || !runner::supports(*title) ||
+            cheat_runner_status_request_ || cheat_runner_request_ ||
+            clock_ < cheat_runner_status_due_)
+            return;
+        auto request = std::make_shared<CheatRunnerStatus>();
+        request->title = title->id;
+        cheat_runner_status_request_ = request;
+        std::thread(
+            [request]
+            {
+                const std::string base(runner::kLocal);
+                const auto get = [&base](const std::string &path)
+                {
+                    std::string response, error;
+                    if (!sys::http_get(base + path, 128u << 10, &response, &error))
+                        response.clear();
+                    return response;
+                };
+                const auto state = get("/api/state");
+                if (runner::service_ready(state))
+                {
+                    json::Value root;
+                    json::parse(state, &root);
+                    const auto &running = root["running"];
+                    const bool selected_running =
+                        running["running"].bool_or(false) &&
+                        running["titleId"].string_or("") == request->title;
+                    const std::string query = "?titleId=" + request->title;
+                    const auto cheats = get("/api/cheats/profile" + query);
+                    const auto patches = get("/api/patches/profile" + query);
+                    const auto live_cheats =
+                        selected_running ? get("/api/cheats/state" + query) : "";
+                    const auto live_patches = selected_running ? get("/api/patches" + query) : "";
+                    request->status.cheats = runner::mod_state(live_cheats, cheats, request->title,
+                                                               false, selected_running);
+                    request->status.patches = runner::mod_state(
+                        live_patches, patches, request->title, true, selected_running);
+                }
+                request->done.store(true);
+            })
+            .detach();
+    }
+
     void open_hub_more(const Title &title, app::Feedback &feedback)
     {
         menu_title_ = title.id;
@@ -2209,7 +2491,14 @@ class Library final : public app::Concept
     void update_hub_mods(const Title *title)
     {
         const std::string id = title != nullptr ? title->id : std::string();
-        if (hub_mods_id_ == id)
+        const bool changed = hub_mods_id_ != id;
+        if (changed)
+        {
+            hub_native_mods_ = {};
+            cheat_runner_status_due_ = clock_ + 0.6f;
+        }
+        update_cheat_runner_status(title);
+        if (!changed)
             return;
         hub_mods_id_ = id;
         hub_cheats_ = "Unavailable";
@@ -2589,29 +2878,49 @@ class Library final : public app::Concept
             const std::string location =
                 std::string("Location: ") + hub_storage_name(hub_storage_of(*title));
             ui::text(list, fonts.regular, location.c_str(), title_x, 801, 22, ink);
-            int dlc = 0;
-            const std::string prefix = title->id + "/";
-            for (const std::string &entry : hub_installed_.addcont)
-                if (entry.compare(0, prefix.size(), prefix) == 0)
-                    ++dlc;
-            const std::string installed =
-                "DLC: " + (title->is_rom() || !hub_installed_.addcont_known
-                               ? std::string("Unknown")
-                               : std::to_string(dlc) + " reported");
-            ui::text(list, fonts.regular, installed.c_str(), title_x, 837, 22, ink);
-            const auto version = hub_installed_.versions.find(title->id);
-            const bool has_installed_version = version != hub_installed_.versions.end();
-            const std::string installed_version =
-                tr(has_installed_version || title->version.empty() ? "Installed version"
-                                                                   : "Base version") +
-                ": " +
-                (has_installed_version    ? version->second
-                 : title->version.empty() ? tr("Unknown")
-                                          : title->version);
-            ui::text(list, fonts.regular, installed_version.c_str(), title_x + 350, 837, 22, ink);
-            ui::text(list, fonts.regular, "Cheats: " + hub_cheats_, title_x, 873, 21, muted);
-            ui::text(list, fonts.regular, "Patches: " + hub_patches_, title_x + 350, 873, 21,
-                     muted);
+            if (shows_installed_content(*title))
+            {
+                int dlc = 0;
+                const std::string prefix = title->id + "/";
+                for (const std::string &entry : hub_installed_.addcont)
+                    if (entry.compare(0, prefix.size(), prefix) == 0)
+                        ++dlc;
+                const std::string installed =
+                    "DLC: " + (title->is_rom() || !hub_installed_.addcont_known
+                                   ? std::string("Unknown")
+                                   : std::to_string(dlc) + " reported");
+                ui::text(list, fonts.regular, installed.c_str(), title_x, 837, 22, ink);
+                const auto version = hub_installed_.versions.find(title->id);
+                const bool has_installed_version = version != hub_installed_.versions.end();
+                const std::string installed_version =
+                    tr(has_installed_version || title->version.empty() ? "Installed version"
+                                                                       : "Base version") +
+                    ": " +
+                    (has_installed_version    ? version->second
+                     : title->version.empty() ? tr("Unknown")
+                                              : title->version);
+                ui::text(list, fonts.regular, installed_version.c_str(), title_x + 350, 837, 22,
+                         ink);
+            }
+            if (orion::cheatrunner::supports(*title))
+            {
+                const auto draw_mod =
+                    [&](const char *label, orion::cheatrunner::ModState state, float x)
+                {
+                    const float value_x = ui::text(list, fonts.regular, label, x, 873, 21, muted);
+                    const bool enabled = state == orion::cheatrunner::ModState::enabled;
+                    ui::text(list, fonts.semibold, orion::cheatrunner::state_label(state),
+                             x + value_x + 6, 873, 21, enabled ? Color::rgb(0x85eba9) : muted);
+                };
+                draw_mod("Cheats:", hub_native_mods_.cheats, title_x);
+                draw_mod("Patches:", hub_native_mods_.patches, title_x + 350);
+            }
+            else
+            {
+                ui::text(list, fonts.regular, "Cheats: " + hub_cheats_, title_x, 873, 21, muted);
+                ui::text(list, fonts.regular, "Patches: " + hub_patches_, title_x + 350, 873, 21,
+                         muted);
+            }
             const std::string size =
                 hub_title_bytes_ > 0 ? orion::format_bytes(hub_title_bytes_) : "Unknown";
             ui::text(list, fonts.regular, ("Size: " + size).c_str(), title_x + 350, 801, 22, muted);
@@ -2639,9 +2948,11 @@ class Library final : public app::Concept
                                   {ui::Button::triangle, per_game ? "Game Options" : "Search"},
                                   {ui::Button::square, per_game ? "Game Settings" : "Game Options"},
                                   {ui::Button::l1, "Storage"},
-                                  {ui::Button::r1, "Sort"}};
-        ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, std::size(hints), 1824, true,
-                       {.size = 32, .text_size = 22, .cy = 1004});
+                                  {ui::Button::r1, "Sort"},
+                                  {ui::Button::r2, "Cheats and Patches"}};
+        ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints,
+                       std::size(hints) - (title && orion::cheatrunner::supports(*title) ? 0 : 1),
+                       1824, true, {.size = 32, .text_size = 22, .cy = 1004});
     }
 
     // ---- styling ----
@@ -7635,6 +7946,12 @@ class Library final : public app::Concept
         const int tag = menu_.items()[static_cast<std::size_t>(menu_.focus())].tag;
         if (menu_.is_open())
             menu_.close(feedback);
+        if ((tag >= kItemCheatRunnerCheats && tag <= kItemCheatRunnerAutoPatches) ||
+            tag >= kItemCheatRunnerEntry)
+        {
+            run_cheat_runner(tag, feedback);
+            return;
+        }
         if (install_item(tag, feedback) || found_item(tag, feedback))
             return;
         // Before the ranges below, which take any tag past theirs.
@@ -8129,6 +8446,12 @@ class Library final : public app::Concept
         // The emulator and core the player chose for it (Play with…), or the default.
         const library::Player player = title->is_rom() ? player_of(*title) : library::Player();
         const library::EmulatorApp *app = player.app;
+        if (title->is_rom() && app != nullptr && !app->starts_games)
+        {
+            show_note(false, "Direct game launch unavailable for this emulator");
+            feedback.play(audio::Cue::error);
+            return;
+        }
         const bool retroarch = app != nullptr && app->key == "retroarch";
         const bool continuing = retroarch && std::exchange(continue_next_, false);
         // RomM keeps a newer save of it: that one first, then the start (a
@@ -8183,7 +8506,11 @@ class Library final : public app::Concept
             request =
                 launcher + "\n@install " + staged_note + "\t" + library::kPs5sx2LaunchNote + "\n";
         else if (app != nullptr)
-            request = launcher + "\n"; // opens it; the game is picked there
+        {
+            show_note(false, "Direct game launch unavailable for this emulator");
+            feedback.play(audio::Cue::error);
+            return;
+        }
         // Coming back: the helper waits for the game to close, then starts ORION.
         const std::string self = own_title_id();
         if ((prefs_.return_on_close || prefs_.launcher_lock) && !self.empty())
@@ -9495,7 +9822,9 @@ class Library final : public app::Concept
                                          : library::platform_name(title->platform);
         // Keep the installed patch version independent of the base version.
         facts.description = title->description.empty() ? tr("Unavailable") : title->description;
-        facts.update_version = tr("Unknown");
+        facts.show_installed_content = shows_installed_content(*title);
+        if (facts.show_installed_content)
+            facts.update_version = tr("Unknown");
         if (title->is_rom())
         {
             const std::size_t slash = title->path.rfind('/');
@@ -9509,7 +9838,7 @@ class Library final : public app::Concept
         {
             facts.id = title->id;
             facts.version = title->version;
-            if (!title->id.empty())
+            if (facts.show_installed_content && !title->id.empty())
             {
                 const orion::Installed installed =
                     orion::read_installed(context_.library.state_dir);
@@ -11856,6 +12185,12 @@ class Library final : public app::Concept
     std::string details_id_; // the title it shows
     std::string details_emulator_;
     std::string hub_mods_id_;
+    std::shared_ptr<CheatRunnerRequest> cheat_runner_request_;
+    std::vector<orion::cheatrunner::Entry> cheat_runner_entries_;
+    bool cheat_runner_list_patches_ = false;
+    std::shared_ptr<CheatRunnerStatus> cheat_runner_status_request_;
+    orion::cheatrunner::ModStatus hub_native_mods_;
+    float cheat_runner_status_due_ = 0.0f;
     std::string hub_cheats_;
     std::string hub_patches_;
     std::string details_psp_disc_;

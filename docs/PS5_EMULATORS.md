@@ -24,7 +24,7 @@ renamed, forked or withdrawn; check the upstream release before installing.
 | PSXS5 | PlayStation 1 | Catalogue | [SynoPiia/PSXS5](https://github.com/SynoPiia/PSXS5) |
 | SwanStationPS5 | PlayStation 1 | Integrated | [darkxex/SwanStationPS5](https://github.com/darkxex/SwanStationPS5) |
 | PSwanStation | PlayStation 1 | Integrated | [RecompStore listing](https://www.recompstore.com/emulators) |
-| PSP5 / PPSSPP | PlayStation Portable | Scanning and emulator handoff | [tsuramatsu1/psp5](https://github.com/tsuramatsu1/psp5) |
+| PSP5 / PPSSPP | PlayStation Portable | Scanning, direct handoff pending | [tsuramatsu1/psp5](https://github.com/tsuramatsu1/psp5) |
 
 ## Nintendo
 
@@ -78,7 +78,7 @@ game folders and direct launch need a separate integration.
 | App | Release title ID | ORION support |
 | --- | --- | --- |
 | Trinity 360 | `PPSA83600` | Discovery in ORION-configured folders |
-| PSP5 | `PPSA99131` | Scanning and opening the emulator |
+| PSP5 | `PPSA99131` | Scanning, direct handoff pending |
 | PS5SX2 | `PPSA99203` | Scanning and launch handoff |
 | SwanStationPS5 | `PPSA98510` | Scanning and launch handoff |
 | PS5SX3 | `PPSA99303` | Discovery in ORION-configured folders |
@@ -277,3 +277,36 @@ title launcher, artwork and metadata paths.
 | Def Jam: Fight for NY | `PPSA92046` | [Upstream installation guide](https://github.com/elripalda/defjam-ps5#installation) |
 | Eternal Darkness | `PPSA99314` | [Upstream title metadata](https://github.com/griches/PS5_EternalDarkness/blob/HEAD/ps5/sce_sys/param.json) |
 | Midnight Club: Los Angeles | `PPSA99779` | [Upstream PS5 instructions](https://github.com/holdmysocks/mcla-recomp) |
+
+## Launch and lifecycle capabilities
+
+A direct handoff passes the selected game to another PS5 process. The
+launch helper can reopen ORION from its saved selection when that process
+closes where the platform permits it. Returning to an emulator's shelf
+does not close its process. The checkpoints for external launches restore
+the title, platform, search, sort and storage filter. They do not preserve
+an in-memory ORION session.
+
+| Engine | Direct handoff implemented | Configuration in ORION | Return path |
+| --- | --- | --- | --- |
+| Native PS4 / PS5 | Selected title through the OS | CheatRunner integration for supported titles | OS closes the game, then helper can restore the checkpoint |
+| PS5SX3 | No verified interface | Per-title YAML | Pending |
+| PS5SX2 | Disc-image launch file | Per-image INI | Helper on process close |
+| PSP5 | No verified direct launch interface | Supported PSP5 preferences and CWCheat settings | Pending |
+| SwanStationPS5 / PSwanStation | Supported disc arguments | Player and library settings | Helper on process close |
+| Porpoise | Supported Wii and GameCube arguments | Player and library settings | Separate app exit after game where supported |
+| Porpoise2 | Detection | Library settings | Pending |
+| Genesis Plus GX PS5 / MegaStation | Supported file arguments | Player and library settings | Helper on process close |
+| XPSemu | Single-file launch note | Player and library settings | Helper on process close |
+| Trinity 360 | Discovery | Game folders | Pending |
+| PS5X360 | Supported game argument | Player and library settings | Helper on process close |
+| EglantinePS5 / Eglantine2PS5 | Forwarder arguments for supported installed builds | Player and library settings | Separate app exit after game where supported |
+| PS5-ECAM | Supported game arguments | Player and library settings | Separate app exit after game where supported |
+| PS5-ECAM2 | Detection | Library settings | Pending |
+| PSFlycast | Detection | Library settings | Pending |
+| RetroArch cores including N64 where installed | Core and game arguments | Existing RetroArch options | Helper on process close |
+
+The current build has no in-process emulator backend. Universal runtime
+navigation, clean engine shutdown and crash recovery remain open. The
+listed handoffs need physical PS5 verification, including whether the
+installed builds suppress their menus and honour Launcher Lock Mode.

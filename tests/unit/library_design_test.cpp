@@ -115,6 +115,21 @@ TEST_F(LibraryDesign, PlatformTabExpandsAndCollapsesThePs5Library)
     EXPECT_TRUE(played(Cue::modal_open));
 }
 
+TEST_F(LibraryDesign, R2OpensCheatRunnerForANativeTitleOnly)
+{
+    auto design = with_fixture(false);
+    send(*design, press(hui::Action::jump_next));
+    EXPECT_FALSE(played(Cue::modal_open));
+    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::jump_next));
+    EXPECT_TRUE(played(Cue::modal_open));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::modal_close));
+    send(*design, press(hui::Action::west));
+    EXPECT_TRUE(played(Cue::modal_open));
+}
+
 TEST_F(LibraryDesign, Ps3SquareEditsTheSelectedProfileOnlyAfterSave)
 {
     const std::string root = ::testing::TempDir() + "orion-ps5sx3-controller";
