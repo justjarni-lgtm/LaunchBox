@@ -230,9 +230,11 @@ launched game's platform and row if the game is still available.
 ### Title options in ORION
 
 Highlight a title and press **Square** to open its per-game controls.
-PS5SX3 uses Game Settings. Other platforms use Game Options, with an
-**Emulator settings** entry for the associated installed emulator. **R3** opens that
-platform's emulator page directly. Suitable cheats and patches that ORION can
+PS5SX2, PS5SX3 and PSP5 use the Game Settings panel where ORION can identify
+the relevant per-game profile. Other platforms open Game Options with an
+**Emulator settings** entry for the associated installed emulator. **Triangle**
+opens Game Options for the highlighted emulator game, and **R3** opens the
+platform's emulator page. Suitable cheats and patches that ORION can
 read show their current state under the preview.
 
 - **PS5SX3:** Square opens a dedicated Game Settings panel. In the PS3
@@ -359,7 +361,7 @@ an in-memory ORION session.
 | Native PS4 / PS5 | Selected title through the OS | CheatRunner integration for supported titles | OS closes the game, then helper can restore the checkpoint |
 | PS5SX3 | No verified standalone interface. An installed compatible RPCS3 core can be a separate direct player | Per-title YAML | Pending for the standalone |
 | PS5SX2 | Disc-image launch file | Per-image INI | Helper on process close |
-| PSP5 | No verified direct launch interface | Supported PSP5 preferences and CWCheat settings | Pending |
+| PSP5 | No verified direct launch interface | Per-disc PPSSPP graphics, frame skipping and audio, plus CWCheat and supported PSP5 preferences | Pending |
 | SwanStationPS5 / PSwanStation | Supported disc arguments | Player and library settings | Helper on process close |
 | Porpoise | Supported Wii and GameCube arguments | Player and library settings | Separate app exit after game where supported |
 | Porpoise2 | Detection | Library settings | Pending |
