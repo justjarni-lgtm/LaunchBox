@@ -821,6 +821,255 @@ constexpr ProfileField kSwanFields[] = {
      "Off|Low|Medium|High|Full"},
 };
 
+// Genesis Plus GX PS5 applies these keys from its per-ROM INI (4565dac).
+constexpr ProfileField kGenesisFields[] = {
+    {Category::graphics,
+     "Scale",
+     "Fit, use integer scaling, or fill the screen.",
+     {},
+     "scale",
+     "0|1|2",
+     "0",
+     {},
+     "Fit|Integer|Stretch"},
+    {Category::graphics,
+     "Aspect ratio",
+     "Shape of the game image.",
+     {},
+     "aspect",
+     "0|1|2|3",
+     "0",
+     {},
+     "TV|Square pixels|4:3|16:9"},
+    {Category::graphics,
+     "NTSC filter",
+     "Simulates different analogue video connections.",
+     {},
+     "ntsc",
+     "0|1|2|3|4",
+     "0",
+     {},
+     "Off|Composite|S-Video|RGB|Monochrome"},
+    {Category::graphics,
+     "Overscan",
+     "Draws the borders emitted by the emulated hardware.",
+     {},
+     "borders",
+     "0|1|2|3",
+     "0",
+     {},
+     "Off|Top and bottom|Left and right|All"},
+    {Category::graphics,
+     "Bilinear smoothing",
+     "Smooths the picture at fractional scales.",
+     {},
+     "smooth",
+     "0|1",
+     "0",
+     {},
+     "Off|On"},
+    {Category::graphics,
+     "Scanlines",
+     "Adds scanlines over the game image.",
+     {},
+     "scanlines",
+     "0|1",
+     "0",
+     {},
+     "Off|On"},
+    {Category::audio,
+     "Volume",
+     "Output level for this game.",
+     {},
+     "volume",
+     "0|10|20|30|40|50|60|70|80|90|100",
+     "100",
+     "%"},
+    {Category::audio,
+     "FM chip",
+     "Chooses the emulated FM synthesis chip.",
+     {},
+     "fm_chip",
+     "0|1|2|3",
+     "0",
+     {},
+     "MAME YM2612|MAME YM3438|Nuked YM2612|Nuked YM3438"},
+    {Category::audio,
+     "Low-pass filter",
+     "Softens high frequencies.",
+     {},
+     "lowpass",
+     "0|1",
+     "0",
+     {},
+     "Off|On"},
+    {Category::system,
+     "Region",
+     "Sets the console region and video standard.",
+     {},
+     "region",
+     "0|1|2|3",
+     "0",
+     {},
+     "Auto|USA (NTSC)|Europe (PAL)|Japan (NTSC)"},
+    {Category::system,
+     "Remove sprite limit",
+     "Draws sprites beyond the original hardware limit.",
+     {},
+     "no_sprite_limit",
+     "0|1",
+     "0",
+     {},
+     "Off|On"},
+    {Category::controller,
+     "Mega Drive pad type",
+     "Selects the emulated controller.",
+     {},
+     "pad_type",
+     "0|1|2",
+     "0",
+     {},
+     "Auto|3 buttons|6 buttons"},
+    {Category::controller,
+     "Multitap",
+     "Selects a multiplayer controller adapter.",
+     {},
+     "multitap",
+     "0|1|2",
+     "0",
+     {},
+     "Off|4 Way Play|Team Player"},
+};
+
+// XPSemu's settings overlay uses integer options. Missing keys follow its global settings
+// (eb2704be).
+constexpr ProfileField kXpsFields[] = {
+    {Category::graphics,
+     "Internal resolution",
+     "Higher scales require more GPU time.",
+     {},
+     "resolution",
+     "@global|1|2|3|4|5|6|7|8|9|10",
+     "@global",
+     "×"},
+    {Category::graphics,
+     "Screen shape",
+     "Auto follows the game and active widescreen patches.",
+     {},
+     "screen_shape",
+     "@global|0|1|2",
+     "@global",
+     {},
+     "Default|Auto|4:3|16:9"},
+    {Category::graphics,
+     "Picture fit",
+     "Stretch fills the screen.",
+     {},
+     "picture_fit",
+     "@global|0|1",
+     "@global",
+     {},
+     "Default|Fit|Stretch"},
+    {Category::graphics,
+     "Upscaling",
+     "Chooses how the game image is enlarged.",
+     {},
+     "smoothing",
+     "@global|0|1|2",
+     "@global",
+     {},
+     "Default|Smooth|Sharp|AMD CAS"},
+    {Category::graphics,
+     "Anti-aliasing",
+     "Higher-quality modes require more GPU time.",
+     {},
+     "anti_aliasing",
+     "@global|0|1|2|3|4",
+     "@global",
+     {},
+     "Default|Off|FXAA|SMAA|SSAA|SSAA + SMAA"},
+    {Category::graphics,
+     "Anisotropic filtering",
+     "Sharpens surfaces viewed at an angle.",
+     {},
+     "anisotropic_filtering",
+     "@global|0|2|4|8|16",
+     "@global",
+     {},
+     "Default|Off|2×|4×|8×|16×"},
+    {Category::graphics,
+     "MSAA",
+     "Samples geometry multiple times. Applies at the next game start.",
+     {},
+     "msaa",
+     "@global|2|4|8",
+     "@global",
+     "×"},
+    {Category::graphics,
+     "CRT filter",
+     "Adds scanlines or a curved CRT effect.",
+     {},
+     "crt_filter",
+     "@global|0|1|2",
+     "@global",
+     {},
+     "Default|Off|Scanlines|CRT"},
+    {Category::performance,
+     "Frame rate cap",
+     "May slow games whose timing follows the frame rate.",
+     {},
+     "fps_cap",
+     "@global|0|30|60|90",
+     "@global",
+     {},
+     "Default|Off|30 FPS|60 FPS|90 FPS"},
+    {Category::performance,
+     "Performance overlay",
+     "Shows frame rate or detailed performance figures.",
+     {},
+     "overlay",
+     "@global|0|1|2",
+     "@global",
+     {},
+     "Default|Off|Frame rate|Full"},
+    {Category::audio,
+     "Volume",
+     "Output level for this game.",
+     {},
+     "volume",
+     "@global|0|1|2|3|4|5|6|7|8|9|10",
+     "@global",
+     {},
+     "Default|0%|10%|20%|30%|40%|50%|60%|70%|80%|90%|100%"},
+    {Category::audio,
+     "Audio DSP",
+     "Enable only when needed for sound. It can slow emulation.",
+     {},
+     "dsp",
+     "@global|0|1",
+     "@global",
+     {},
+     "Default|Off|On"},
+    {Category::controller,
+     "Adaptive triggers",
+     "Sets the force feedback mode for the triggers.",
+     {},
+     "adaptive_triggers",
+     "@global|0|1|2",
+     "@global",
+     {},
+     "Default|Off|Heavy|Trigger"},
+    {Category::controller,
+     "Gyro aim",
+     "Adds motion aiming to the right stick.",
+     {},
+     "gyro_aim",
+     "@global|1|2|3",
+     "@global",
+     {},
+     "Default|Low|Medium|High"},
+};
+
 std::span<const ProfileField> profile_fields(ProfileEngine engine)
 {
     switch (engine)
@@ -833,6 +1082,10 @@ std::span<const ProfileField> profile_fields(ProfileEngine engine)
         return kPorpoiseFields;
     case ProfileEngine::swanstation:
         return kSwanFields;
+    case ProfileEngine::genesis:
+        return kGenesisFields;
+    case ProfileEngine::xpsemu:
+        return kXpsFields;
     case ProfileEngine::ps5sx3:
         return kProfileFields;
     }
@@ -858,6 +1111,13 @@ bool editable_value(const ProfileField &field, std::string_view value)
     const auto options = choices(field.options);
     if (std::find(options.begin(), options.end(), value) != options.end())
         return true;
+    if (field.key == "volume" && field.unit == "%")
+    {
+        int level = 0;
+        const auto parsed = std::from_chars(value.data(), value.data() + value.size(), level);
+        return parsed.ec == std::errc() && parsed.ptr == value.data() + value.size() &&
+               level >= 0 && level <= 100;
+    }
     if (value.empty() ||
         (field.key != "  Resolution Scale:" && field.key != "  Desired Audio Buffer Duration:"))
         return false;
@@ -1372,6 +1632,69 @@ bool GameProfile::open_swanstation(const std::string &user, const std::string &d
                      ProfileEngine::swanstation);
 }
 
+std::string GameProfile::genesis_profile_key(std::string_view system, std::string_view rom)
+{
+    std::string_view folder;
+    if (system == "Sega - Mega Drive - Genesis")
+        folder = "MegaDrive";
+    else if (system == "Sega - Mega-CD - Sega CD")
+        folder = "SegaCD";
+    else if (system == "Sega - Master System - Mark III")
+        folder = "MasterSystem";
+    else if (system == "Sega - Game Gear")
+        folder = "GameGear";
+    else if (system == "Sega - SG-1000")
+        folder = "SG1000";
+    const auto file = rom.substr(rom.rfind('/') + 1);
+    const auto dot = file.rfind('.');
+    const auto stem = file.substr(0, dot);
+    if (folder.empty() || dot == std::string_view::npos || stem.empty() || stem.front() == '.' ||
+        stem.size() > 220 || stem.find_first_of("\\\r\n\t") != std::string_view::npos ||
+        stem.find('\0') != std::string_view::npos)
+        return {};
+    return std::string(folder) + "/" + std::string(stem);
+}
+
+bool GameProfile::open_genesis(const std::string &data, std::string_view system,
+                               const std::string &rom, const std::string &state_dir)
+{
+    *this = GameProfile{};
+    const auto key = genesis_profile_key(system, rom);
+    if (!safe_root(data) || key.empty())
+        return false;
+    engine_ = ProfileEngine::genesis;
+    const auto slash = key.find('/');
+    directory_ = data + "/games/" + key.substr(0, slash);
+    path_ = data + "/games/" + key + ".ini";
+    if (!state_dir.empty())
+        exchange_ = state_dir + "/genplus-config-" + key.substr(0, slash) + "-" +
+                    key.substr(slash + 1) + ".ini";
+    if (!save::read_file(data + "/genplus-ps5.ini", &inherited_, kProfileLimit) ||
+        !load_current(baseline_, custom_))
+        return false;
+    build_settings();
+    return true;
+}
+
+bool GameProfile::open_xpsemu(const std::string &data, const std::string &disc,
+                              const std::string &state_dir)
+{
+    *this = GameProfile{};
+    if (!safe_root(data) || disc.size() != 8 || disc == "00000000" ||
+        disc.find_first_not_of("0123456789ABCDEF") != std::string::npos ||
+        !has_file(data + "/settings.txt"))
+        return false;
+    engine_ = ProfileEngine::xpsemu;
+    directory_ = data + "/game-settings";
+    path_ = directory_ + "/" + disc + ".txt";
+    if (!state_dir.empty())
+        exchange_ = state_dir + "/xpsemu-config-" + disc + ".txt";
+    if (!load_current(baseline_, custom_))
+        return false;
+    build_settings();
+    return true;
+}
+
 std::string GameProfile::display_value(std::size_t row) const
 {
     const auto &entry = settings_[row];
@@ -1594,9 +1917,10 @@ std::string GameProfile::import_values()
 
 std::vector<std::string> GameProfile::copy_sources() const
 {
-    const std::string_view suffix = engine_ == ProfileEngine::ps5sx3 ? ".yml"
-                                    : is_psp5()                      ? "_ppsspp.ini"
-                                                                     : ".ini";
+    const std::string_view suffix = engine_ == ProfileEngine::ps5sx3   ? ".yml"
+                                    : engine_ == ProfileEngine::xpsemu ? ".txt"
+                                    : is_psp5()                        ? "_ppsspp.ini"
+                                                                       : ".ini";
     std::vector<std::string> sources;
     for (const auto &entry : save::list_directory(directory_))
     {
@@ -1681,7 +2005,10 @@ std::string GameProfile::write_profile(const std::string &text)
     bool exists = false;
     if (!load_current(current, exists) || exists != custom_ || current != baseline_)
         return "Settings changed on disk. Reopen this screen to reload them";
-    if (text.size() > kProfileLimit || !save::ensure_directory(directory_))
+    if (text.size() > kProfileLimit ||
+        (engine_ == ProfileEngine::genesis &&
+         !save::ensure_directory(directory_.substr(0, directory_.rfind('/')))) ||
+        !save::ensure_directory(directory_))
         return "Cannot write this profile";
     if (exists && !save::write_atomic(path_ + ".orion.bak", current).empty())
         return "Could not back up the current profile";
@@ -1711,11 +2038,11 @@ std::string GameProfile::save()
             continue;
         auto field = profile_fields(engine_)[i];
         field.options = settings_[i].options;
-        if (card_field(field) && settings_[i].value == "@global")
+        if (settings_[i].value == "@global")
         {
             const auto location = locate_field(next, field);
             if (!location.valid)
-                return "A memory card override is ambiguous";
+                return "An inherited setting is ambiguous";
             if (!location.value.empty())
             {
                 const auto value_at = static_cast<std::size_t>(location.value.data() - next.data());
@@ -1777,6 +2104,8 @@ std::string GameProfile::enable_custom()
         return "A custom profile is already enabled";
     if (dirty())
         return save();
+    if (engine_ == ProfileEngine::genesis || engine_ == ProfileEngine::xpsemu)
+        return write_profile("");
     // Pin the current effective resolution without editing the global file.
     const auto fields = profile_fields(engine_);
     for (std::size_t i = 0; i < settings_.size(); ++i)

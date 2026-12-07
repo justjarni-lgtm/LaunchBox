@@ -883,15 +883,15 @@ bool read_at(std::FILE *in, long long offset, std::size_t size, std::string *out
     return got == size;
 }
 
-// The disc's default.xex, read through XDVDFS, the Xbox's disc file system:
+// Read the boot executable through XDVDFS, the Xbox disc file system:
 // its volume descriptor (sector 32 of the game partition, which starts where
 // the disc's kind puts it) names the root folder, a binary tree of entries.
-std::string xbox_disc_title_id(const std::string &path)
+std::string xbox_disc_boot_header(const std::string &path, std::string_view executable)
 {
     std::FILE *in = std::fopen(path.c_str(), "rb");
     if (in == nullptr)
         return "";
-    std::string id;
+    std::string head;
     // A bare game partition (extracted), XGD3, XGD2, then XGD1.
     for (const long long partition : {0LL, 0x2080000LL, 0xFD90000LL, 0x18300000LL})
     {
@@ -922,13 +922,12 @@ std::string xbox_disc_title_id(const std::string &path)
                 continue;
             const std::size_t length = static_cast<unsigned char>(folder[at + 13]);
             if (at + 14 + length <= folder.size() &&
-                lower(folder.substr(at + 14, length)) == "default.xex")
+                !(static_cast<unsigned char>(folder[at + 12]) & 0x10u) &&
+                lower(folder.substr(at + 14, length)) == executable)
             {
-                std::string head;
                 const std::uint32_t file_size = little32(folder, at + 8);
                 read_at(in, partition + little32(folder, at + 4) * kXboxSector,
                         std::min<std::size_t>(file_size, kXexHead), &head);
-                id = xex_title_id(head);
                 break;
             }
             if (left != 0)
@@ -939,7 +938,7 @@ std::string xbox_disc_title_id(const std::string &path)
         break;
     }
     std::fclose(in);
-    return id;
+    return head;
 }
 
 // "... (Disc 2)" and later: PSwanStation shows a game on several discs once,
@@ -2083,7 +2082,7 @@ std::string xbox360_title_id(const std::string &path)
         return stfs_package(head, &id, &name) ? id : "";
     }
     if (extension_of(path) != "xex")
-        return xbox_disc_title_id(path);
+        return xex_title_id(xbox_disc_boot_header(path, "default.xex"));
     std::string head;
     std::FILE *in = std::fopen(path.c_str(), "rb");
     if (in == nullptr)
@@ -2091,6 +2090,31 @@ std::string xbox360_title_id(const std::string &path)
     read_at(in, 0, kXexHead, &head);
     std::fclose(in);
     return xex_title_id(head);
+}
+
+std::string xbox_title_id(const std::string &path)
+{
+    if (extension_of(path) != "iso")
+        return {};
+    const auto header = xbox_disc_boot_header(path, "default.xbe");
+    if (header.size() < 0x11c || !header.starts_with("XBEH"))
+        return {};
+    const auto base = little32(header, 0x104);
+    const auto header_size = little32(header, 0x108);
+    const auto cert = little32(header, 0x118);
+    if (cert < base)
+        return {};
+    const std::size_t offset = cert - base;
+    const auto available = std::min<std::size_t>(header_size, header.size());
+    if (offset < 0x11c || offset > available || available - offset < 12 ||
+        little32(header, offset) < 12)
+        return {};
+    const auto title = little32(header, offset + 8);
+    if (title == 0)
+        return {};
+    char id[9]{};
+    std::snprintf(id, sizeof(id), "%08X", static_cast<unsigned>(title));
+    return id;
 }
 
 std::string cover_id(const Title &game)

@@ -102,16 +102,9 @@ Gemini API key in `/data/orion/keys.txt` on a line `gemini=YOUR_KEY` enables
 generation from the game name and console. The app labels the result as
 AI-generated and caches it locally. This calls the Gemini API directly.
 
-Put animated WebP or GIF previews named by title or ID in
-`/data/orion/media`. The original `/data/orion/videos` folder is also
-searched. To convert an MP4 on a computer with Python and FFmpeg installed:
-
-```sh
-python3 tools/import-gameplay.py recording.mp4 PPSA90101 media
-```
-
-Upload the converted file from the local `media` folder into ORION's media
-folder on the console. The PS5 app plays the converted preview.
+Put an MP4 named for the game ID (for example, `PPSA90101.mp4`) or its
+displayed title in `/data/orion/media`. See [Gameplay previews](#gameplay-previews)
+for supported files and playback limits.
 
 ## PS5SX2 downloads and memory cards
 
@@ -168,6 +161,31 @@ PPSSPP profile and saved as overrides in
 settings, including other games' files. Triangle opens Game Options, which
 includes the existing CWCheat control when a cheat file is available. PSP5’s
 direct-game interface remains pending.
+
+## Genesis Plus GX PS5 and XPSemu per-game settings
+
+Square opens the shared per-game panel for these standalone emulator builds.
+Changes are applied by the emulator at the next game start.
+
+| Emulator | Profile path and identity | Available settings |
+| --- | --- | --- |
+| Genesis Plus GX PS5 | `/data/genplus/games/<system>/<ROM stem>.ini` | Scaling, aspect ratio, analogue filter, overscan, smoothing, scanlines, volume, FM chip, low-pass filter, region, sprite limit, pad type and multitap |
+| XPSemu | `/data/xpsemu/game-settings/<8-digit Xbox title ID>.txt` | Resolution, shape, fit, upscaling, antialiasing, anisotropic filtering, MSAA, CRT filter, frame cap, performance overlay, volume, DSP, trigger feedback and gyro aim |
+
+Genesis inherits missing keys from `/data/genplus/genplus-ps5.ini`. ORION
+reports a profile conflict if two detected Genesis Plus GX games produce the
+same emulator profile path. For XPSemu, ORION verifies the title ID from
+the XBE certificate in an uncompressed ISO. Compressed disc identities are
+pending. The XPSemu **Emulator default** option removes the override so the
+standalone emulator can use its own settings. Both paths keep unrelated
+profile entries and leave global settings untouched.
+
+The source-backed keys and permitted options are in
+`kGenesisFields` and `kXpsFields` in `src/orion/emulator_game_settings.cpp`.
+See the [Genesis settings implementation](https://github.com/MisterTemaki/genplusgxPS5/blob/4565dac/ps5/frontend/fe_settings.cpp)
+and [XPSemu profile implementation](https://github.com/ZiZc3/XPSemu/blob/eb2704be/ps5/ui/game-profile.cc).
+The host tests cover profile isolation and file writes. Launch-time
+application still needs a physical PS5 test.
 
 ## Native CheatRunner downloads
 
@@ -351,23 +369,22 @@ when the return setting is enabled.
 
 ## Gameplay previews
 
-ORION creates `/data/orion/videos/` at startup. Copy a short animated WebP or
-GIF there using FTP or a file manager. Name it with the game's title ID (for example
-`PPSA90101.webp`) or its displayed title. To use a hosted clip, create a
-matching `.url` text file with one direct HTTPS URL. Local clips take
-priority. ORION loops the clip silently after focus settles, stops it when you move to
-another title, and leaves the cover visible below the preview. Reduced motion
-disables autoplay.
+Copy a local clip into `/data/orion/media` using FTP or a file manager.
+The original `/data/orion/videos` folder is also searched. Name it after the
+displayed title or ID, such as `PPSA90101.mp4`. The PS5 app loops a muted
+excerpt from the first six seconds after the selection settles. Playback
+stops when you change selection. Reduced motion disables autoplay.
 
-For an MP4 or other source, make a short preview with FFmpeg first:
+The PS5 build accepts local H.264, HEVC and MPEG-4 video in MP4 up to 1080p
+and 256 MiB. It decodes on a worker and downsamples previews to a maximum
+of 320 pixels on the longest side and 10 frames per second. Animated GIF
+and WebP still work. The `.url` option accepts an HTTPS address for a
+GIF or WebP. Keep the animated-image input under 8 MiB and its decoded
+frames within 24 MiB. You can convert an oversized recording on your PC.
 
 ```sh
-ffmpeg -i input.mp4 -t 6 -vf 'fps=10,scale=400:-2' -an -c:v libwebp_anim -loop 0 PPSA90101.webp
+python3 tools/import-gameplay.py recording.mp4 PPSA90101 media
 ```
-
-Keep encoded clips under 8 MiB and decoded frames within 24 MiB. This
-import path uses ORION's animated-image decoder. The host renderer can
-verify GIF previews. The PS5 build also has the WebP demuxer.
 
 ## Native recompilations
 
@@ -399,8 +416,8 @@ an in-memory ORION session.
 | SwanStationPS5 / PSwanStation | Supported disc arguments | Per-disc frontend settings in SwanStationPS5, player and library settings in PSwanStation | Helper on process close |
 | Porpoise | Supported Wii and GameCube arguments | Per-disc settings and library settings | Separate app exit after game where supported |
 | Porpoise2 | Detection | Library settings | Pending |
-| Genesis Plus GX PS5 / MegaStation | Supported file arguments | Player and library settings | Helper on process close |
-| XPSemu | Single-file launch note | Player and library settings | Helper on process close |
+| Genesis Plus GX PS5 / MegaStation | Supported file arguments | Per-ROM INI for Genesis Plus GX, player and library settings for MegaStation | Helper on process close |
+| XPSemu | Single-file launch note | Per-title profile for identified ISO games | Helper on process close |
 | Trinity 360 | Discovery | Game folders | Pending |
 | PS5X360 | Supported game argument | Player and library settings | Helper on process close |
 | EglantinePS5 / Eglantine2PS5 | Forwarder arguments for supported installed builds | Player and library settings | Separate app exit after game where supported |

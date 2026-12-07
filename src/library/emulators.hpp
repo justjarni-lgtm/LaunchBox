@@ -252,6 +252,7 @@ std::string game_arguments(const std::string &game);
 // by), from its default.xex: the file itself, or the one on a disc image
 // (read through the disc's file system). Empty when it cannot be read.
 std::string xbox360_title_id(const std::string &path);
+std::string xbox_title_id(const std::string &path);
 // The title ID in the start of an Xbox 360 executable (its XEX2 header's
 // execution info), or empty.
 std::string xex_title_id(std::string_view head);

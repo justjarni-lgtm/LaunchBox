@@ -139,9 +139,9 @@ linked third-party library retain their upstream licenses; applications must
 review those terms before redistribution.
 
 ORION links these ports statically (`PACBREW_PACKAGES=libcurl libwebp
-libwebpdemux libsmb2 libarchive` in the Makefile) to download box art over
-HTTPS, to read WebP pictures (still and moving), to read games off SMB shares
-and to unpack PS5 games from archives:
+libwebpdemux libsmb2 libarchive libavformat libswscale` in the Makefile) to download box art over
+HTTPS, to read WebP pictures (still and moving), to read games off SMB shares,
+to unpack PS5 games from archives, and to decode local MP4 previews:
 
 | Library | Version | License |
 | --- | --- | --- |
@@ -221,3 +221,10 @@ Switch 2 illustrations, adapts the
 [controller art from es-theme-carbon](https://github.com/fabricecaruso/es-theme-carbon/tree/f58038ef7797d87904fea1ca2d8bdf5c52721a0b/art/controllers).
 The theme credits Fabrice Caruso, Eric Hettervik (Rookervik), and Nils
 Bonenberger and distributes the art under CC BY-NC-SA.
+
+The MP4 preview links [FFmpeg](https://ffmpeg.org/) 7.0.1
+(`libavformat`, `libavcodec`, `libavutil`, `libswresample`, `libswscale`),
+built under GPL-3.0-or-later by PacBrew with the GPL-licensed x264 encoder.
+The [PacBrew FFmpeg recipe](https://github.com/ps5-payload-dev/pacbrew-repo/tree/v0.40.2/ffmpeg)
+and [x264 recipe](https://github.com/ps5-payload-dev/pacbrew-repo/tree/v0.40.2/libx264)
+identify the corresponding upstream sources and console build options.

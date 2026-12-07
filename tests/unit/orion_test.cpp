@@ -474,6 +474,56 @@ TEST(OrionSwanStation, SelectsTheActiveProfileAndRejectsStaleDiscIdentity)
     EXPECT_EQ(content, "internal_scale=2\n");
 }
 
+TEST(OrionGenesis, SavesUnderTheEmulatorsRomKeyAndKeepsGlobalSettings)
+{
+    const auto root = fresh_dir("orion-genesis-profiles");
+    const std::string system = "Sega - Mega Drive - Genesis";
+    const std::string global = "scale=1\nvolume=67\nrewind=1\n";
+    ASSERT_TRUE(save::write_atomic(root + "/genplus-ps5.ini", global).empty());
+    EXPECT_EQ(orion::GameProfile::genesis_profile_key(system, "/roms/Orbit (Europe).md"),
+              "MegaDrive/Orbit (Europe)");
+    EXPECT_NE(orion::GameProfile::genesis_profile_key("Sega - Game Gear", "/roms/Orbit.gg"),
+              "MegaDrive/Orbit");
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_genesis(root, system, "/roms/Orbit (Europe).md", root));
+    EXPECT_EQ(profile.display_value(0), "Integer");
+    EXPECT_EQ(profile.display_value(6), "67%");
+    ASSERT_TRUE(profile.change(0, 1));
+    ASSERT_TRUE(profile.save().empty());
+    std::string text;
+    ASSERT_TRUE(save::read_file(root + "/games/MegaDrive/Orbit (Europe).ini", &text));
+    EXPECT_EQ(text, "scale=2\n");
+    ASSERT_TRUE(save::read_file(root + "/genplus-ps5.ini", &text));
+    EXPECT_EQ(text, global);
+    ASSERT_TRUE(profile.open_genesis(root, system, "/roms/Second.md", root));
+    EXPECT_EQ(profile.display_value(0), "Integer");
+}
+
+TEST(OrionXps, RemovesAnOverrideWithoutChangingUnrelatedOptions)
+{
+    const auto root = fresh_dir("orion-xps-profiles");
+    const auto path = root + "/game-settings/4D530001.txt";
+    const std::string global = "scale=2\n";
+    ASSERT_TRUE(save::write_atomic(root + "/settings.txt", global).empty());
+    ASSERT_TRUE(save::ensure_directory(root + "/game-settings"));
+    const std::string previous = "resolution=3\nbutton_mapping=custom\nnew_option=1\n";
+    ASSERT_TRUE(save::write_atomic(path, previous).empty());
+    orion::GameProfile profile;
+    EXPECT_FALSE(profile.open_xpsemu(root, "BADKEY!!", root));
+    ASSERT_TRUE(profile.open_xpsemu(root, "4D530001", root));
+    EXPECT_EQ(profile.display_value(0), "3×");
+    profile.reset_category(orion::GameSettingsCategory::graphics);
+    ASSERT_TRUE(profile.save().empty());
+    std::string text;
+    ASSERT_TRUE(save::read_file(path, &text));
+    EXPECT_EQ(text, "button_mapping=custom\nnew_option=1\n");
+    EXPECT_EQ(profile.display_value(0), "Emulator default");
+    ASSERT_TRUE(save::read_file(path + ".orion.bak", &text));
+    EXPECT_EQ(text, previous);
+    ASSERT_TRUE(save::read_file(root + "/settings.txt", &text));
+    EXPECT_EQ(text, global);
+}
+
 TEST(OrionPs5sx2, CreatesRawCardsAndSavesSelectedPnachGroups)
 {
     const auto root = fresh_dir("orion-ps2-cards-and-groups");

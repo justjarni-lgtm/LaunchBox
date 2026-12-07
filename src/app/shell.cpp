@@ -125,17 +125,15 @@ Shell::~Shell()
     }
 }
 
-bool Shell::stream_frames(PictureLoad &load, const std::string &bytes,
-                          const library::AnimationPlan &plan, const std::string &wanted,
-                          bool bounded)
+bool Shell::stream_frames(PictureLoad &load, const std::string &wanted, bool bounded,
+                          const std::function<bool(library::Image *, int *)> &next)
 {
     // On the console the worker waits while this much is queued: the app's
     // heap is a fixed 128 MiB, and each frame leaves it once uploaded.
     constexpr std::size_t kQueued = 8u << 20;
-    library::AnimationDecoder decoder;
     library::Image frame;
     int delay = 0;
-    if (!decoder.open(bytes, plan.factor) || !decoder.next(&frame, &delay))
+    if (!next(&frame, &delay) || load.cancel.load())
         return false;
     {
         const std::lock_guard<std::mutex> lock(load.mutex);
@@ -150,7 +148,7 @@ bool Shell::stream_frames(PictureLoad &load, const std::string &bytes,
         load.frames.emplace_back(std::move(frame), delay);
     }
     int count = 1;
-    while (count < library::kAnimationFrames && !load.cancel.load() && decoder.next(&frame, &delay))
+    while (count < library::kAnimationFrames && !load.cancel.load() && next(&frame, &delay))
     {
         while (bounded && !load.cancel.load())
         {
@@ -172,9 +170,7 @@ bool Shell::stream_frames(PictureLoad &load, const std::string &bytes,
         const std::lock_guard<std::mutex> lock(load.mutex);
         load.moving_done = true;
     }
-    const std::string note = "backdrop moving: " + std::to_string(plan.width) + "x" +
-                             std::to_string(plan.height) + ", " + std::to_string(count) +
-                             " frames" + (load.cancel.load() ? " (stopped)" : "");
+    const std::string note = "Moving preview: " + std::to_string(count) + " frames";
     sys::art_trace(note.c_str());
     return true;
 }
@@ -206,7 +202,18 @@ void Shell::load_picture(PictureLoad &load, const std::string &path, int version
         library::Image image;
         constexpr std::size_t kClipFileLimit = 8u << 20;
         bool read = false;
-        if (gameplay_clip && path.ends_with(".url"))
+        if (gameplay_clip && path.ends_with(".mp4"))
+        {
+            library::VideoPreviewDecoder video;
+            if (video.open(path, load.cancel) &&
+                stream_frames(load, wanted, bounded, [&](library::Image *frame, int *delay)
+                              { return video.next(frame, delay); }))
+            {
+                load.busy = false;
+                return;
+            }
+        }
+        else if (gameplay_clip && path.ends_with(".url"))
         {
             std::string url;
             if (save::read_file(path, &url, 2048))
@@ -225,10 +232,13 @@ void Shell::load_picture(PictureLoad &load, const std::string &path, int version
         library::AnimationPlan plan;
         // One that cannot fit the caps (library/animation.hpp) shows its
         // first frame, still; ORION's picture browser refuses those anyway.
+        library::AnimationDecoder decoder;
         if (read && may_move && library::probe_animation(bytes, &info) &&
             library::plan_animation(info, &plan) == library::AnimationRefusal::none &&
             (!gameplay_clip || (plan.bytes <= (24u << 20) && !load.cancel.load())) &&
-            stream_frames(load, bytes, plan, wanted, bounded))
+            decoder.open(bytes, plan.factor) &&
+            stream_frames(load, wanted, bounded, [&](library::Image *frame, int *delay)
+                          { return decoder.next(frame, delay); }))
         {
             load.busy = false;
             return;

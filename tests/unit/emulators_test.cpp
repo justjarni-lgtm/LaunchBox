@@ -740,6 +740,29 @@ std::string xbox_disc(std::uint32_t title_id)
     return disc;
 }
 
+TEST(Emulators, ReadsOriginalXboxTitleFromIsoBootCertificate)
+{
+    const auto path = std::filesystem::temp_directory_path() / "hui-original-xbox-test.iso";
+    constexpr int exe = 34 * 2048;
+    std::string disc = xbox_disc(1);
+    disc.resize(exe + 0x200);
+    disc.replace(33 * 2048 + 32 + 14, 11, "DEFAULT.XBE");
+    put_little(disc, 33 * 2048 + 32 + 8, 0x200, 4);
+    disc.replace(exe, 4, "XBEH");
+    put_little(disc, exe + 0x104, 0x10000, 4);
+    put_little(disc, exe + 0x108, 0x200, 4);
+    put_little(disc, exe + 0x118, 0x10180, 4);
+    put_little(disc, exe + 0x180, 0x80, 4);
+    put_little(disc, exe + 0x188, 0x4D530001, 4);
+    write_file(path, disc);
+    EXPECT_EQ(library::xbox_title_id(path.string()), "4D530001");
+    EXPECT_TRUE(library::xbox360_title_id(path.string()).empty());
+    put_little(disc, exe + 0x118, 0x10004, 4);
+    write_file(path, disc);
+    EXPECT_TRUE(library::xbox_title_id(path.string()).empty());
+    std::filesystem::remove(path);
+}
+
 TEST(Emulators, FindsPorpoiseAndPs5sx2AndTheirGames)
 {
     namespace fs = std::filesystem;

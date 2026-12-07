@@ -74,7 +74,9 @@ enum class ProfileEngine
     ps5sx2,
     psp5,
     porpoise,
-    swanstation
+    swanstation,
+    genesis,
+    xpsemu
 };
 
 // Stages changes to one installed title. An empty string returned by an action means success.
@@ -89,6 +91,11 @@ class GameProfile
                        const std::string &state_dir);
     bool open_swanstation(const std::string &user, const std::string &disc,
                           const std::string &state_dir);
+    bool open_genesis(const std::string &data, std::string_view system, const std::string &rom,
+                      const std::string &state_dir);
+    static std::string genesis_profile_key(std::string_view system, std::string_view rom);
+    bool open_xpsemu(const std::string &data, const std::string &disc,
+                     const std::string &state_dir);
     static std::string porpoise_data(const std::string &data, const std::string &app);
     static std::string swanstation_user(const std::string &data);
     static std::string swanstation_disc(const std::string &data, const std::string &game,

@@ -138,7 +138,7 @@ inline Result download_codes(const std::string &root, const std::string &serial,
     }
     if (installed)
         return {true, std::to_string(installed) +
-                          " PNACH file(s) installed. Select named codes in PS5SX2." +
+                          " PNACH file(s) installed. Select a file here to enable named codes." +
                           (failure.empty() ? "" : " One source failed: " + failure)};
     if (!failure.empty())
         return {false, failure};

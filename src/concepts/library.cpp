@@ -742,6 +742,7 @@ class Library final : public app::Concept
         }
         else if (!sys::on_console())
             settings_.set_key_page("http://192.168.1.20:" + std::to_string(orion::kKeyPagePort));
+        index_titles();
         rebuild_tabs(start);
         restyle();
         rebuild();
@@ -945,6 +946,7 @@ class Library final : public app::Concept
         if (context_.library.generation != generation_)
         {
             generation_ = context_.library.generation;
+            index_titles();
             if (std::exchange(scan_asked_, false))
                 emulators_scanned(feedback);
             else
@@ -1619,7 +1621,7 @@ class Library final : public app::Concept
                     if (stem->empty() || *stem == "." || *stem == ".." ||
                         stem->find_first_of("/\\\r\n") != std::string::npos)
                         continue;
-                    for (const char *ext : {".webp", ".gif", ".url"})
+                    for (const char *ext : {".mp4", ".webp", ".gif", ".url"})
                     {
                         if (remote != (std::string_view(ext) == ".url"))
                             continue;
@@ -1642,7 +1644,13 @@ class Library final : public app::Concept
                                      : std::string();
         hub_counts_.fill(0);
         hub_rows_.clear();
-        std::vector<const Title *> matches;
+        struct Match
+        {
+            const Title *title;
+            std::string name;
+            std::int64_t last;
+        };
+        std::vector<Match> matches;
         const std::string needle = folded(query_);
         for (const Title &title : titles())
         {
@@ -1658,22 +1666,25 @@ class Library final : public app::Concept
                             : hub_mode_ == kHubFavourites ? local_game && favourite_of(title.id)
                             : hub_mode_ == kHubRecent     ? local_game && played(title).sessions > 0
                                                           : false;
-            if (in && (hub_storage_ == 0 || hub_storage_ == hub_storage_of(title)) &&
-                (needle.empty() || folded(title.name).find(needle) != std::string::npos ||
-                 folded(title.id).find(needle) != std::string::npos))
-                matches.push_back(&title);
+            if (!in || (hub_storage_ != 0 && hub_storage_ != hub_storage_of(title)))
+                continue;
+            auto name = folded(title.name);
+            if (needle.empty() || name.find(needle) != std::string::npos ||
+                folded(title.id).find(needle) != std::string::npos)
+                matches.push_back(
+                    {&title, std::move(name), hub_mode_ == kHubRecent ? played(title).last : 0});
         }
         std::stable_sort(matches.begin(), matches.end(),
-                         [this](const Title *a, const Title *b)
+                         [this](const Match &a, const Match &b)
                          {
-                             if (hub_mode_ == kHubRecent && played(*a).last != played(*b).last)
-                                 return played(*a).last > played(*b).last;
-                             return hub_reverse_ ? folded(b->name) < folded(a->name)
-                                                 : folded(a->name) < folded(b->name);
+                             if (a.last != b.last)
+                                 return a.last > b.last;
+                             return hub_reverse_ ? b.name < a.name : a.name < b.name;
                          });
         hub_row_ = 0;
-        for (const Title *title : matches)
+        for (const Match &match : matches)
         {
+            const Title *title = match.title;
             if (title->id == keep)
                 hub_row_ = static_cast<int>(hub_rows_.size());
             hub_rows_.push_back(title->id);
@@ -1955,14 +1966,31 @@ class Library final : public app::Concept
         {SettingsCategory::controller, "Controller"},
         {SettingsCategory::advanced, "Advanced Settings"}};
 
+    static constexpr GameSettingsSection kGenesisSettingsSections[] = {
+        {SettingsCategory::graphics, "Graphics"},
+        {SettingsCategory::audio, "Audio"},
+        {SettingsCategory::controller, "Controller"},
+        {SettingsCategory::system, "System"},
+        {SettingsCategory::advanced, "Advanced Settings"}};
+
+    static constexpr GameSettingsSection kXpsSettingsSections[] = {
+        {SettingsCategory::graphics, "Graphics"},
+        {SettingsCategory::performance, "Performance"},
+        {SettingsCategory::audio, "Audio"},
+        {SettingsCategory::controller, "Controller"},
+        {SettingsCategory::advanced, "Advanced Settings"}};
+
+    static bool supports_game_profile(std::string_view key)
+    {
+        return key == "ps5sx2" || key == "ps5sx3" || key == "psp5" || key == "porpoise" ||
+               key == "swanstationps5" || key == "genesisplusgx" || key == "xpsemu";
+    }
+
     bool has_platform_game_settings() const
     {
         const auto *title = hub_title();
         const auto *app = title ? game_emulator(*title) : nullptr;
-        if (app == nullptr)
-            return false;
-        return app->key == "ps5sx2" || app->key == "ps5sx3" || app->key == "psp5" ||
-               app->key == "porpoise" || app->key == "swanstationps5";
+        return app != nullptr && supports_game_profile(app->key);
     }
 
     std::span<const GameSettingsSection> game_settings_sections() const
@@ -1973,6 +2001,10 @@ class Library final : public app::Concept
             return kPorpoiseSettingsSections;
         if (game_profile_.engine() == orion::ProfileEngine::swanstation)
             return kSwanSettingsSections;
+        if (game_profile_.engine() == orion::ProfileEngine::genesis)
+            return kGenesisSettingsSections;
+        if (game_profile_.engine() == orion::ProfileEngine::xpsemu)
+            return kXpsSettingsSections;
         return game_profile_.is_ps5sx2()
                    ? std::span<const GameSettingsSection>(kPs2SettingsSections)
                    : std::span<const GameSettingsSection>(kPs3SettingsSections);
@@ -1988,18 +2020,43 @@ class Library final : public app::Concept
     bool open_game_settings(const Title &title, app::Feedback &feedback)
     {
         const auto *app = game_emulator(title);
-        if (app == nullptr || (app->key != "ps5sx3" && app->key != "ps5sx2" && app->key != "psp5" &&
-                               app->key != "porpoise" && app->key != "swanstationps5"))
+        if (app == nullptr || !supports_game_profile(app->key))
             return false;
         const bool ps2 = app->key == "ps5sx2";
         const bool psp = app->key == "psp5";
         const bool porpoise = app->key == "porpoise";
         const bool swan = app->key == "swanstationps5";
+        const bool genesis = app->key == "genesisplusgx";
+        const bool xps = app->key == "xpsemu";
         constexpr const char *swan_data = "/data/SwanStationPS5";
         const auto disc =
             psp    ? library::psp5_disc_id(title.path)
             : swan ? orion::GameProfile::swanstation_disc(swan_data, title.path, title.rom)
+            : xps  ? library::xbox_title_id(title.path)
                    : title.serial;
+        if (xps && disc.empty())
+        {
+            show_note(false, "XPSemu settings need the Xbox title ID from a readable ISO.");
+            feedback.play(audio::Cue::error);
+            return true;
+        }
+        if (genesis)
+        {
+            const auto key = orion::GameProfile::genesis_profile_key(title.system, title.path);
+            if (!key.empty() && std::any_of(titles().begin(), titles().end(),
+                                            [&](const Title &other)
+                                            {
+                                                return other.id != title.id &&
+                                                       other.launcher == title.launcher &&
+                                                       orion::GameProfile::genesis_profile_key(
+                                                           other.system, other.path) == key;
+                                            }))
+            {
+                show_note(false, "Two ROMs have the same Genesis Plus GX profile name.");
+                feedback.play(audio::Cue::error);
+                return true;
+            }
+        }
         if ((psp || porpoise || swan) && disc.empty())
         {
             show_note(
@@ -2036,7 +2093,10 @@ class Library final : public app::Concept
                              context_.library.state_dir)
             : swan ? game_profile_.open_swanstation(orion::GameProfile::swanstation_user(swan_data),
                                                     disc, context_.library.state_dir)
-                   : game_profile_.open(app->root, title.serial, context_.library.state_dir);
+            : genesis ? game_profile_.open_genesis("/data/genplus", title.system, title.path,
+                                                   context_.library.state_dir)
+            : xps     ? game_profile_.open_xpsemu("/data/xpsemu", disc, context_.library.state_dir)
+                      : game_profile_.open(app->root, title.serial, context_.library.state_dir);
         if (!loaded)
         {
             show_note(false, "Could not read this game's emulator configuration");
@@ -2052,7 +2112,7 @@ class Library final : public app::Concept
         game_profile_emulator_version_ = emulator_title ? emulator_title->version : "";
         game_profile_crc_ = ps2 ? orion::GameProfile::ps5sx2_cached_crc(ps2_data, serial) : "";
         game_profile_content_.clear();
-        game_profile_category_ = psp || porpoise || swan ? 0 : 1;
+        game_profile_category_ = ps2 || app->key == "ps5sx3" ? 1 : 0;
         game_profile_row_ = 0;
         game_profile_edit_ = true;
         game_profile_confirm_ = false;
@@ -2405,14 +2465,10 @@ class Library final : public app::Concept
         const float title_x = image != 0 ? 313.0f : 185.0f;
         const auto name = fonts.display.font->fit(title->name, 42, 1330);
         ui::text(list, fonts.display, name.c_str(), title_x, 120, 42, ink);
-        const auto engine = game_profile_.engine();
-        std::string subtitle = engine == orion::ProfileEngine::ps5sx2 ? "PS2  /  PS5SX2"
-                               : engine == orion::ProfileEngine::psp5 ? "PSP  /  PSP5"
-                               : engine == orion::ProfileEngine::swanstation
-                                   ? "PS1  /  SwanStationPS5"
-                               : engine == orion::ProfileEngine::porpoise
-                                   ? library::short_system_name(title->system) + "  /  Porpoise"
-                                   : "PS3  /  PS5SX3";
+        const auto *app = game_emulator(*title);
+        std::string subtitle = library::short_system_name(title->system);
+        if (app != nullptr)
+            subtitle += "  /  " + app->name;
         const auto &serial = game_profile_serial_.empty() ? title->serial : game_profile_serial_;
         if (!serial.empty())
             subtitle += "  /  " + serial;
@@ -2587,7 +2643,7 @@ class Library final : public app::Concept
                 const auto get = [&](const std::string &path)
                 {
                     std::string body, error;
-                    if (!sys::http_get(base + path, 128u << 10, &body, &error))
+                    if (!sys::http_get(base + path, 512u << 10, &body, &error))
                         body.clear();
                     return body;
                 };
@@ -2605,17 +2661,17 @@ class Library final : public app::Concept
                         "Start CheatRunner on this PS5 with port 9999, then try R2 again.";
                 else if (!download.empty())
                 {
-                    if (runner::download_started(post(download, "")))
+                    const auto source_start = download.find("source=") + 7;
+                    const auto source = download.substr(
+                        source_start, download.find('&', source_start) - source_start);
+                    const bool started = runner::download_started(post(download, ""));
+                    auto progress = runner::read_download(get("/api/cheats/repo/download/status"));
+                    if (started || (progress.source == source && progress.state == "running"))
                     {
                         request->downloading.store(true);
-                        const auto source =
-                            download.substr(download.find("source=") + 7,
-                                            download.find('&') - download.find("source=") - 7);
                         int missed = 0;
                         for (;;)
                         {
-                            const auto progress =
-                                runner::read_download(get("/api/cheats/repo/download/status"));
                             if (progress.source == source && progress.state == "running")
                             {
                                 missed = 0;
@@ -2668,12 +2724,16 @@ class Library final : public app::Concept
                                 break;
                             }
                             std::this_thread::sleep_for(std::chrono::seconds(2));
+                            progress =
+                                runner::read_download(get("/api/cheats/repo/download/status"));
                         }
                         request->downloading.store(false);
                     }
                     else
-                        request->error =
-                            "Could not start the collection download. Check Download Progress.";
+                        request->error = progress.state == "running"
+                                             ? "CheatRunner is downloading another collection."
+                                             : "Could not start the collection download. Check "
+                                               "Download Progress.";
                 }
                 else if (tag == kItemCheatRunnerSources)
                     request->message =
@@ -10140,10 +10200,22 @@ class Library final : public app::Concept
         return at == plays_.end() ? kNever : at->second;
     }
 
+    void index_titles()
+    {
+        title_index_.clear();
+        title_index_.reserve(titles().size());
+        for (std::size_t i = 0; i < titles().size(); ++i)
+            title_index_.try_emplace(titles()[i].id, i);
+    }
+
     const Title *find_title(const std::string &id) const
     {
         if (id.empty())
             return nullptr;
+        const auto index = title_index_.find(id);
+        if (index != title_index_.end() && index->second < titles().size() &&
+            titles()[index->second].id == id)
+            return &titles()[index->second];
         for (const Title &title : titles())
         {
             if (title.id == id)
@@ -12484,6 +12556,7 @@ class Library final : public app::Concept
     orion::PlayLog plays_;
     // Titles' sizes: the system's (orion/sizes.hpp), and single files' own,
     // looked at once each (size_of).
+    std::unordered_map<std::string, std::size_t> title_index_;
     std::unordered_map<std::string, std::uint64_t> sizes_;
     std::unordered_map<std::string, std::uint64_t> file_bytes_;
     std::string sized_id_; // the focused title focused_bytes_ is for
