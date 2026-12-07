@@ -44,7 +44,13 @@ enum class GameSettingsCategory
     cheats,
     patches,
     saves,
-    advanced
+    advanced,
+    rendering,
+    display,
+    speedhacks,
+    game_fixes,
+    memory_cards,
+    textures
 };
 
 struct GameSetting
@@ -58,13 +64,23 @@ struct GameSetting
     std::string_view options;
     bool locked;
     std::string_view unit;
+    std::string_view labels;
 };
 
 // Stages changes to one installed title. An empty string returned by an action means success.
-class Ps5sx3Profile
+class GameProfile
 {
   public:
     bool open(const std::string &root, const std::string &serial, const std::string &state_dir);
+    bool open_ps5sx2(const std::string &data, const std::string &game,
+                     const std::string &state_dir);
+    bool is_ps5sx2() const
+    {
+        return ps2_;
+    }
+    static std::string ps5sx2_stem(const std::string &game);
+    static std::string ps5sx2_cached_crc(const std::string &data, const std::string &serial);
+    std::string display_value(std::size_t row) const;
     const std::vector<GameSetting> &settings() const
     {
         return settings_;
@@ -78,6 +94,7 @@ class Ps5sx3Profile
     }
     void apply_recommended();
     void reset_defaults();
+    void reset_category(GameSettingsCategory category);
     std::string import_values();
     std::string export_config() const;
     std::string backup() const;
@@ -92,7 +109,11 @@ class Ps5sx3Profile
     std::string write_profile(const std::string &text);
     std::string directory_, path_, wiki_, exchange_, baseline_, recommended_;
     bool custom_ = false;
+    bool ps2_ = false;
+    std::string inherited_;
     std::vector<GameSetting> settings_;
 };
+
+using Ps5sx3Profile = GameProfile;
 
 } // namespace hui::orion

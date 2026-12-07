@@ -1568,16 +1568,16 @@ class Library final : public app::Concept
                 open_settings(feedback);
             return;
         }
-        const bool ps3_library = hub_mode_ >= 0 && hub_mode_ < kHubSearch &&
-                                 std::string_view(kHubTiles[hub_mode_].logo) == "ps3";
-        if (ps3_library && input.is_pressed(Action::north))
+        const bool settings_library = has_platform_game_settings();
+        if (settings_library && input.is_pressed(Action::north))
         {
             if (hub_pane_ != HubPane::platforms)
                 if (const Title *title = hub_title())
                     open_hub_more(*title, feedback);
             return;
         }
-        if (input.is_pressed(Action::north) || (ps3_library && input.is_pressed(Action::jump_prev)))
+        if (input.is_pressed(Action::north) ||
+            (settings_library && input.is_pressed(Action::jump_prev)))
         {
             if (hub_mode_ == -1)
                 open_hub(kHubSearch, feedback);
@@ -1752,9 +1752,58 @@ class Library final : public app::Concept
         }
     }
 
-    static constexpr const char *kGameSettingsCategories[] = {
-        "CPU",     "Graphics", "Audio",        "Performance",     "Controller",       "System",
-        "Network", "Cheats",   "Game Patches", "Save Management", "Advanced Settings"};
+    using SettingsCategory = orion::GameSettingsCategory;
+    struct GameSettingsSection
+    {
+        SettingsCategory category;
+        const char *name;
+    };
+
+    static constexpr GameSettingsSection kPs3SettingsSections[] = {
+        {SettingsCategory::cpu, "CPU"},
+        {SettingsCategory::graphics, "Graphics"},
+        {SettingsCategory::audio, "Audio"},
+        {SettingsCategory::performance, "Performance"},
+        {SettingsCategory::controller, "Controller"},
+        {SettingsCategory::system, "System"},
+        {SettingsCategory::network, "Network"},
+        {SettingsCategory::cheats, "Cheats"},
+        {SettingsCategory::patches, "Game Patches"},
+        {SettingsCategory::saves, "Save Management"},
+        {SettingsCategory::advanced, "Advanced Settings"}};
+
+    static constexpr GameSettingsSection kPs2SettingsSections[] = {
+        {SettingsCategory::cpu, "CPU and Emulation"},
+        {SettingsCategory::graphics, "Graphics"},
+        {SettingsCategory::rendering, "Rendering"},
+        {SettingsCategory::display, "Display"},
+        {SettingsCategory::performance, "Performance"},
+        {SettingsCategory::speedhacks, "Speedhacks"},
+        {SettingsCategory::game_fixes, "Game Fixes"},
+        {SettingsCategory::audio, "Audio"},
+        {SettingsCategory::controller, "Controller"},
+        {SettingsCategory::system, "BIOS and System"},
+        {SettingsCategory::memory_cards, "Memory Cards"},
+        {SettingsCategory::cheats, "Cheats"},
+        {SettingsCategory::patches, "Game Patches"},
+        {SettingsCategory::textures, "Texture Replacement"},
+        {SettingsCategory::saves, "Save Management"},
+        {SettingsCategory::advanced, "Advanced Settings"}};
+
+    bool has_platform_game_settings() const
+    {
+        if (hub_mode_ < 0 || hub_mode_ >= kHubSearch)
+            return false;
+        const std::string_view logo(kHubTiles[hub_mode_].logo);
+        return logo == "ps2" || logo == "ps3";
+    }
+
+    std::span<const GameSettingsSection> game_settings_sections() const
+    {
+        return game_profile_.is_ps5sx2()
+                   ? std::span<const GameSettingsSection>(kPs2SettingsSections)
+                   : std::span<const GameSettingsSection>(kPs3SettingsSections);
+    }
 
     static constexpr const char *kProfileActions[] = {
         "Apply Recommended Settings", "Use Emulator Defaults",      "Reset Known Defaults",
@@ -1764,16 +1813,42 @@ class Library final : public app::Concept
     bool open_game_settings(const Title &title, app::Feedback &feedback)
     {
         const auto *app = game_emulator(title);
-        if (app == nullptr || app->key != "ps5sx3")
+        if (app == nullptr || (app->key != "ps5sx3" && app->key != "ps5sx2"))
             return false;
-        if (!game_profile_.open(app->root, title.serial, context_.library.state_dir))
+        const bool ps2 = app->key == "ps5sx2";
+        constexpr const char *ps2_data = "/data/PCSX2";
+        if (ps2)
         {
-            show_note(false, "Could not read this PS5SX3 title's configuration");
+            const auto stem = orion::GameProfile::ps5sx2_stem(title.path);
+            const bool shared =
+                !stem.empty() &&
+                std::any_of(titles().begin(), titles().end(),
+                            [&](const Title &other)
+                            {
+                                return other.id != title.id && other.system == title.system &&
+                                       orion::GameProfile::ps5sx2_stem(other.path) == stem;
+                            });
+            if (shared)
+            {
+                show_note(false, "Two PS2 images share the same filename stem. PS5SX2 would use "
+                                 "one profile for both.");
+                feedback.play(audio::Cue::error);
+                return true;
+            }
+        }
+        const bool loaded =
+            ps2 ? game_profile_.open_ps5sx2(ps2_data, title.path, context_.library.state_dir)
+                : game_profile_.open(app->root, title.serial, context_.library.state_dir);
+        if (!loaded)
+        {
+            show_note(false, "Could not read this game's emulator configuration");
             feedback.play(audio::Cue::error);
             return true;
         }
         game_profile_id_ = title.id;
-        game_profile_category_ = static_cast<int>(orion::GameSettingsCategory::graphics);
+        game_profile_crc_ =
+            ps2 ? orion::GameProfile::ps5sx2_cached_crc(ps2_data, title.serial) : "";
+        game_profile_category_ = 1;
         game_profile_row_ = 0;
         game_profile_edit_ = true;
         game_profile_confirm_ = false;
@@ -1788,14 +1863,15 @@ class Library final : public app::Concept
         std::vector<std::size_t> rows;
         const auto &settings = game_profile_.settings();
         for (std::size_t i = 0; i < settings.size(); ++i)
-            if (static_cast<int>(settings[i].category) == game_profile_category_)
+            if (settings[i].category == game_settings_sections()[game_profile_category_].category)
                 rows.push_back(i);
         return rows;
     }
 
     bool game_settings_profile_actions() const
     {
-        return game_profile_category_ == static_cast<int>(orion::GameSettingsCategory::advanced);
+        return game_settings_sections()[game_profile_category_].category ==
+               SettingsCategory::advanced;
     }
 
     void update_game_settings(const InputFrame &input, float dt, app::Feedback &feedback)
@@ -1815,6 +1891,13 @@ class Library final : public app::Concept
             }
             return;
         }
+        if (!game_settings_profile_actions() && input.is_pressed(Action::north))
+        {
+            game_profile_.reset_category(game_settings_sections()[game_profile_category_].category);
+            game_profile_message_ =
+                "Known category defaults staged. Select Save Game Settings to apply them.";
+            return;
+        }
         const auto rows = game_settings_rows();
         const bool actions = game_settings_profile_actions();
         const int last =
@@ -1830,7 +1913,7 @@ class Library final : public app::Concept
                 focus = std::clamp(focus + vertical, 0,
                                    game_profile_edit_
                                        ? last
-                                       : static_cast<int>(std::size(kGameSettingsCategories)) - 1);
+                                       : static_cast<int>(game_settings_sections().size()) - 1);
                 if (!game_profile_edit_)
                     game_profile_row_ = 0;
             }
@@ -1855,7 +1938,7 @@ class Library final : public app::Concept
             const bool saved = game_profile_message_.empty();
             if (saved)
                 game_profile_message_ =
-                    "Saved. Changes apply the next time PS5SX3 starts this game.";
+                    "Saved. Changes apply the next time the emulator starts this game.";
             feedback.play(saved ? audio::Cue::saved : audio::Cue::error);
             return;
         }
@@ -1889,7 +1972,7 @@ class Library final : public app::Concept
             break;
         case 1:
             game_profile_message_ = game_profile_.use_emulator_defaults();
-            success = "Custom profile disabled. PS5SX3 will use its recommendations and defaults.";
+            success = "Custom profile disabled. The emulator will use its inherited settings.";
             break;
         case 2:
             game_profile_.reset_defaults();
@@ -1940,7 +2023,11 @@ class Library final : public app::Concept
         const float title_x = image != 0 ? 313.0f : 185.0f;
         const auto name = fonts.display.font->fit(title->name, 42, 1330);
         ui::text(list, fonts.display, name.c_str(), title_x, 120, 42, ink);
-        const std::string subtitle = "PS3  /  PS5SX3  /  " + title->serial;
+        std::string subtitle = game_profile_.is_ps5sx2() ? "PS2  /  PS5SX2" : "PS3  /  PS5SX3";
+        if (!title->serial.empty())
+            subtitle += "  /  " + title->serial;
+        if (!game_profile_crc_.empty())
+            subtitle += "  /  Last detected CRC " + game_profile_crc_;
         ui::text(list, fonts.regular, subtitle.c_str(), title_x, 157, 22, muted);
         ui::text(list, fonts.semibold, "Game Settings", title_x, 190, 24, violet);
         ui::text(list, fonts.regular,
@@ -1948,13 +2035,15 @@ class Library final : public app::Concept
                  muted, gfx::Align::right);
         list.rounded_rect({185, 214, 1550, 1}, 0, violet.with_alpha(0.4f));
 
-        for (int i = 0; i < static_cast<int>(std::size(kGameSettingsCategories)); ++i)
+        const auto sections = game_settings_sections();
+        const float step = game_profile_.is_ps5sx2() ? 36.0f : 55.0f;
+        for (int i = 0; i < static_cast<int>(sections.size()); ++i)
         {
-            const Rect rect{185, 247.0f + i * 55.0f, 390, 46};
+            const Rect rect{185, 247.0f + i * step, 390, step - 6};
             const bool selected = i == game_profile_category_;
             if (selected || !game_profile_edit_)
                 hub_panel(list, rect, selected && !game_profile_edit_, violet);
-            ui::text(list, fonts.semibold, kGameSettingsCategories[i], 205, rect.y + 30, 23,
+            ui::text(list, fonts.semibold, sections[i].name, 205, rect.y + rect.h * 0.71f, 22,
                      selected ? ink : muted);
         }
 
@@ -1962,36 +2051,34 @@ class Library final : public app::Concept
         const bool actions = game_settings_profile_actions();
         const int count =
             actions ? static_cast<int>(std::size(kProfileActions)) : static_cast<int>(rows.size());
-        ui::text(list, fonts.display, kGameSettingsCategories[game_profile_category_], 614, 280, 33,
-                 ink);
-        for (int i = 0; i < count; ++i)
+        ui::text(list, fonts.display, sections[game_profile_category_].name, 614, 280, 33, ink);
+        constexpr int visible = 8;
+        const int first =
+            std::clamp(game_profile_row_ - visible + 1, 0, std::max(0, count - visible));
+        for (int i = first; i < std::min(count, first + visible); ++i)
         {
-            const Rect rect{610, 310.0f + i * 56.0f, 1110, 48};
+            const Rect rect{610, 310.0f + (i - first) * 52.0f, 1110, 45};
             hub_panel(list, rect, game_profile_edit_ && game_profile_row_ == i, violet);
             const auto *option = actions ? nullptr : &game_profile_.settings()[rows[i]];
             ui::text(list, fonts.semibold, option ? option->label : kProfileActions[i], 630,
                      rect.y + 31, 23, ink);
             if (option)
             {
-                const std::string value = option->value.empty()     ? "Inherited"
-                                          : option->value == "true" ? "Enabled"
-                                          : option->value == "false"
-                                              ? "Disabled"
-                                              : option->value + std::string(option->unit);
+                const auto value = game_profile_.display_value(rows[i]);
                 ui::text(list, fonts.regular, value.c_str(), 1698, rect.y + 31, 23,
                          option->locked ? muted : ink, gfx::Align::right);
             }
         }
         if (count == 0)
-            ui::text(list, fonts.regular, "No verified PS5SX3 per-game controls in this category",
-                     630, 356, 23, muted);
+            ui::text(list, fonts.regular, "No verified per-game controls in this category", 630,
+                     356, 23, muted);
         if (!actions && game_profile_edit_ && game_profile_row_ < count)
         {
             const auto &option = game_profile_.settings()[rows[game_profile_row_]];
             ui::paragraph(list, fonts.regular,
                           option.locked ? "This configuration entry cannot be edited safely."
                                         : option.description,
-                          630, 334.0f + count * 56.0f, 23, 1050, 27, muted, 2);
+                          630, 334.0f + std::min(visible, count) * 52.0f, 23, 1050, 27, muted, 2);
         }
         const Rect save{610, 806, 1110, 64};
         hub_panel(list, save, game_profile_edit_ && game_profile_row_ == count, violet);
@@ -2004,9 +2091,12 @@ class Library final : public app::Concept
                 : game_profile_message_;
         ui::paragraph(list, fonts.regular, status, 630, 911, 22, 1050, 26, muted, 2);
         const ui::Hint hints[] = {
+            {ui::Button::triangle, "Reset category"},
             {context_.settings.swap_confirm ? ui::Button::circle : ui::Button::cross, "Select"},
             {context_.settings.swap_confirm ? ui::Button::cross : ui::Button::circle, "Back"}};
-        ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, std::size(hints), 1715, true,
+        const bool advanced = game_settings_profile_actions();
+        ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints + (advanced ? 1 : 0),
+                       std::size(hints) - (advanced ? 1 : 0), 1715, true,
                        {.size = 29, .text_size = 22, .cy = 982});
         list.pop_opacity();
     }
@@ -2540,12 +2630,11 @@ class Library final : public app::Concept
                                 ? (hub_platform_ == hub_mode_ ? "Collapse" : "Open")
                             : results ? "Details"
                                       : "Play";
-        const bool ps3 =
-            hub_mode_ < kHubSearch && std::string_view(kHubTiles[hub_mode_].logo) == "ps3";
+        const bool per_game = has_platform_game_settings();
         const ui::Hint hints[] = {{confirm, enter},
                                   {back, "Back"},
-                                  {ui::Button::triangle, ps3 ? "Game Options" : "Search"},
-                                  {ui::Button::square, ps3 ? "Game Settings" : "Game Options"},
+                                  {ui::Button::triangle, per_game ? "Game Options" : "Search"},
+                                  {ui::Button::square, per_game ? "Game Settings" : "Game Options"},
                                   {ui::Button::l1, "Storage"},
                                   {ui::Button::r1, "Sort"}};
         ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, std::size(hints), 1824, true,
@@ -9458,11 +9547,6 @@ class Library final : public app::Concept
         {
             details_emulator_ = emulator->key;
             facts.emulator_name = emulator->name;
-            if (emulator->key == "ps5sx2")
-            {
-                facts.resolution_scale = orion::ps5sx2_resolution_multiplier(title->path);
-                facts.resolution_unit = "×";
-            }
         }
         details_psp_disc_.clear();
         details_psp_root_.clear();
@@ -11481,7 +11565,8 @@ class Library final : public app::Concept
     int hub_storage_ = 0;
     bool hub_reverse_ = false;
     float hub_open_ = 1.0f;
-    orion::Ps5sx3Profile game_profile_;
+    orion::GameProfile game_profile_;
+    std::string game_profile_crc_;
     std::string game_profile_id_;
     std::string game_profile_message_;
     float game_profile_age_ = 0.0f;

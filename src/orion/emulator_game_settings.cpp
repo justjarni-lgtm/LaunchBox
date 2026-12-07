@@ -136,7 +136,7 @@ std::string edit_ps5sx3_setting(const std::string &root, const std::string &seri
     return save::write_atomic(path, text).empty() ? std::string(next) : std::string();
 }
 
-std::string ps5sx2_config_path(std::string_view game)
+std::string image_stem(std::string_view game)
 {
     if (const auto slash = game.rfind('/'); slash != std::string_view::npos)
         game.remove_prefix(slash + 1);
@@ -144,11 +144,24 @@ std::string ps5sx2_config_path(std::string_view game)
     if (dot == std::string_view::npos || dot == 0 ||
         game.find_first_of("\\\r\n") != std::string_view::npos)
         return {};
-    auto extension = game.substr(dot + 1);
+    std::string extension(game.substr(dot + 1));
+    for (char &c : extension)
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c + ('a' - 'A'));
     if (extension != "iso" && extension != "chd" && extension != "cso" && extension != "zso" &&
         extension != "bin" && extension != "img")
         return {};
-    return "/data/PCSX2/settings/" + std::string(game.substr(0, dot)) + ".ini";
+    const auto stem = game.substr(0, dot);
+    if (stem == "." || stem == ".." || stem.size() > 235 ||
+        std::any_of(stem.begin(), stem.end(), [](unsigned char c) { return c < 32; }))
+        return {};
+    return std::string(stem);
+}
+
+std::string ps5sx2_config_path(std::string_view game)
+{
+    const auto stem = image_stem(game);
+    return stem.empty() ? std::string() : "/data/PCSX2/settings/" + stem + ".ini";
 }
 
 Scale read_ps5sx2_multiplier(std::string_view text)
@@ -244,6 +257,7 @@ struct ProfileField
     const char *description;
     std::string_view section, key, options, default_value;
     std::string_view unit = {};
+    std::string_view labels = {};
 };
 
 constexpr ProfileField kProfileFields[] = {
@@ -281,6 +295,295 @@ constexpr ProfileField kProfileFields[] = {
      "Net:", "  UPNP Enabled:", "false|true", ""},
 };
 
+// PS5SX2's on-console options and boot reader, Swordpdf/PS5SX2 at
+// 6ca7271e90ae0b7907d602fdd2543ba1796edfb6.
+constexpr ProfileField kPs2Fields[] = {
+    {Category::cpu,
+     "EE rounding",
+     "Changes Emotion Engine floating-point rounding. Use the game's verified recommendation if "
+     "one exists.",
+     {},
+     "EmuCore/CPU/FPU.Roundmode",
+     "0|1|2|3",
+     "3",
+     {},
+     "Nearest|Negative|Positive|Chop"},
+    {Category::cpu,
+     "VU0 rounding",
+     "Changes vector-unit rounding and may affect geometry, animation or physics.",
+     {},
+     "EmuCore/CPU/VU0.Roundmode",
+     "0|1|2|3",
+     "3",
+     {},
+     "Nearest|Negative|Positive|Chop"},
+    {Category::cpu,
+     "VU1 rounding",
+     "Changes VU1 rounding for geometry calculations. Game database fixes may take precedence.",
+     {},
+     "EmuCore/CPU/VU1.Roundmode",
+     "0|1|2|3",
+     "3",
+     {},
+     "Nearest|Negative|Positive|Chop"},
+    {Category::graphics,
+     "Renderer",
+     "Software uses the CPU and can fix graphics errors at a performance cost. The game must "
+     "restart.",
+     {},
+     "PS5SX2/Renderer",
+     "Hardware|Software",
+     "Hardware"},
+    {Category::graphics,
+     "Internal resolution",
+     "Higher multipliers sharpen geometry and increase GPU load.",
+     {},
+     "upscale_multiplier",
+     "1|2|3|4|5|6|8|10",
+     "1",
+     "× native"},
+    {Category::graphics,
+     "Texture filtering",
+     "PS2 respects the game's filtering. Forced bilinear can affect sprites and full-screen "
+     "effects.",
+     {},
+     "filter",
+     "0|2|1|3",
+     "2",
+     {},
+     "Nearest|PS2|Forced bilinear|Exclude sprites"},
+    {Category::graphics,
+     "Anisotropic filtering",
+     "Sharpens textures at an angle. Higher values may cost GPU time.",
+     {},
+     "MaxAnisotropy",
+     "0|2|4|8|16",
+     "0",
+     {},
+     "Off|2×|4×|8×|16×"},
+    {Category::graphics,
+     "Mipmapping",
+     "Uses smaller textures at a distance to reduce flicker.",
+     {},
+     "hw_mipmap",
+     "false|true",
+     "true"},
+    {Category::rendering,
+     "Blending accuracy",
+     "Higher settings can correct effects but increase GPU load.",
+     {},
+     "accurate_blending_unit",
+     "0|1|2|3",
+     "1",
+     {},
+     "Minimum|Basic|Medium|High"},
+    {Category::rendering,
+     "Dithering",
+     "Unscaled reproduces the PS2 pattern. Forced 32-bit can reduce visible banding.",
+     {},
+     "dithering_ps2",
+     "0|1|2|3",
+     "2",
+     {},
+     "Off|Scaled|Unscaled|Force 32-bit"},
+    {Category::rendering,
+     "GPU readbacks",
+     "Relaxing GPU readbacks can improve speed but can remove or break effects.",
+     {},
+     "HWDownloadMode",
+     "0|1|3|4",
+     "0",
+     {},
+     "Accurate|Whole area|Don't wait|Skip"},
+    {Category::display,
+     "Aspect ratio",
+     "Controls how the game image fits the display.",
+     {},
+     "AspectRatio",
+     "Auto 4:3/3:2|4:3|16:9|Stretch",
+     "Auto 4:3/3:2"},
+    {Category::display,
+     "Display filter",
+     "Applies the selected output filter. FSR sharpens the presentation.",
+     {},
+     "TVShader",
+     "0|6|7|5|1|2|3",
+     "0",
+     {},
+     "Classic|FSR|FSR soft|CRT|Scanlines|VHS soft|VHS"},
+    {Category::display,
+     "CRT shape",
+     "Changes the CRT filter between a curved tube and a flat screen.",
+     {},
+     "PS5SX2/CrtFlat",
+     "false|true",
+     "false",
+     {},
+     "Curved|Flat"},
+    {Category::display,
+     "Widescreen patches",
+     "Allows PS5SX2 to use a widescreen patch when it has one for this game.",
+     {},
+     "EmuCore/EnableWideScreenPatches",
+     "false|true",
+     "false"},
+    {Category::performance,
+     "Game speed",
+     "Changes emulation speed, including timing and audio. It is a speed multiplier.",
+     {},
+     "Framerate/NominalScalar",
+     "0.5|0.75|1|1.2|1.5|2",
+     "1",
+     {},
+     "50%|75%|100%|120%|150%|200%"},
+    {Category::performance,
+     "Frame generation",
+     "Experimental interpolation. The game must restart, and output depends on the TV and game "
+     "speed.",
+     {},
+     "PS5SX2/FrameGeneration",
+     "false|true",
+     "false"},
+    {Category::performance,
+     "120 Hz output",
+     "Allows 120 Hz output with frame generation and a compatible TV.",
+     {},
+     "PS5SX2/Game120Hz",
+     "false|true",
+     "true"},
+    {Category::performance,
+     "Performance overlay",
+     "Shows the current game frame rate and optionally emulated processor load.",
+     {},
+     "PS5SX2/Overlay",
+     "0|1|2",
+     "2",
+     {},
+     "Off|FPS|FPS and load"},
+    {Category::performance,
+     "FPS graph",
+     "Displays recent frame-rate history.",
+     {},
+     "PS5SX2/FpsGraph",
+     "false|true",
+     "false"},
+    {Category::speedhacks,
+     "EE cycle rate",
+     "Changes the emulated CPU clock. Non-default settings can cause timing problems.",
+     {},
+     "EmuCore/Speedhacks/EECycleRate",
+     "-3|-2|-1|0|1|2|3",
+     "0",
+     {},
+     "50%|60%|75%|100%|130%|180%|300%"},
+    {Category::speedhacks,
+     "EE cycle skip",
+     "Skips emulated CPU work. Higher settings may make motion or audio uneven.",
+     {},
+     "EmuCore/Speedhacks/EECycleSkip",
+     "0|1|2|3",
+     "0",
+     {},
+     "Off|Mild|Moderate|Maximum"},
+    {Category::speedhacks,
+     "Multi-threaded VU1",
+     "Uses a separate CPU thread for VU1. Timing-sensitive games may behave differently.",
+     {},
+     "EmuCore/Speedhacks/vuThread",
+     "false|true",
+     "false"},
+    {Category::controller,
+     "Vibration",
+     "Enables the game's controller rumble.",
+     {},
+     "PS5SX2/Rumble",
+     "false|true",
+     "true"},
+    {Category::controller,
+     "Vibration strength",
+     "Scales rumble. Strength is limited by the physical controller.",
+     {},
+     "PS5SX2/RumbleStrength",
+     "0.25|0.5|0.75|1|1.25|1.5|2",
+     "1",
+     {},
+     "25%|50%|75%|100%|125%|150%|200%"},
+    {Category::controller,
+     "Swap analogue sticks",
+     "Exchanges the left and right analogue inputs presented to the game.",
+     {},
+     "PS5SX2/SwapSticks",
+     "false|true",
+     "false"},
+    {Category::controller,
+     "Multitap",
+     "Assigns the virtual adapter to a controller port. Changes take effect at game start.",
+     {},
+     "PS5SX2/Multitap",
+     "0|1|2",
+     "0",
+     {},
+     "Off|Port 1|Port 2"},
+    {Category::system,
+     "Fast boot",
+     "Skips the PS2 startup sequence. Disable it for games that need the full BIOS boot.",
+     {},
+     "EmuCore/EnableFastBoot",
+     "false|true",
+     "true"},
+    {Category::system,
+     "Game language",
+     "Sets the system language reported to games that support more than one language.",
+     {},
+     "PS5SX2/GameLanguage",
+     "-1|0|1|2|3|4|5|6|7",
+     "-1",
+     {},
+     "PS5 language|Japanese|English|French|Spanish|German|Italian|Dutch|Portuguese"},
+    {Category::system,
+     "Network adapter",
+     "Exposes the virtual network adapter. Its connection settings are configured inside the game.",
+     {},
+     "DEV9/Eth/EthEnable",
+     "false|true",
+     "true"},
+    {Category::system,
+     "PS2 hard drive",
+     "Allows games to use a compatible hard-drive image already configured in PS5SX2.",
+     {},
+     "DEV9/Hdd/HddEnable",
+     "false|true",
+     "false"},
+    {Category::memory_cards,
+     "Memory card slot 1",
+     "Enables the existing card assignment in slot 1. It does not change the card file.",
+     {},
+     "MemoryCards/Slot1_Enable",
+     "false|true",
+     "true"},
+    {Category::memory_cards,
+     "Memory card slot 2",
+     "Enables the existing card assignment in slot 2. It does not change the card file.",
+     {},
+     "MemoryCards/Slot2_Enable",
+     "false|true",
+     "true"},
+    {Category::textures,
+     "Texture replacements",
+     "Loads a compatible PNG or DDS pack installed for the game's serial in PS5SX2's textures "
+     "folder.",
+     {},
+     "LoadTextureReplacements",
+     "false|true",
+     "false"},
+};
+
+std::span<const ProfileField> profile_fields(bool ps2)
+{
+    return ps2 ? std::span<const ProfileField>(kPs2Fields)
+               : std::span<const ProfileField>(kProfileFields);
+}
+
 std::vector<std::string_view> choices(std::string_view text)
 {
     std::vector<std::string_view> out;
@@ -317,10 +620,52 @@ struct ScalarLocation
     bool valid = true;
 };
 
+std::string_view trim_ini(std::string_view value)
+{
+    const auto first = value.find_first_not_of(" \t\r");
+    if (first == std::string_view::npos)
+        return {};
+    return value.substr(first, value.find_last_not_of(" \t\r") - first + 1);
+}
+
+ScalarLocation locate_ini_field(std::string_view text, std::string_view key)
+{
+    ScalarLocation out;
+    for (std::size_t pos = 0; pos < text.size();)
+    {
+        const auto end = text.find('\n', pos);
+        const auto raw = text.substr(pos, end == std::string_view::npos ? end : end - pos);
+        const auto line = trim_ini(raw);
+        if (!line.empty() && line.front() != '#' && line.front() != ';')
+        {
+            const auto eq = line.find('=');
+            if (eq != std::string_view::npos)
+            {
+                auto field = trim_ini(line.substr(0, eq));
+                if (field.starts_with("EmuCore/GS/"))
+                    field.remove_prefix(std::string_view("EmuCore/GS/").size());
+                if (field == key)
+                {
+                    const auto value = trim_ini(line.substr(eq + 1));
+                    if (!out.value.empty() || value.empty())
+                        return {std::string_view::npos, {}, false};
+                    out.value = value;
+                }
+            }
+        }
+        if (end == std::string_view::npos)
+            break;
+        pos = end + 1;
+    }
+    return out;
+}
+
 // Edit only the two-level block mappings emitted by PS5SX3. Unknown keys and
 // comments remain byte-for-byte. Ambiguous YAML is left to the emulator.
 ScalarLocation locate_field(std::string_view text, const ProfileField &field)
 {
+    if (field.section.empty())
+        return locate_ini_field(text, field.key);
     ScalarLocation out;
     const auto key_name = [](std::string_view line)
     {
@@ -395,7 +740,7 @@ bool change_field(std::string &text, const ProfileField &field, const std::strin
         return false;
     if (!location.value.empty())
     {
-        const auto old = unquote(location.value);
+        const auto old = field.section.empty() ? location.value : unquote(location.value);
         text.replace(static_cast<std::size_t>(old.data() - text.data()), old.size(), value);
         return true;
     }
@@ -403,6 +748,11 @@ bool change_field(std::string &text, const ProfileField &field, const std::strin
     const std::string newline = crlf ? "\r\n" : "\n";
     if (!text.empty() && text.back() != '\n')
         text += newline;
+    if (field.section.empty())
+    {
+        text += std::string(field.key) + "=" + value + newline;
+        return true;
+    }
     const auto line = std::string(field.key) + " " + yaml_value(field, value) + newline;
     if (location.section_end == std::string_view::npos)
         text += std::string(field.section) + newline + line;
@@ -422,10 +772,10 @@ constexpr std::size_t kProfileLimit = 128u << 10;
 
 } // namespace
 
-bool Ps5sx3Profile::open(const std::string &root, const std::string &serial,
-                         const std::string &state_dir)
+bool GameProfile::open(const std::string &root, const std::string &serial,
+                       const std::string &state_dir)
 {
-    *this = Ps5sx3Profile{};
+    *this = GameProfile{};
     path_ = config_path(root, serial);
     if (path_.empty())
         return false;
@@ -440,7 +790,98 @@ bool Ps5sx3Profile::open(const std::string &root, const std::string &serial,
     return true;
 }
 
-bool Ps5sx3Profile::load_current(std::string &text, bool &exists) const
+std::string GameProfile::ps5sx2_stem(const std::string &game)
+{
+    return image_stem(game);
+}
+
+std::string GameProfile::ps5sx2_cached_crc(const std::string &data, const std::string &serial)
+{
+    const auto normalize = [](std::string_view input)
+    {
+        std::string out;
+        for (char c : input)
+        {
+            if (c >= 'a' && c <= 'z')
+                c = static_cast<char>(c + ('A' - 'a'));
+            if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+                out += c;
+        }
+        return out;
+    };
+    const auto id = normalize(serial);
+    std::string text;
+    if (id.empty() || !save::read_file(data + "/cache/game-crcs.txt", &text, kProfileLimit))
+        return {};
+    std::string found;
+    for (std::string_view remaining(text); !remaining.empty();)
+    {
+        const auto end = remaining.find('\n');
+        const auto line = trim_ini(remaining.substr(0, end));
+        remaining.remove_prefix(end == std::string_view::npos ? remaining.size() : end + 1);
+        const auto separator = line.find_first_of(" \t");
+        if (separator == std::string_view::npos || normalize(line.substr(0, separator)) != id)
+            continue;
+        const auto crc = trim_ini(line.substr(separator));
+        if (crc.size() != 8 || crc == "00000000" ||
+            crc.find_first_not_of("0123456789ABCDEFabcdef") != std::string_view::npos)
+            return {};
+        const auto normalized = normalize(crc);
+        if (!found.empty() && found != normalized)
+            return {};
+        found = normalized;
+    }
+    return found;
+}
+
+bool GameProfile::open_ps5sx2(const std::string &data, const std::string &game,
+                              const std::string &state_dir)
+{
+    *this = GameProfile{};
+    const auto stem = image_stem(game);
+    if (stem.empty() || data.empty())
+        return false;
+    ps2_ = true;
+    directory_ = data + "/settings";
+    path_ = directory_ + "/" + stem + ".ini";
+    if (!state_dir.empty())
+        exchange_ = state_dir + "/ps5sx2-config-" + stem + ".ini";
+    if (!load_current(baseline_, custom_))
+        return false;
+    const auto global = data + "/gs.ini";
+    struct stat info
+    {
+    };
+    if (::stat(global.c_str(), &info) == 0)
+    {
+        if (!S_ISREG(info.st_mode) || !save::read_file(global, &inherited_, kProfileLimit))
+            return false;
+    }
+    else if (errno != ENOENT)
+        return false;
+    build_settings();
+    return true;
+}
+
+std::string GameProfile::display_value(std::size_t row) const
+{
+    const auto &entry = settings_[row];
+    if (entry.value.empty())
+        return "Inherited";
+    if (!entry.labels.empty())
+    {
+        const auto values = choices(entry.options);
+        const auto labels = choices(entry.labels);
+        const auto it = std::find(values.begin(), values.end(), entry.value);
+        if (it != values.end() && static_cast<std::size_t>(it - values.begin()) < labels.size())
+            return std::string(labels[it - values.begin()]);
+    }
+    if (entry.value == "true" || entry.value == "false")
+        return entry.value == "true" ? "Enabled" : "Disabled";
+    return entry.value + std::string(entry.unit);
+}
+
+bool GameProfile::load_current(std::string &text, bool &exists) const
 {
     struct stat info
     {
@@ -454,23 +895,26 @@ bool Ps5sx3Profile::load_current(std::string &text, bool &exists) const
     return S_ISREG(info.st_mode) && save::read_file(path_, &text, kProfileLimit);
 }
 
-void Ps5sx3Profile::build_settings()
+void GameProfile::build_settings()
 {
     settings_.clear();
-    for (const auto &f : kProfileFields)
+    for (const auto &f : profile_fields(ps2_))
     {
         const auto custom = locate_field(baseline_, f);
-        const auto wiki = locate_field(recommended_, f);
-        const auto actual = !custom.value.empty() ? unquote(custom.value) : unquote(wiki.value);
+        const auto lower = locate_field(ps2_ ? inherited_ : recommended_, f);
+        const auto effective = !custom.value.empty() ? custom.value : lower.value;
+        const auto actual = ps2_ ? effective : unquote(effective);
         const auto value = actual.empty() ? f.default_value : actual;
         settings_.push_back(
             {f.category, f.label, f.description, std::string(value), std::string(value),
-             wiki.valid ? std::string(unquote(wiki.value)) : "", f.options,
-             !custom.valid || (!actual.empty() && !editable_value(f, actual)), f.unit});
+             !ps2_ && lower.valid ? std::string(unquote(lower.value)) : "", f.options,
+             !custom.valid || (custom.value.empty() && !lower.valid) ||
+                 (!actual.empty() && !editable_value(f, actual)),
+             f.unit, f.labels});
     }
 }
 
-bool Ps5sx3Profile::change(std::size_t row, int direction)
+bool GameProfile::change(std::size_t row, int direction)
 {
     if (row >= settings_.size() || (direction != -1 && direction != 1))
         return false;
@@ -487,35 +931,47 @@ bool Ps5sx3Profile::change(std::size_t row, int direction)
     return true;
 }
 
-bool Ps5sx3Profile::dirty() const
+bool GameProfile::dirty() const
 {
     return std::any_of(settings_.begin(), settings_.end(),
                        [](const auto &row) { return row.original != row.value; });
 }
 
-bool Ps5sx3Profile::has_recommended() const
+bool GameProfile::has_recommended() const
 {
     for (std::size_t i = 0; i < settings_.size(); ++i)
-        if (!settings_[i].locked && editable_value(kProfileFields[i], settings_[i].recommended))
+        if (!settings_[i].locked &&
+            editable_value(profile_fields(ps2_)[i], settings_[i].recommended))
             return true;
     return false;
 }
 
-void Ps5sx3Profile::apply_recommended()
+void GameProfile::apply_recommended()
 {
     for (std::size_t i = 0; i < settings_.size(); ++i)
-        if (!settings_[i].locked && editable_value(kProfileFields[i], settings_[i].recommended))
+        if (!settings_[i].locked &&
+            editable_value(profile_fields(ps2_)[i], settings_[i].recommended))
             settings_[i].value = settings_[i].recommended;
 }
 
-void Ps5sx3Profile::reset_defaults()
+void GameProfile::reset_defaults()
 {
+    const auto fields = profile_fields(ps2_);
     for (std::size_t i = 0; i < settings_.size(); ++i)
-        if (!settings_[i].locked && !kProfileFields[i].default_value.empty())
-            settings_[i].value = kProfileFields[i].default_value;
+        if (!settings_[i].locked && !fields[i].default_value.empty())
+            settings_[i].value = fields[i].default_value;
 }
 
-std::string Ps5sx3Profile::import_values()
+void GameProfile::reset_category(GameSettingsCategory category)
+{
+    const auto fields = profile_fields(ps2_);
+    for (std::size_t i = 0; i < settings_.size(); ++i)
+        if (settings_[i].category == category && !settings_[i].locked &&
+            !fields[i].default_value.empty())
+            settings_[i].value = fields[i].default_value;
+}
+
+std::string GameProfile::import_values()
 {
     std::string text;
     if (exchange_.empty() || !save::read_file(exchange_, &text, kProfileLimit))
@@ -524,9 +980,9 @@ std::string Ps5sx3Profile::import_values()
     bool loaded = false;
     for (std::size_t i = 0; i < staged.size(); ++i)
     {
-        const auto location = locate_field(text, kProfileFields[i]);
-        const auto value = unquote(location.value);
-        if (!location.valid || (!value.empty() && !editable_value(kProfileFields[i], value)))
+        const auto location = locate_field(text, profile_fields(ps2_)[i]);
+        const auto value = ps2_ ? location.value : unquote(location.value);
+        if (!location.valid || (!value.empty() && !editable_value(profile_fields(ps2_)[i], value)))
             return "Import contains an invalid or ambiguous setting";
         if (!value.empty() && !staged[i].locked)
         {
@@ -540,7 +996,7 @@ std::string Ps5sx3Profile::import_values()
     return {};
 }
 
-std::string Ps5sx3Profile::export_config() const
+std::string GameProfile::export_config() const
 {
     if (exchange_.empty() || !custom_)
         return "Save a custom profile before exporting";
@@ -552,7 +1008,7 @@ std::string Ps5sx3Profile::export_config() const
     return save::write_atomic(exchange_, baseline_);
 }
 
-std::string Ps5sx3Profile::backup() const
+std::string GameProfile::backup() const
 {
     std::string text;
     bool exists = false;
@@ -561,7 +1017,7 @@ std::string Ps5sx3Profile::backup() const
     return save::write_atomic(path_ + ".orion.bak", text);
 }
 
-std::string Ps5sx3Profile::write_profile(const std::string &text)
+std::string GameProfile::write_profile(const std::string &text)
 {
     std::string current;
     bool exists = false;
@@ -585,19 +1041,19 @@ std::string Ps5sx3Profile::write_profile(const std::string &text)
     return {};
 }
 
-std::string Ps5sx3Profile::save()
+std::string GameProfile::save()
 {
     if (!dirty())
         return {};
     auto next = baseline_;
     for (std::size_t i = 0; i < settings_.size(); ++i)
         if (settings_[i].original != settings_[i].value &&
-            !change_field(next, kProfileFields[i], settings_[i].value))
+            !change_field(next, profile_fields(ps2_)[i], settings_[i].value))
             return "A changed field cannot be saved safely";
     return write_profile(next);
 }
 
-std::string Ps5sx3Profile::restore()
+std::string GameProfile::restore()
 {
     std::string text;
     if (!save::read_file(path_ + ".orion.bak", &text, kProfileLimit))
@@ -605,7 +1061,7 @@ std::string Ps5sx3Profile::restore()
     return write_profile(text);
 }
 
-std::string Ps5sx3Profile::enable_custom()
+std::string GameProfile::enable_custom()
 {
     if (custom_)
         return "A custom profile is already enabled";
@@ -614,16 +1070,16 @@ std::string Ps5sx3Profile::enable_custom()
     // Pin the current effective scale without changing other inherited settings.
     for (std::size_t i = 0; i < settings_.size(); ++i)
     {
-        if (kProfileFields[i].key != "  Resolution Scale:")
+        if (profile_fields(ps2_)[i].key != (ps2_ ? "upscale_multiplier" : "  Resolution Scale:"))
             continue;
         std::string next;
-        if (change_field(next, kProfileFields[i], settings_[i].value))
+        if (change_field(next, profile_fields(ps2_)[i], settings_[i].value))
             return write_profile(next);
     }
     return "The current resolution scale could not be saved safely";
 }
 
-std::string Ps5sx3Profile::use_emulator_defaults()
+std::string GameProfile::use_emulator_defaults()
 {
     std::string current;
     bool exists = false;

@@ -166,6 +166,38 @@ TEST_F(LibraryDesign, Ps3SquareEditsTheSelectedProfileOnlyAfterSave)
     EXPECT_TRUE(played(Cue::error));
 }
 
+TEST_F(LibraryDesign, Ps2SquareOpensTheSharedPerGamePanel)
+{
+    library_.scanned = true;
+    hui::library::EmulatorApp app;
+    app.key = "ps5sx2";
+    app.title_id = "PPSA99203";
+    app.name = "PS5SX2";
+    app.systems = {"Sony - PlayStation 2"};
+    library_.emulator.apps.push_back(app);
+    hui::library::Title game;
+    game.id = "rom-0123456789ab";
+    game.name = "Harbor Circuit";
+    game.rom = "/orion-test/Harbor Circuit.chd";
+    game.path = game.rom;
+    game.source = hui::library::Source::image;
+    game.system = "Sony - PlayStation 2";
+    game.launcher = app.title_id;
+    library_.titles.push_back(game);
+    auto design = hui::concepts::make_library(context_);
+    send(*design, idle(), 1.1f);
+    for (int i = 0; i < 3; ++i)
+        send(*design, nav(Direction::right));
+    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::west));
+    ASSERT_TRUE(played(Cue::modal_open));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::confirm)); // Stage renderer change without touching disk.
+    EXPECT_TRUE(played(Cue::toggle));
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::modal_close));
+}
+
 TEST_F(LibraryDesign, HubLaunchCanBeCancelledBeforeTheHelperRuns)
 {
     auto design = with_fixture(false);

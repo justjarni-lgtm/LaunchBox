@@ -194,10 +194,30 @@ read show their current state under the preview.
   the remaining desktop-style options, executable-matched cheat and patch
   controls, save and cache management, direct-game handoff and embedded
   execution still lack verified PS5SX3 interfaces in ORION.
-- **PS5SX2:** For a title with an existing `upscale_multiplier` in
-  `/data/PCSX2/settings/<disc file stem>.ini`, Cross cycles 1× through 6× and
-  saves the value for the next launch. The rest of the INI stays intact.
-  [PS5SX2 options implementation](https://github.com/Swordpdf/PS5SX2/blob/HEAD/ps5/frontend/fe_options.cpp)
+- **PS5SX2:** Square opens the same Game Settings panel. Triangle opens Game
+  Options and L2 opens search. The renderer, internal resolution, output
+  filtering, frame generation, EE/VU rounding, speedhacks, controller
+  options, BIOS fast boot, memory card slot switches and texture replacement
+  are backed by verified options from the PS5SX2 frontend. ORION shows the
+  game serial and the emulator's last recorded CRC when available.
+  [PS5SX2 settings implementation](https://github.com/Swordpdf/PS5SX2/blob/6ca7271e90ae0b7907d602fdd2543ba1796edfb6/ps5/frontend/fe_options.cpp)
+
+  PS5SX2 reads `/data/PCSX2/gs.ini` first, then
+  `/data/PCSX2/settings/<disc image stem>.ini`. The latter uses flat
+  `key=value` and `section/key=value` lines. ORION preserves unknown lines
+  and the global file. If two discovered images share a stem, the shared
+  filename prevents independent settings, so ORION refuses to edit that
+  profile. Advanced Settings provides backup and restore, custom profile
+  activation, fallback to inherited values and configuration exchange through
+  `/data/orion/ps5sx2-config-<disc image stem>.ini`. Triangle inside a
+  settings category stages its known defaults. Save applies staged changes
+  when PS5SX2 next starts the disc. Access to `/data/PCSX2` still requires
+  verification on an installed PS5.
+  [PS5SX2 boot reader](https://github.com/Swordpdf/PS5SX2/blob/6ca7271e90ae0b7907d602fdd2543ba1796edfb6/ps5/coreorbis/main-boot.cpp)
+
+  ORION preserves existing cheat and patch lines. Individual PNACH toggles,
+  compatibility matching, manual renderer fixes, memory card file operations,
+  BIOS management, runtime settings and an embedded core are still pending.
 - **PSP5 and RetroArch:** Existing CWCheat and soft-patch controls are available
   in the same options sheet when a compatible local file is present.
 

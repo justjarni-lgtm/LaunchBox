@@ -154,6 +154,65 @@ TEST(OrionPs5sx3, ProfileRejectsInvalidImportsAndEditsBasedOnAnOldFile)
     EXPECT_EQ(actual, "Video:\n  Resolution Scale: 50\n");
 }
 
+TEST(OrionPs5sx2, ProfileUsesTheBootReadersFlatKeysAndPreservesOtherGames)
+{
+    const auto root = fresh_dir("orion-ps5sx2-profile");
+    ASSERT_TRUE(save::ensure_directory(root + "/settings"));
+    ASSERT_TRUE(save::ensure_directory(root + "/cache"));
+    const auto global = root + "/gs.ini";
+    const auto path = root + "/settings/Harbor.ini";
+    const auto other = root + "/settings/Valley.ini";
+    const auto exchange = root + "/ps5sx2-config-Harbor.ini";
+    const std::string initial =
+        "# Own profile\r\nEmuCore/GS/upscale_multiplier = 3\r\nPatches/Enable=Example\r\n";
+    const std::string defaults = "upscale_multiplier=2\nAspectRatio=16:9\n";
+    ASSERT_TRUE(save::write_atomic(global, defaults).empty());
+    ASSERT_TRUE(save::write_atomic(path, initial).empty());
+    ASSERT_TRUE(save::write_atomic(other, "upscale_multiplier=6\n").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/cache/game-crcs.txt", "SLUS-20312 ab123456\n").empty());
+
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_ps5sx2(root, "/games/Harbor.CHD", root));
+    ASSERT_TRUE(profile.is_ps5sx2());
+    EXPECT_EQ(profile.ps5sx2_cached_crc(root, "SLUS20312"), "AB123456");
+    const auto row = [&](std::string_view name)
+    {
+        const auto &fields = profile.settings();
+        const auto it = std::find_if(fields.begin(), fields.end(),
+                                     [name](const auto &field) { return field.label == name; });
+        EXPECT_NE(it, fields.end());
+        return static_cast<std::size_t>(it - fields.begin());
+    };
+    EXPECT_EQ(profile.display_value(row("Internal resolution")), "3× native");
+    EXPECT_EQ(profile.display_value(row("Aspect ratio")), "16:9");
+    ASSERT_TRUE(profile.change(row("Internal resolution"), 1));
+    ASSERT_TRUE(profile.change(row("Renderer"), 1));
+    ASSERT_TRUE(profile.save().empty());
+    std::string text;
+    ASSERT_TRUE(save::read_file(path, &text));
+    EXPECT_EQ(text, "# Own profile\r\nEmuCore/GS/upscale_multiplier = 4\r\n"
+                    "Patches/Enable=Example\r\nPS5SX2/Renderer=Software\r\n");
+    ASSERT_TRUE(save::read_file(path + ".orion.bak", &text));
+    EXPECT_EQ(text, initial);
+    ASSERT_TRUE(save::read_file(global, &text));
+    EXPECT_EQ(text, defaults);
+    ASSERT_TRUE(save::read_file(other, &text));
+    EXPECT_EQ(text, "upscale_multiplier=6\n");
+
+    ASSERT_TRUE(save::write_atomic(exchange, "upscale_multiplier=7\n").empty());
+    EXPECT_FALSE(profile.import_values().empty());
+    ASSERT_TRUE(
+        save::write_atomic(exchange, "upscale_multiplier=3\nEmuCore/GS/upscale_multiplier=5\n")
+            .empty());
+    EXPECT_FALSE(profile.import_values().empty());
+    ASSERT_TRUE(profile.use_emulator_defaults().empty());
+    EXPECT_EQ(profile.display_value(row("Internal resolution")), "2× native");
+    ASSERT_TRUE(profile.enable_custom().empty());
+    ASSERT_TRUE(save::read_file(path, &text));
+    EXPECT_EQ(text, "upscale_multiplier=2\n");
+    EXPECT_FALSE(profile.open_ps5sx2(root, "/games/Harbor.zip", root));
+}
+
 TEST(Json, QuotesWhatAWriterNeeds)
 {
     EXPECT_EQ(json::quote("plain"), "\"plain\"");
