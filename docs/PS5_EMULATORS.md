@@ -162,22 +162,38 @@ launched game's platform and row if the game is still available.
 
 ### Title options in ORION
 
-In any platform library, highlight a title and press **Square**. ORION opens
-Game Options with the available per-title controls and an **Emulator settings**
-entry for the installed emulator associated with that title. **R3** opens that
+Highlight a title and press **Square** to open its per-game controls.
+PS5SX3 uses Game Settings. Other platforms use Game Options, with an
+**Emulator settings** entry for the associated installed emulator. **R3** opens that
 platform's emulator page directly. Suitable cheats and patches that ORION can
 read show their current state under the preview.
 
-- **PS5SX3:** For a title with a supported existing `Video → Resolution Scale`
-  entry in `game_configs/config_<title ID>.yml`, Cross on Resolution scale cycles
-  the available values and writes the selected value immediately. ORION edits
-  just that field. The same panel can cycle existing `Output Scaling Mode`,
-  `Enable Buffering` and `Enable Time Stretching` entries. These controls are
-  scoped to the game's custom YAML. The PS5SX3 launcher uses its own frame
-  rate control, and its frame-generation and texture settings still need
-  verified configuration keys. PS5SX3's direct game launch still needs a
-  verified interface.
-  [PS5SX3 custom configuration example](https://github.com/Lucidic15/ps5sx3-gta4-fix)
+- **PS5SX3:** Square opens a dedicated Game Settings panel. In the PS3
+  library, Triangle opens Game Options and L2 opens search. Game Settings
+  shows the selected title ID and edits its
+  `game_configs/config_<TITLE_ID>.yml` beside the installed emulator. The file
+  in `game_configs_wiki` is a title-specific recommendation source. Custom
+  values take precedence. ORION creates the custom file on the first save
+  and preserves existing keys and comments when editing supported scalars.
+  [Custom configuration example](https://github.com/Lucidic15/ps5sx3-gta4-fix/tree/378994de0261a2071d81a48d532f652bd14870f0)
+  [PS5SX3 Network configuration examples](https://github.com/Lucidic15/ps5sx3-rpcn-configs/tree/d37912f44ada270375018abc0ec79e6ba8d03f5e)
+
+  The editable set covers SPU XFloat and RSX FIFO accuracy, resolution
+  scale and output scaling, audio buffering, buffer duration and time
+  stretching, and Internet connection, PSN status and UPnP. Some values
+  overlap with ARMSX3. ORION uses PS5SX3 examples to identify fields.
+  [ARMSX3 value definitions](https://github.com/ARMSX2/ARMSX3/blob/HEAD/rpcs3/Emu/system_config_types.cpp)
+
+  Edits are staged until Save. The Advanced Settings page can stage known
+  defaults or installed recommendations, exchange supported values through
+  `/data/orion/ps5sx3-config-<TITLE_ID>.yml`, or save and restore the prior
+  custom profile with a `.orion.bak` file next to it. Use Emulator Defaults
+  backs up and disables the custom profile, so the emulator's recommendations
+  and defaults take effect. The emulator must start the title again to read
+  changes. Its launcher's frame-generation, texture and frame-rate settings,
+  the remaining desktop-style options, executable-matched cheat and patch
+  controls, save and cache management, direct-game handoff and embedded
+  execution still lack verified PS5SX3 interfaces in ORION.
 - **PS5SX2:** For a title with an existing `upscale_multiplier` in
   `/data/PCSX2/settings/<disc file stem>.ini`, Cross cycles 1× through 6× and
   saves the value for the next launch. The rest of the INI stays intact.

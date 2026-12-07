@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -70,6 +71,87 @@ TEST(OrionPs5sx3, CyclesExistingScalingAndAudioSettingsWithoutChangingOtherField
         save::write_atomic(path, config + "Audio:\r\n  Enable Time Stretching: true\r\n").empty());
     EXPECT_TRUE(orion::cycle_ps5sx3_setting(root, "BLUS30127", Ps5sx3Setting::audio_time_stretching)
                     .empty());
+}
+
+TEST(OrionPs5sx3, ProfileUsesWikiPrecedenceStagesWritesAndRestoresABackup)
+{
+    const auto root = fresh_dir("orion-ps5sx3-profile");
+    ASSERT_TRUE(save::ensure_directory(root + "/game_configs"));
+    ASSERT_TRUE(save::ensure_directory(root + "/game_configs_wiki"));
+    const auto custom = root + "/game_configs/config_BLUS30127.yml";
+    const auto wiki = root + "/game_configs_wiki/config_BLUS30127.yml";
+    const auto other = root + "/game_configs/config_BLUS30682.yml";
+    const auto exchange = root + "/ps5sx3-config-BLUS30127.yml";
+    const std::string initial = "# user file\r\nVideo:\r\n  Resolution Scale: 125 # keep\r\n"
+                                "  Unknown Key: text\r\n";
+    const std::string recommendations = "Video:\n  Resolution Scale: 150\n"
+                                        "  Output Scaling Mode: Bilinear\n";
+    ASSERT_TRUE(save::write_atomic(custom, initial).empty());
+    ASSERT_TRUE(save::write_atomic(wiki, recommendations).empty());
+    ASSERT_TRUE(save::write_atomic(other, "Video:\n  Resolution Scale: 75\n").empty());
+    std::remove(exchange.c_str());
+
+    orion::Ps5sx3Profile profile;
+    ASSERT_TRUE(profile.open(root, "BLUS30127", root));
+    const auto value = [&](std::string_view label)
+    {
+        for (const auto &entry : profile.settings())
+            if (entry.label == label)
+                return entry.value;
+        return std::string();
+    };
+    EXPECT_EQ(value("Resolution scale"), "125");
+    EXPECT_EQ(value("Output scaling"), "Bilinear");
+    profile.apply_recommended();
+    EXPECT_TRUE(profile.dirty());
+    std::string actual;
+    ASSERT_TRUE(save::read_file(custom, &actual));
+    EXPECT_EQ(actual, initial);
+    ASSERT_TRUE(profile.save().empty());
+    ASSERT_TRUE(save::read_file(custom, &actual));
+    EXPECT_EQ(actual, "# user file\r\nVideo:\r\n  Resolution Scale: 150 # keep\r\n"
+                      "  Unknown Key: text\r\n");
+    ASSERT_TRUE(save::read_file(other, &actual));
+    EXPECT_EQ(actual, "Video:\n  Resolution Scale: 75\n");
+    ASSERT_TRUE(profile.export_config().empty());
+    ASSERT_TRUE(profile.restore().empty());
+    EXPECT_EQ(value("Resolution scale"), "125");
+    ASSERT_TRUE(profile.use_emulator_defaults().empty());
+    EXPECT_FALSE(profile.has_custom());
+    EXPECT_EQ(value("Resolution scale"), "150");
+    ASSERT_TRUE(save::write_atomic(exchange, "Audio:\n  Enable Time Stretching: true\n").empty());
+    ASSERT_TRUE(profile.import_values().empty());
+    ASSERT_TRUE(profile.save().empty());
+    ASSERT_TRUE(save::read_file(custom, &actual));
+    EXPECT_EQ(actual, "Audio:\n  Enable Time Stretching: true\n");
+    EXPECT_EQ(value("Resolution scale"), "150");
+    ASSERT_TRUE(save::read_file(wiki, &actual));
+    EXPECT_EQ(actual, recommendations);
+}
+
+TEST(OrionPs5sx3, ProfileRejectsInvalidImportsAndEditsBasedOnAnOldFile)
+{
+    const auto root = fresh_dir("orion-ps5sx3-profile-conflict");
+    ASSERT_TRUE(save::ensure_directory(root + "/game_configs"));
+    const auto custom = root + "/game_configs/config_BLUS30127.yml";
+    const auto exchange = root + "/ps5sx3-config-BLUS30127.yml";
+    ASSERT_TRUE(save::write_atomic(custom, "Video:\n  Resolution Scale: 100\n").empty());
+    ASSERT_TRUE(save::write_atomic(exchange, "Video:\n  Resolution Scale: 900\n").empty());
+
+    orion::Ps5sx3Profile profile;
+    ASSERT_TRUE(profile.open(root, "BLUS30127", root));
+    EXPECT_FALSE(profile.import_values().empty());
+    EXPECT_FALSE(profile.dirty());
+    const auto &rows = profile.settings();
+    const auto row = std::find_if(rows.begin(), rows.end(), [](const auto &r)
+                                  { return std::string_view(r.label) == "Resolution scale"; });
+    ASSERT_NE(row, rows.end());
+    ASSERT_TRUE(profile.change(static_cast<std::size_t>(row - rows.begin()), 1));
+    ASSERT_TRUE(save::write_atomic(custom, "Video:\n  Resolution Scale: 50\n").empty());
+    EXPECT_FALSE(profile.save().empty());
+    std::string actual;
+    ASSERT_TRUE(save::read_file(custom, &actual));
+    EXPECT_EQ(actual, "Video:\n  Resolution Scale: 50\n");
 }
 
 TEST(Json, QuotesWhatAWriterNeeds)

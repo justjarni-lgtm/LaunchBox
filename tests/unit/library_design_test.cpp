@@ -111,6 +111,61 @@ TEST_F(LibraryDesign, PlatformTabExpandsAndCollapsesThePs5Library)
     EXPECT_TRUE(played(Cue::modal_open));
 }
 
+TEST_F(LibraryDesign, Ps3SquareEditsTheSelectedProfileOnlyAfterSave)
+{
+    const std::string root = ::testing::TempDir() + "orion-ps5sx3-controller";
+    ASSERT_TRUE(hui::save::ensure_directory(root));
+    ASSERT_TRUE(hui::save::ensure_directory(root + "/game_configs"));
+    const auto path = root + "/game_configs/config_BLUS12345.yml";
+    const std::string old = "Video:\n  Resolution Scale: 100\n";
+    ASSERT_TRUE(hui::save::write_atomic(path, old).empty());
+    library_.scanned = true;
+    hui::library::EmulatorApp app;
+    app.key = "ps5sx3";
+    app.title_id = "PPSA99303";
+    app.name = "PS5SX3";
+    app.root = root;
+    app.systems = {"Sony - PlayStation 3"};
+    library_.emulator.apps.push_back(app);
+    hui::library::Title game;
+    game.id = "rom-0123456789ab";
+    game.serial = "BLUS12345";
+    game.name = "Harbor Signal";
+    game.rom = root + "/USRDIR/EBOOT.BIN";
+    game.path = game.rom;
+    game.source = hui::library::Source::image;
+    game.system = "Sony - PlayStation 3";
+    game.launcher = app.title_id;
+    library_.titles.push_back(game);
+    auto design = hui::concepts::make_library(context_);
+    send(*design, idle(), 1.1f);
+    send(*design, nav(Direction::right));
+    send(*design, nav(Direction::right));
+    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::west));
+    ASSERT_TRUE(played(Cue::modal_open));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::confirm)); // stage 125 percent
+    EXPECT_TRUE(played(Cue::toggle));
+    std::string actual;
+    ASSERT_TRUE(hui::save::read_file(path, &actual));
+    EXPECT_EQ(actual, old);
+    send(*design, press(hui::Action::back)); // cancel the draft
+    send(*design, press(hui::Action::west));
+    send(*design, press(hui::Action::confirm)); // stage 125 percent again
+    send(*design, nav(Direction::down));        // output scaling
+    send(*design, nav(Direction::down));        // Save Game Settings
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::saved));
+    ASSERT_TRUE(hui::save::read_file(path, &actual));
+    EXPECT_EQ(actual, "Video:\n  Resolution Scale: 125\n");
+    ASSERT_TRUE(hui::save::read_file(path + ".orion.bak", &actual));
+    EXPECT_EQ(actual, old);
+    send(*design, press(hui::Action::back));
+    send(*design, press(hui::Action::confirm)); // no unverified launch handoff
+    EXPECT_TRUE(played(Cue::error));
+}
+
 TEST_F(LibraryDesign, HubLaunchCanBeCancelledBeforeTheHelperRuns)
 {
     auto design = with_fixture(false);
