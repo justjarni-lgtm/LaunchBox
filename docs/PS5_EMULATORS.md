@@ -160,7 +160,7 @@ PPSSPP profile and saved as overrides in
 `memstick/PSP/SYSTEM/<disc ID>_ppsspp.ini`. The profile preserves unrelated
 settings, including other games' files. Triangle opens Game Options, which
 includes the existing CWCheat control when a cheat file is available. PSP5’s
-standalone direct-game interface remains pending. ORION can launch compatible PSP games through an installed RetroArch PPSSPP core.
+standalone direct-game interface remains pending. Separately configured RetroArch PSP games can use an installed PPSSPP core.
 
 ## Genesis Plus GX PS5 and XPSemu per-game settings
 
@@ -197,11 +197,24 @@ the selected title’s entries where available. Saved entries are visible before
 autoload while the game is closed. Applying an entry immediately requires a
 compatible live game.
 
-## PS3 direct launch
+## Standalone launch for PS5SX3 and PSP5
+
+PS5SX2 reads a disc launch note at startup from
+`/data/PCSX2/logs/disc-launch.txt`. ORION stages that note before the
+PS5 starts PS5SX2. A similar handoff requires a startup reader in each
+target emulator.
+
+PSP5 at `d7e15a0` clears its pending game at startup and runs its own
+shelf to select a game. A PSP5 build with a startup handoff would need to
+set that pending game before opening the shelf. The standalone PS5SX3
+startup interface remains unverified. ORION keeps games discovered for
+these ports assigned to their standalone emulator.
+
+## Separate RetroArch libraries
 
 [dmzebro's PS5 RPCS3 fork](https://github.com/dmzebro/PS5_RPCS3) implements
 libretro's full-path `retro_load_game` and starts the selected game through its
-Vulkan frontend. ORION can route a discovered PS3 game through its existing
+Vulkan frontend. ORION can route a separately configured RetroArch PS3 game through its existing
 RetroArch launch request when an installed RetroArch exposes an RPCS3 core
 with matching file support and the core file is present. This uses the
 user's separately built emulator and firmware. The ORION ZIP contains no

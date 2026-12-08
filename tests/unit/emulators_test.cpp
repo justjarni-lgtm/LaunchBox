@@ -1181,6 +1181,13 @@ TEST(Emulators, Ps3DirectLaunchRequiresAnInstalledCompatibleRpcs3Core)
     ASSERT_EQ(players.size(), 1u);
     EXPECT_EQ(players[0].core, "rpcs3_libretro.so");
     EXPECT_EQ(players[0].rom, game.path);
+    library::EmulatorApp standalone;
+    standalone.key = "ps5sx3";
+    standalone.title_id = "PPSA99303";
+    emulator.apps.push_back(standalone);
+    game.launcher = standalone.title_id;
+    EXPECT_TRUE(library::players_for(emulator, game).empty());
+    game.launcher.clear();
     game.path = "/ps3/unverified.zip";
     EXPECT_TRUE(library::players_for(emulator, game).empty());
     fs::remove_all(root);
@@ -1207,6 +1214,13 @@ TEST(Emulators, PspDirectPlayRequiresInstalledPpsspp)
     const auto players = library::players_for(emulator, game);
     ASSERT_EQ(players.size(), 1u);
     EXPECT_EQ(players.front().rom, game.path);
+    library::EmulatorApp standalone;
+    standalone.key = "psp5";
+    standalone.title_id = "PPSA99131";
+    emulator.apps.push_back(standalone);
+    game.launcher = standalone.title_id;
+    EXPECT_TRUE(library::players_for(emulator, game).empty());
+    game.launcher.clear();
     game.path = "/data/psp/test.chd";
     EXPECT_TRUE(library::players_for(emulator, game).empty());
     fs::remove_all(root);

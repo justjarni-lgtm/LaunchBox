@@ -3072,14 +3072,13 @@ class Library final : public app::Concept
             return;
         if (const Title *title = find_title(id); title != nullptr && !hub_can_play(*title))
         {
-            show_note(false,
-                      title->system == "Sony - PlayStation 3"
-                          ? "PS3 direct play requires an installed compatible RetroArch RPCS3 core"
-                      : title->system == "Sony - PlayStation Portable"
-                          ? "PSP direct play requires an installed compatible RetroArch PPSSPP core"
-                      : title->system == "Microsoft - Xbox 360"
-                          ? "Xbox 360 direct play requires PS5X360 and a compatible game"
-                          : "Direct game launch unavailable");
+            show_note(false, title->system == "Sony - PlayStation 3"
+                                 ? "This PS5SX3 build has no verified standalone game handoff"
+                             : title->system == "Sony - PlayStation Portable"
+                                 ? "This PSP5 build has no standalone game handoff"
+                             : title->system == "Microsoft - Xbox 360"
+                                 ? "Xbox 360 direct play requires PS5X360 and a compatible game"
+                                 : "Direct game launch unavailable");
             feedback.play(audio::Cue::error);
             return;
         }
@@ -10305,12 +10304,6 @@ class Library final : public app::Concept
                 if (player.key == chosen)
                     return player;
             }
-        }
-        if (title.system == "Sony - PlayStation 3" || title.system == "Sony - PlayStation Portable")
-        {
-            const auto players = library::players_for(context_.library.emulator, title);
-            if (!players.empty())
-                return players.front();
         }
         if (title.system == "Microsoft - Xbox 360")
         {
