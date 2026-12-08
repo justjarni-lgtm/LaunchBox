@@ -3057,12 +3057,19 @@ class Library final : public app::Concept
         }
     }
 
+    static bool opens_standalone_shelf(const library::EmulatorApp *app)
+    {
+        return app != nullptr &&
+               (app->key == "ps5sx3" || app->key == "psp5" || app->key == "trinity360");
+    }
+
     bool hub_can_play(const Title &title) const
     {
         if (!title.is_rom())
             return true;
         const auto player = player_of(title);
-        return player.app != nullptr && player.app->starts_games;
+        return player.app != nullptr &&
+               (player.app->starts_games || opens_standalone_shelf(player.app));
     }
 
     // The animation finishes before the launch helper is sent.
@@ -3492,8 +3499,9 @@ class Library final : public app::Concept
             const std::string size =
                 hub_title_bytes_ > 0 ? orion::format_bytes(hub_title_bytes_) : "Unknown";
             ui::text(list, fonts.regular, ("Size: " + size).c_str(), title_x + 350, 801, 22, muted);
-            const char *action = results                ? "Game Details"
-                                 : hub_can_play(*title) ? "Play Game"
+            const char *action = results                                         ? "Game Details"
+                                 : opens_standalone_shelf(game_emulator(*title)) ? "Open Emulator"
+                                 : hub_can_play(*title)                          ? "Play Game"
                                                         : "Play Unavailable";
             const char *actions[] = {action, "Game Options", "Manage Content", "More"};
             for (int i = 0; i < kHubActionCount; ++i)
@@ -9045,7 +9053,8 @@ class Library final : public app::Concept
         // The emulator and core the player chose for it (Play with…), or the default.
         const library::Player player = title->is_rom() ? player_of(*title) : library::Player();
         const library::EmulatorApp *app = player.app;
-        if (title->is_rom() && app != nullptr && !app->starts_games)
+        const bool standalone_shelf = opens_standalone_shelf(app);
+        if (title->is_rom() && app != nullptr && !app->starts_games && !standalone_shelf)
         {
             show_note(false, "Direct game launch unavailable for this emulator");
             feedback.play(audio::Cue::error);
@@ -9104,6 +9113,8 @@ class Library final : public app::Concept
             // /data/PCSX2 is out of ORION's reach.
             request =
                 launcher + "\n@install " + staged_note + "\t" + library::kPs5sx2LaunchNote + "\n";
+        else if (standalone_shelf)
+            request = launcher + "\n";
         else if (app != nullptr)
         {
             show_note(false, "Direct game launch unavailable for this emulator");
@@ -9174,7 +9185,9 @@ class Library final : public app::Concept
         {
             log_launch(*title, "sent the helper to 127.0.0.1:" + std::to_string(kLoaderPort) +
                                    "; closing ORION");
-            launch_message_ = trf("Starting {0}…", {title->name});
+            launch_message_ = standalone_shelf
+                                  ? trf("Opening {0}: choose {1} there", {app->name, title->name})
+                                  : trf("Starting {0}…", {title->name});
             // Long enough to read the card, then ORION gets out of the way.
             launch_exit_ = 0.9f;
             launch_pending_ = 30.0f;
@@ -10305,7 +10318,8 @@ class Library final : public app::Concept
                     return player;
             }
         }
-        if (title.system == "Microsoft - Xbox 360")
+        if (title.system == "Microsoft - Xbox 360" &&
+            !opens_standalone_shelf(context_.library.emulator.app_of(title)))
         {
             for (auto &candidate : library::players_for(context_.library.emulator, title))
                 if (candidate.key == "ps5x360")

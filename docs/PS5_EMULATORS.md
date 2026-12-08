@@ -207,8 +207,9 @@ target emulator.
 PSP5 at `d7e15a0` clears its pending game at startup and runs its own
 shelf to select a game. A PSP5 build with a startup handoff would need to
 set that pending game before opening the shelf. The standalone PS5SX3
-startup interface remains unverified. ORION keeps games discovered for
-these ports assigned to their standalone emulator.
+startup interface remains unverified. ORION opens the original PS5SX3, PSP5 or Trinity 360 shelf for games
+discovered through that emulator. Choose the selected game in its shelf.
+With return-on-close enabled, closing the emulator restores ORION’s selection.
 
 ## Separate RetroArch libraries
 
