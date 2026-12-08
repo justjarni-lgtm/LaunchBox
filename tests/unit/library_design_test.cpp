@@ -181,8 +181,8 @@ TEST_F(LibraryDesign, Ps3SquareEditsTheSelectedProfileOnlyAfterSave)
     ASSERT_TRUE(hui::save::read_file(path + ".orion.bak", &actual));
     EXPECT_EQ(actual, old);
     send(*design, press(hui::Action::back));
-    send(*design, press(hui::Action::confirm)); // no unverified launch handoff
-    EXPECT_TRUE(played(Cue::error));
+    send(*design, press(hui::Action::confirm)); // open the standalone emulator shelf
+    EXPECT_TRUE(played(Cue::select));
 }
 
 TEST_F(LibraryDesign, Ps2SquareOpensTheSharedPerGamePanel)

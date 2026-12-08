@@ -9186,7 +9186,7 @@ class Library final : public app::Concept
             log_launch(*title, "sent the helper to 127.0.0.1:" + std::to_string(kLoaderPort) +
                                    "; closing ORION");
             launch_message_ = standalone_shelf
-                                  ? trf("Opening {0}: choose {1} there", {app->name, title->name})
+                                  ? "Opening " + app->name + ". Choose " + title->name + " there."
                                   : trf("Starting {0}…", {title->name});
             // Long enough to read the card, then ORION gets out of the way.
             launch_exit_ = 0.9f;
