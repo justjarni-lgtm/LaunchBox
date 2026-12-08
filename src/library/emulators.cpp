@@ -1379,7 +1379,8 @@ int add_x360_folder(Emulator &emulator, std::size_t app_index, const std::string
             add(path, folder_name + ".", {dir + "/cover.png", dir + "/cover.jpg"});
             continue;
         }
-        if (app.key != "ps5x360" || extension_of(entry.name) != "iso")
+        if (extension_of(entry.name) != "iso" ||
+            (app.key == "trinity360" && xbox360_title_id(path).empty()))
             continue;
         const std::string stem = entry.name.substr(0, entry.name.rfind('.'));
         // A disc in a folder of its own may be called just game.iso.

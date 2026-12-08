@@ -1099,6 +1099,7 @@ TEST(Emulators, DiscoversPs3AndTrinityWithoutAddingUnverifiedPlayers)
     write_file(root / "trinity/Valley/default.xex", "XEX2");
     write_file(root / "trinity/Invalid/default.xex", "not an XEX");
     write_file(root / "trinity/Unknown.iso", "unverified image");
+    write_file(root / "trinity/Orbital/Orbital.iso", xbox_disc(0x4d5307e6u));
     const std::vector<library::Title> titles = {
         app_title("PPSA99303", "PS5SX3", (root / "ps3-app").string()),
         app_title("PPSA83600", "Trinity 360", (root / "trinity-app").string()),
@@ -1108,7 +1109,10 @@ TEST(Emulators, DiscoversPs3AndTrinityWithoutAddingUnverifiedPlayers)
         titles,
         {{(root / "ps3").string(), "", "ps5sx3"}, {(root / "trinity").string(), "", "trinity360"}},
         &games);
-    ASSERT_EQ(games.size(), 2u);
+    ASSERT_EQ(games.size(), 3u);
+    EXPECT_TRUE(std::any_of(
+        games.begin(), games.end(), [](const library::Title &title)
+        { return title.launcher == "PPSA83600" && title.path.ends_with("/Orbital/Orbital.iso"); }));
     for (const auto &game : games)
         EXPECT_TRUE(library::players_for(emulator, game).empty());
     EXPECT_TRUE(
