@@ -701,6 +701,11 @@ int main()
                     if (known.insert(title.id).second)
                         titles.titles.push_back(std::move(title));
 
+                for (library::Title &file :
+                     library::scan_payloads({titles.state_dir + "/payloads", "/data/payloads"}))
+                    if (known.insert(file.id).second)
+                        titles.titles.push_back(std::move(file));
+
                 // A registered install may have shared the ID of a title
                 // just removed with its drive.
                 std::string registered;

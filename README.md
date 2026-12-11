@@ -12,11 +12,20 @@ bug reports: the [ORION Discord](https://discord.gg/SS7N7ukzQv).
 
 ### Platform library controls
 
-Open a platform on the Emulator Hub. Press Left from the game list to reach the
-platform sidebar, or Right to reach the game actions. Triangle opens search,
+Open a platform on the Emulator Hub. Press Right from the game list to reach
+its game actions. Triangle opens search,
 L1 cycles storage filters and R1 reverses the alphabetical sort. Manage Games
 opens the library tools, with title removal and artwork actions under **More**
 for an individual game.
+
+**Media** lists streaming apps already installed and registered on the PS5.
+Install any missing apps from the console's Media home. The Recently Played
+shelf remains on the ORION home screen.
+
+**Payloads** lists local ELF files. Select a file and press X to run it.
+Press Square to copy ELF files from the root or the `payloads` folder of a
+connected USB drive to `/data/orion/payloads`. Imports keep existing files with
+the same filename and report how many were copied, skipped or failed.
 
 **Game Settings → System → Launcher Lock Mode** disables ORION's hold-to-exit
 shortcut and requests return-to-ORION after supported launches. Hold L1 and

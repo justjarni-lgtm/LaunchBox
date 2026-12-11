@@ -1095,8 +1095,12 @@ class Library final : public app::Concept
         else
             update_browse(input, feedback);
         hub_open_ = std::min(1.0f, hub_open_ + dt * 4.5f);
+        update_payload_import();
         update_gameplay_preview(dt);
-        update_game_description(hub_mode_ >= 0 && hub_mode_ != kHubManage ? hub_title() : nullptr);
+        update_game_description(hub_mode_ >= 0 && hub_mode_ != kHubManage &&
+                                        hub_mode_ != kHubMedia && hub_mode_ != kHubPayloads
+                                    ? hub_title()
+                                    : nullptr);
         if (hub_mode_ >= 0 && hub_mode_ != kHubManage)
         {
             const Title *title = hub_title();
@@ -1428,7 +1432,7 @@ class Library final : public app::Concept
     }};
     static constexpr int kHubSearch = static_cast<int>(kHubTiles.size());
     static constexpr int kHubFavourites = kHubSearch + 1;
-    static constexpr int kHubRecent = kHubSearch + 2;
+    static constexpr int kHubMedia = kHubSearch + 2;
     static constexpr int kHubManage = kHubSearch + 3;
     static constexpr int kHubPayloads = kHubSearch + 4;
     static constexpr std::array<const char *, 7> kManageActions = {"Browse games",
@@ -1442,7 +1446,7 @@ class Library final : public app::Concept
 
     static constexpr float kStartupSeconds = 1.05f;
     static constexpr int kPlatformColumns = 9;
-    static constexpr std::array<const char *, 4> kHomeShortcuts = {"Payloads", "Recently Played",
+    static constexpr std::array<const char *, 4> kHomeShortcuts = {"Payloads", "Media",
                                                                    "Manage Games", "Game Settings"};
 
     bool starting_up() const
@@ -1600,7 +1604,8 @@ class Library final : public app::Concept
 
     void update_gameplay_preview(float dt)
     {
-        const Title *title = hub_mode_ >= 0 && hub_mode_ != kHubManage &&
+        const Title *title = hub_mode_ >= 0 && hub_mode_ != kHubManage && hub_mode_ != kHubMedia &&
+                                     hub_mode_ != kHubPayloads &&
                                      !context_.settings.reduced_motion && !settings_.is_open() &&
                                      !details_.is_open() && !setup_.is_open() &&
                                      game_profile_id_.empty() && typing_ == Typing::none &&
@@ -1677,17 +1682,18 @@ class Library final : public app::Concept
                                       removed_ids_.count(title.id) == 0 &&
                                       !prefs_.title_hidden(title.id)
                             : hub_mode_ == kHubFavourites ? local_game && favourite_of(title.id)
-                            : (hub_mode_ == kHubRecent || hub_mode_ == -1)
-                                ? local_game && played(title).sessions > 0
-                                : false;
+                            : hub_mode_ == kHubMedia ? title.category == library::Category::media &&
+                                                           removed_ids_.count(title.id) == 0 &&
+                                                           !prefs_.title_hidden(title.id)
+                            : hub_mode_ == -1 ? local_game && played(title).sessions > 0
+                                              : false;
             if (!in || (hub_storage_ != 0 && hub_storage_ != hub_storage_of(title)))
                 continue;
             auto name = folded(title.name);
             if (needle.empty() || name.find(needle) != std::string::npos ||
                 folded(title.id).find(needle) != std::string::npos)
                 matches.push_back(
-                    {&title, std::move(name),
-                     (hub_mode_ == kHubRecent || hub_mode_ == -1) ? played(title).last : 0});
+                    {&title, std::move(name), hub_mode_ == -1 ? played(title).last : 0});
         }
         std::stable_sort(matches.begin(), matches.end(),
                          [this](const Match &a, const Match &b)
@@ -1743,6 +1749,11 @@ class Library final : public app::Concept
                 open_cheat_runner(*title, feedback);
                 return;
             }
+        }
+        if (hub_mode_ == kHubPayloads && input.is_pressed(Action::west))
+        {
+            import_usb_payloads(feedback);
+            return;
         }
         if (input.is_pressed(Action::r3))
         {
@@ -1819,7 +1830,9 @@ class Library final : public app::Concept
                     const int action = hub_pane_ == HubPane::actions ? hub_action_ : 0;
                     if (action == 3)
                         open_hub_more(*title, feedback);
-                    else if (action > 0 || hub_mode_ == kHubSearch || !query_.empty())
+                    else if (action > 0 || hub_mode_ == kHubSearch ||
+                             (!query_.empty() && hub_mode_ != kHubMedia &&
+                              hub_mode_ != kHubPayloads))
                         open_details(title->id, feedback,
                                      action == 2 ? orion::TitleDetails::Page::content
                                                  : orion::TitleDetails::Page::options);
@@ -1837,9 +1850,79 @@ class Library final : public app::Concept
         update_home(input, feedback);
     }
 
+    struct PayloadImport
+    {
+        std::atomic<bool> done{false};
+        int copied = 0;
+        int skipped = 0;
+        int failed = 0;
+    };
+
+    void import_usb_payloads(app::Feedback &feedback)
+    {
+        if (payload_import_ || !sys::on_console() || context_.library.state_dir.empty())
+        {
+            feedback.play(audio::Cue::error);
+            return;
+        }
+        auto result = std::make_shared<PayloadImport>();
+        payload_import_ = result;
+        show_note(true, "Looking for ELF files on USB…");
+        feedback.play(audio::Cue::select);
+        std::thread(
+            [result, destination = context_.library.state_dir + "/payloads"]()
+            {
+                std::vector<std::string> sources;
+                for (int drive = 0; drive < 8; ++drive)
+                {
+                    const auto root = "/mnt/usb" + std::to_string(drive);
+                    sources.push_back(root);
+                    sources.push_back(root + "/payloads");
+                }
+                for (const Title &file : library::scan_payloads(sources))
+                {
+                    const auto name = file.path.substr(file.path.rfind('/') + 1);
+                    const auto output = destination + "/" + name;
+                    struct stat info = {};
+                    if (::lstat(output.c_str(), &info) == 0)
+                    {
+                        ++result->skipped;
+                        continue;
+                    }
+                    std::string bytes;
+                    if (!save::read_file(file.path, &bytes, 32u << 20) ||
+                        !bytes.starts_with("\x7f"
+                                           "ELF") ||
+                        !save::ensure_directory(destination) ||
+                        !save::write_atomic(output, bytes).empty())
+                        ++result->failed;
+                    else
+                        ++result->copied;
+                }
+                result->done.store(true);
+            })
+            .detach();
+    }
+
+    void update_payload_import()
+    {
+        if (!payload_import_ || !payload_import_->done.load())
+            return;
+        const auto result = std::exchange(payload_import_, {});
+        if (result->copied > 0)
+            context_.rescan_requested = true;
+        const std::string status = result->copied + result->skipped + result->failed == 0
+                                       ? "No ELF files found on USB"
+                                       : std::to_string(result->copied) + " imported · " +
+                                             std::to_string(result->skipped) +
+                                             " already present · " +
+                                             std::to_string(result->failed) + " failed";
+        show_note(result->failed == 0, status);
+    }
+
     void open_home_shortcut(int shortcut, app::Feedback &feedback)
     {
-        constexpr int collections[] = {kHubPayloads, kHubRecent, kHubManage};
+        constexpr int collections[] = {kHubPayloads, kHubMedia, kHubManage};
         if (shortcut < static_cast<int>(std::size(collections)))
             open_hub(collections[shortcut], feedback);
         else
@@ -3020,8 +3103,9 @@ class Library final : public app::Concept
             if (end != std::string::npos &&
                 std::sscanf(line.data() + (versioned ? 3 : 0), "%d %d %d", &saved_mode,
                             &saved_storage, &saved_reverse) == 3 &&
-                saved_mode >= -1 && saved_mode <= kHubRecent && saved_storage >= 0 &&
-                saved_storage < static_cast<int>(kHubStorage.size()))
+                saved_mode >= -1 && saved_mode <= kHubMedia && saved_storage >= 0 &&
+                saved_storage < static_cast<int>(kHubStorage.size()) &&
+                (saved_mode != kHubMedia || title->category == library::Category::media))
             {
                 // Dreamcast was inserted before Recomp Games in the v2 tab order.
                 mode = saved_mode + (!versioned && saved_mode >= 16 ? 1 : 0);
@@ -3145,7 +3229,11 @@ class Library final : public app::Concept
             title != nullptr ? title->name : std::string("Game"), 32, 1500);
         ui::text(list, fonts.semibold, name.c_str(), 960, 752, 32, Color::rgb(0xf2f6ff),
                  gfx::Align::center);
-        ui::text(list, fonts.regular, "Launching game", 960, 805, 24, blue, gfx::Align::center);
+        ui::text(list, fonts.regular,
+                 hub_mode_ == kHubMedia      ? "Opening media app"
+                 : hub_mode_ == kHubPayloads ? "Starting payload"
+                                             : "Launching game",
+                 960, 805, 24, blue, gfx::Align::center);
     }
 
     static void hub_panel(gfx::DrawList &list, const Rect &r, bool focused,
@@ -3159,6 +3247,28 @@ class Library final : public app::Concept
                            Color::rgb(0x050812));
         list.bordered_rect(r, 10.0f, Color::rgb(0x000000, 0.0f), focused ? 3.0f : 1.0f,
                            accent.with_alpha(focused ? 1.0f : 0.55f));
+    }
+
+    void draw_tab_electricity(gfx::DrawList &list, Rect card) const
+    {
+        const float phase = context_.settings.reduced_motion ? 0.5f : age_ * 8.0f;
+        const auto edge = [&](float left, float top, float width, float direction)
+        {
+            constexpr int segments = 10;
+            float previous_y = top;
+            for (int i = 1; i <= segments; ++i)
+            {
+                const float x1 = left + width * (i - 1) / segments;
+                const float x2 = left + width * i / segments;
+                const float shape = std::sin(i * 2.37f + phase) * 1.7f + (i % 2 ? 3.3f : 0.0f);
+                const float y = top + (i == segments ? 0.0f : direction * shape);
+                list.line(x1, previous_y, x2, y, 6, Color::rgb(0x137dff, 0.45f));
+                list.line(x1, previous_y, x2, y, 2, Color::rgb(0xb4edff, 0.95f));
+                previous_y = y;
+            }
+        };
+        edge(card.x + 8, card.y - 1, card.w - 16, -1.0f);
+        edge(card.x + 8, card.y + card.h + 1, card.w - 16, 1.0f);
     }
 
     const library::PlatformLogo *platform_image(std::string_view key) const
@@ -3248,6 +3358,8 @@ class Library final : public app::Concept
                                gfx::mix(Color::rgb(0x0b1123), accent, tint));
             list.bordered_rect(card, 9, Color::rgb(0x000000, 0.0f), focused ? 3.0f : 1.0f,
                                accent.with_alpha(focused ? 1.0f : 0.65f));
+            if (focused)
+                draw_tab_electricity(list, card);
             const auto *hardware = platform_image(std::string("hardware-") + tile.logo);
             const Rect logo{card.x + 12, card.y + (hardware ? 10.0f : 26.0f), card.w - 24,
                             hardware ? 27.0f : 44.0f};
@@ -3272,8 +3384,11 @@ class Library final : public app::Concept
         {
             constexpr std::uint32_t colours[] = {0xb65bff, 0x39a4ff, 0x25dcad, 0xffa143};
             const Rect card{96.0f + 435.0f * i, 912, 423, 58};
-            const Color accent = Color::rgb(colours[i]);
-            hub_panel(list, card, home_shortcuts_focused_ && home_shortcut_ == i, accent);
+            const bool focused = home_shortcuts_focused_ && home_shortcut_ == i;
+            const Color accent = Color::rgb(focused ? 0x42bfff : colours[i]);
+            hub_panel(list, card, focused, accent);
+            if (focused)
+                draw_tab_electricity(list, card);
             ui::text(list, fonts.semibold, kHomeShortcuts[i], card.cx(), card.y + 37, 23, ink,
                      gfx::Align::center);
         }
@@ -3434,11 +3549,13 @@ class Library final : public app::Concept
             return;
         }
 
+        const bool media = hub_mode_ == kHubMedia;
+        const bool payloads = hub_mode_ == kHubPayloads;
         const char *heading = hub_mode_ < kHubSearch        ? kHubTiles[hub_mode_].label
                               : hub_mode_ == kHubSearch     ? "Search all games"
                               : hub_mode_ == kHubFavourites ? "Favourites"
                               : hub_mode_ == kHubPayloads   ? "Payloads"
-                                                            : "Recently Played";
+                                                            : "Media";
         const float shown = context_.settings.reduced_motion ? 1.0f : tween::cubic_out(hub_open_);
         const Color violet = Color::rgb(0xa477ff);
         list.push_opacity(shown);
@@ -3447,7 +3564,9 @@ class Library final : public app::Concept
                   violet);
         ui::text(list, fonts.display, heading, 115, 161, 32, ink);
         const std::string summary = std::to_string(hub_rows_.size()) +
-                                    (hub_mode_ == kHubPayloads ? " payloads" : " games") +
+                                    (payloads ? " payloads"
+                                     : media  ? " installed apps"
+                                              : " games") +
                                     (query_.empty() ? "" : "  /  " + query_);
         const std::string fitted = fonts.regular.font->fit(summary, 20, 380);
         ui::text(list, fonts.regular, fitted.c_str(), 115, 194, 20, muted);
@@ -3487,13 +3606,14 @@ class Library final : public app::Concept
         {
             const bool unavailable = hub_mode_ < kHubSearch && !kHubTiles[hub_mode_].integrated;
             ui::text(list, fonts.regular,
-                     unavailable                 ? "Scanner not integrated"
-                     : hub_mode_ == kHubPayloads ? "No payloads found"
-                                                 : "No games found",
+                     unavailable ? "Scanner not integrated"
+                     : payloads  ? "No payloads found"
+                     : media     ? "No installed media apps found"
+                                 : "No games found",
                      115, 249, 23, muted);
         }
 
-        const bool results = hub_mode_ == kHubSearch || !query_.empty();
+        const bool results = hub_mode_ == kHubSearch || (!media && !payloads && !query_.empty());
         const Title *title = hub_title();
         hub_panel(list, kHubVideo, false, violet);
         hub_panel(list, kHubDetails, false, violet);
@@ -3518,11 +3638,21 @@ class Library final : public app::Concept
                            {art.cx() - width / 2, art.cy() - height / 2, width, height},
                            {0, 0, 1, 1}, ink, 8);
             }
+            else if (media && artwork != 0)
+            {
+                const float width = std::min(art.w - 40, (art.h - 40) * artwork_aspect);
+                const float height = width / artwork_aspect;
+                list.image(artwork, {art.cx() - width / 2, art.cy() - height / 2, width, height},
+                           {0, 0, 1, 1}, ink, 8);
+            }
             else
-                ui::text(list, fonts.regular, "No gameplay preview", art.cx(), art.cy(), 26, muted,
-                         gfx::Align::center);
+                ui::text(list, fonts.regular,
+                         media      ? "Media app"
+                         : payloads ? "Local ELF file"
+                                    : "No gameplay preview",
+                         art.cx(), art.cy(), 26, muted, gfx::Align::center);
 
-            const bool show_cover = artwork != 0;
+            const bool show_cover = artwork != 0 && !media;
             if (show_cover)
             {
                 const float width = std::min(207.0f, 300.0f * artwork_aspect);
@@ -3542,7 +3672,9 @@ class Library final : public app::Concept
                                                     description_request_->key == description_key_ &&
                                                     description_id_ == title->id
                                                 ? "Looking up description…"
-                                                : "No description available";
+                                            : media    ? "Open this app to stream on your PS5."
+                                            : payloads ? "Run this file using the console's loader."
+                                                       : "No description available";
             ui::paragraph(list, fonts.regular, description, title_x, 652, 23, text_width, 27, muted,
                           5);
             if (online)
@@ -3593,9 +3725,12 @@ class Library final : public app::Concept
             ui::text(list, fonts.regular, ("Size: " + size).c_str(), title_x + 350, 801, 22, muted);
             const char *action = results                                         ? "Game Details"
                                  : opens_standalone_shelf(game_emulator(*title)) ? "Open Emulator"
+                                 : media                                         ? "Open App"
+                                 : payloads                                      ? "Run Payload"
                                  : hub_can_play(*title)                          ? "Play Game"
                                                         : "Play Unavailable";
-            const char *actions[] = {action, "Game Options", "Manage Content", "More"};
+            const char *actions[] = {action, media || payloads ? "Options" : "Game Options",
+                                     media || payloads ? "Info" : "Manage Content", "More"};
             for (int i = 0; i < kHubActionCount; ++i)
             {
                 const Rect button = hub_action_button(i);
@@ -3605,17 +3740,22 @@ class Library final : public app::Concept
             }
         }
         else
-            ui::text(list, fonts.regular, "No game selected", kHubDetails.cx(), kHubDetails.cy(),
-                     26, muted, gfx::Align::center);
+            ui::text(list, fonts.regular,
+                     media      ? "Install streaming apps from the PS5 Media home"
+                     : payloads ? "Press Square to import ELF files from USB"
+                                : "No game selected",
+                     kHubDetails.cx(), kHubDetails.cy(), 26, muted, gfx::Align::center);
         list.pop_transform();
         list.pop_opacity();
-        const char *enter = results ? "Details" : "Play";
+        const char *enter = results ? "Details" : media ? "Open" : payloads ? "Run" : "Play";
         const bool per_game = has_platform_game_settings();
         const ui::Hint hints[] = {
             {confirm, enter},
             {back, "Back"},
             {ui::Button::triangle, title && title->is_rom() ? "Game Options" : "Search"},
-            {ui::Button::square, per_game ? "Game Settings" : "Game Options"},
+            {ui::Button::square, payloads   ? "Import USB"
+                                 : per_game ? "Game Settings"
+                                            : "Options"},
             {ui::Button::l1, "Storage"},
             {ui::Button::r1, "Sort"},
             {ui::Button::r2, "Cheats and Patches"}};
@@ -10288,7 +10428,7 @@ class Library final : public app::Concept
         if (sort == Sort::played || sort == Sort::most_played || sort == Sort::largest ||
             sort == Sort::smallest)
             rebuild();
-        else if (hub_mode_ == -1 || hub_mode_ == kHubRecent)
+        else if (hub_mode_ == -1)
             rebuild_hub();
     }
 
@@ -12612,6 +12752,7 @@ class Library final : public app::Concept
     app::Context &context_;
     orion::ThemeLibrary themes_; // before the look, which is read through it
     orion::LanguageLibrary languages_;
+    std::shared_ptr<PayloadImport> payload_import_;
     std::string hub_launch_id_;
     float hub_launch_time_ = 0.0f;
     int hub_mode_ = -1; // home; -2 is the existing management library
