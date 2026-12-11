@@ -1286,6 +1286,30 @@ class Library final : public app::Concept
             frame.backdrop.time = 1.0f - std::cos(phase);
             frame.backdrop.params[0] = wave * 52.0f;
             frame.backdrop.params[1] = std::sin(phase * 2.0f) * 24.0f;
+            if (!own)
+            {
+                const Title *game = hub_mode_ == -1 ? hub_title() : nullptr;
+                const auto *scenery = platform_image("hub-alpine");
+                if (scenery)
+                {
+                    const Rect screen{0, 0, 1920, 1080};
+                    frame.scene.image(scenery->texture, screen, fill_uv(scenery->aspect),
+                                      Color::rgb(0xffffff, hub_mode_ == -1 ? 1.0f : 0.6f));
+                }
+                if (game && game->wide_texture && game->wide_width > 0 && game->wide_height > 0)
+                {
+                    const Rect hero{0, 0, 1920, 543};
+                    const float aspect = static_cast<float>(game->wide_width) / game->wide_height;
+                    frame.scene.image(game->wide_texture, hero, fill_uv(aspect, hero.w / hero.h),
+                                      Color::rgb(0xffffff));
+                    frame.scene.gradient_rect({0, 329, 1920, 214}, 0, Color::rgb(0x030b20, 0.0f),
+                                              Color::rgb(0x030b20));
+                }
+                frame.scene.gradient_rect({0, 0, 1920, 95}, 0, Color::rgb(0x030b20, 0.85f),
+                                          Color::rgb(0x030b20, 0.0f));
+                if (hub_mode_ == -1)
+                    frame.scene.rounded_rect({0, 100, 715, 260}, 10, Color::rgb(0x030b20, 0.48f));
+            }
             frame.scene.arc(930 + wave * 90, 1740, 1070, 4, -3.05f, -0.12f,
                             Color::rgb(0x438dff, 0.35f));
             frame.scene.arc(1000 - wave * 105, 1840, 1190, 3, -3.02f, -0.11f,
@@ -1442,7 +1466,7 @@ class Library final : public app::Concept
                                                                    "Install from network storage",
                                                                    "Storage and file locations",
                                                                    "Favourites"};
-    static constexpr int kHubActionCount = 4;
+    static constexpr int kHubActionCount = 5;
 
     static constexpr float kStartupSeconds = 1.05f;
     static constexpr int kPlatformColumns = 9;
@@ -1463,13 +1487,14 @@ class Library final : public app::Concept
     static constexpr std::array<const char *, 4> kHubStorage = {"All storage", "Internal",
                                                                 "External", "Expansion Bay"};
 
-    static constexpr Rect kHubVideo{809, 122, 1014, 416};
-    static constexpr Rect kHubDetails{809, 552, 1014, 416};
-    static constexpr int kHubVisibleRows = 12;
+    static constexpr Rect kHubVideo{746, 118, 1136, 462};
+    static constexpr Rect kHubDetails{746, 594, 1136, 316};
+    static constexpr Rect kHubList{38, 118, 684, 792};
+    static constexpr int kHubVisibleRows = 8;
 
     static Rect hub_action_button(int action)
     {
-        return {kHubDetails.x + 20.0f + action * 246.0f, 903, 235, 49};
+        return {38.0f + action * 233.0f, 968, 220, 66};
     }
 
     static int hub_storage_of(const Title &title)
@@ -1828,14 +1853,19 @@ class Library final : public app::Concept
                 if (input.is_pressed(Action::confirm))
                 {
                     const int action = hub_pane_ == HubPane::actions ? hub_action_ : 0;
-                    if (action == 3)
-                        open_hub_more(*title, feedback);
+                    if (action == 1 && open_game_settings(*title, feedback))
+                        return;
+                    if (action == 3 && orion::cheatrunner::supports(*title))
+                        open_cheat_runner(*title, feedback);
+                    else if (action == 3 && open_game_settings(*title, feedback))
+                        return;
                     else if (action > 0 || hub_mode_ == kHubSearch ||
                              (!query_.empty() && hub_mode_ != kHubMedia &&
                               hub_mode_ != kHubPayloads))
                         open_details(title->id, feedback,
-                                     action == 2 ? orion::TitleDetails::Page::content
-                                                 : orion::TitleDetails::Page::options);
+                                     action == 4   ? orion::TitleDetails::Page::details
+                                     : action >= 2 ? orion::TitleDetails::Page::content
+                                                   : orion::TitleDetails::Page::options);
                     else
                         queue_hub_launch(title->id, feedback);
                 }
@@ -1980,6 +2010,8 @@ class Library final : public app::Concept
             {
                 if (input.is_pressed(Action::confirm))
                     queue_hub_launch(title->id, feedback);
+                else if (input.is_pressed(Action::menu))
+                    open_hub_more(*title, feedback);
                 else if (input.is_pressed(Action::west) && !open_game_settings(*title, feedback))
                     open_details(title->id, feedback, orion::TitleDetails::Page::options);
             }
@@ -3240,7 +3272,7 @@ class Library final : public app::Concept
                           Color accent = Color::rgb(0x36baff))
     {
         if (focused)
-            list.glow(r, 12.0f, 22.0f, accent.with_alpha(0.6f));
+            list.glow(r, 12.0f, 24.0f, accent.with_alpha(0.76f));
         list.gradient_rect(r, 10.0f,
                            focused ? gfx::mix(Color::rgb(0x12152b), accent, 0.45f)
                                    : gfx::mix(Color::rgb(0x090e17), accent, 0.08f),
@@ -3341,8 +3373,8 @@ class Library final : public app::Concept
         const Color cyan = Color::rgb(0x42bfff);
         for (int i = 0; i < kHubSearch; ++i)
         {
-            const Rect card{96.0f + 193.0f * (i % kPlatformColumns),
-                            694.0f + 104.0f * (i / kPlatformColumns), 183, 96};
+            const Rect card{38.0f + 206.0f * (i % kPlatformColumns),
+                            652.0f + 133.0f * (i / kPlatformColumns), 198, 123};
             const HubTile &tile = kHubTiles[i];
             const bool focused = hub_pane_ == HubPane::platforms && !home_shortcuts_focused_ &&
                                  !home_recent_focused_ && hub_platform_ == i;
@@ -3355,23 +3387,23 @@ class Library final : public app::Concept
                 list.glow(card, 10, 20, cyan.with_alpha(0.8f));
             const float tint = focused ? 0.36f : i == hub_mode_ ? 0.27f : 0.18f;
             list.gradient_rect(card, 9, Color::rgb(0x030611),
-                               gfx::mix(Color::rgb(0x0b1123), accent, tint));
+                               gfx::mix(Color::rgb(0x0b1123), accent, tint + 0.12f));
             list.bordered_rect(card, 9, Color::rgb(0x000000, 0.0f), focused ? 3.0f : 1.0f,
                                accent.with_alpha(focused ? 1.0f : 0.65f));
             if (focused)
                 draw_tab_electricity(list, card);
             const auto *hardware = platform_image(std::string("hardware-") + tile.logo);
-            const Rect logo{card.x + 12, card.y + (hardware ? 10.0f : 26.0f), card.w - 24,
-                            hardware ? 27.0f : 44.0f};
+            const Rect logo{card.x + 10, card.y + (hardware ? 9.0f : 16.0f), card.w - 20,
+                            hardware ? 29.0f : 37.0f};
             if (!draw_platform_logo(list, tile, logo, ink))
                 ui::text(list, fonts.semibold, tile.label, card.cx(), card.y + 61, 20, ink,
                          gfx::Align::center);
             if (hardware)
-                draw_platform_image(list, *hardware, {card.x + 22, card.y + 37, card.w - 44, 57},
+                draw_platform_image(list, *hardware, {card.x + 12, card.y + 39, card.w - 24, 81},
                                     Color::rgb(0xffffff));
             const std::string count =
                 tile.integrated || hub_counts_[i] > 0 ? std::to_string(hub_counts_[i]) : "—";
-            ui::text(list, fonts.semibold, count.c_str(), card.x + card.w - 12, card.y + 86, 18,
+            ui::text(list, fonts.semibold, count.c_str(), card.x + card.w - 12, card.y + 111, 18,
                      muted, gfx::Align::right);
         }
     }
@@ -3383,20 +3415,53 @@ class Library final : public app::Concept
         for (int i = 0; i < static_cast<int>(kHomeShortcuts.size()); ++i)
         {
             constexpr std::uint32_t colours[] = {0xb65bff, 0x39a4ff, 0x25dcad, 0xffa143};
-            const Rect card{96.0f + 435.0f * i, 912, 423, 58};
+            const Rect card{32.0f + 467.0f * i, 937, 453, 67};
             const bool focused = home_shortcuts_focused_ && home_shortcut_ == i;
             const Color accent = Color::rgb(focused ? 0x42bfff : colours[i]);
             hub_panel(list, card, focused, accent);
             if (focused)
                 draw_tab_electricity(list, card);
-            ui::text(list, fonts.semibold, kHomeShortcuts[i], card.cx(), card.y + 37, 23, ink,
-                     gfx::Align::center);
+            const float x = card.x + 100;
+            const float y = card.cy();
+            const Color icon = Color::rgb(colours[i]);
+            list.glow({x - 20, y - 20, 40, 40}, 10, 16, icon.with_alpha(0.4f));
+            if (i == 0)
+            {
+                list.bordered_rect({x - 14, y - 14, 28, 28}, 4, icon.with_alpha(0.1f), 3, icon);
+                for (int pin = -8; pin <= 8; pin += 8)
+                {
+                    list.line(x + pin, y - 14, x + pin, y - 23, 3, icon);
+                    list.line(x + pin, y + 14, x + pin, y + 23, 3, icon);
+                    list.line(x - 14, y + pin, x - 23, y + pin, 3, icon);
+                    list.line(x + 14, y + pin, x + 23, y + pin, 3, icon);
+                }
+            }
+            else if (i == 1)
+            {
+                list.bordered_rect({x - 20, y - 14, 40, 28}, 5, icon.with_alpha(0.1f), 3, icon);
+                list.line(x - 4, y - 6, x + 7, y, 3, icon);
+                list.line(x + 7, y, x - 4, y + 6, 3, icon);
+                list.line(x - 4, y + 6, x - 4, y - 6, 3, icon);
+            }
+            else if (i == 2)
+            {
+                list.line(x, y - 20, x, y + 7, 5, icon);
+                list.line(x - 10, y - 2, x, y + 8, 5, icon);
+                list.line(x + 10, y - 2, x, y + 8, 5, icon);
+                list.line(x - 20, y + 15, x + 20, y + 15, 5, icon);
+            }
+            else
+            {
+                list.line(x - 15, y + 15, x + 7, y - 7, 8, icon);
+                list.arc(x + 8, y - 8, 12, 4, 0.1f, 4.7f, icon);
+            }
+            ui::text(list, fonts.semibold, kHomeShortcuts[i], card.x + 155, card.y + 43, 31, ink);
         }
         const ui::Hint hints[] = {{confirm, "Open"},
                                   {ui::Button::triangle, "Search"},
                                   {ui::Button::right_stick, "Settings"}};
-        ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, std::size(hints), 1824, true,
-                       {.size = 32, .text_size = 22, .cy = 1004});
+        ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, std::size(hints), 1885, true,
+                       {.size = 32, .text_size = 22, .cy = 1041});
     }
 
     void draw_home_recent(gfx::DrawList &list) const
@@ -3405,34 +3470,34 @@ class Library final : public app::Concept
         const Color ink = Color::rgb(0xf0f5ff);
         const Color muted = Color::rgb(0xa7bbd7);
         const Color cyan = Color::rgb(0x42bfff);
-        const Rect hero{96, 122, 1728, 271};
-        hub_panel(list, hero, false, cyan);
         if (const auto *title = hub_title())
         {
-            const auto art = title->wide_texture != 0 ? title->wide_texture : title->texture;
-            if (art != 0)
-            {
-                const Rect picture = title->wide_texture != 0 ? Rect{1050, 122, 774, 271}
-                                                              : Rect{1414, 135, 250, 245};
-                list.image(art, picture, {0, 0, 1, 1}, Color::rgb(0xffffff, 0.87f), 14);
-            }
-            const auto name = fonts.display.font->fit(title->name, 60, 840);
-            ui::text(list, fonts.display, name.c_str(), 132, 223, 60, ink);
+            const auto name = fonts.display.font->fit(title->name, 68, 790);
+            ui::text(list, fonts.display, name.c_str(), 70, 169, 68, ink);
             const auto platform = title->is_rom() ? library::short_system_name(title->system)
                                                   : library::platform_name(title->platform);
-            ui::text(list, fonts.semibold, platform, 136, 269, 25, cyan);
+            ui::text(list, fonts.semibold, platform, 74, 202, 25, cyan);
             if (!title->description.empty())
-                ui::paragraph(list, fonts.regular, title->description, 136, 309, 22, 800, 28, muted,
-                              2);
+                ui::paragraph(list, fonts.regular, title->description, 74, 234, 22, 590, 24, ink,
+                              3);
+            const Rect play{70, 298, 290, 56};
+            hub_panel(list, play, home_recent_focused_, cyan);
+            ui::text(list, fonts.semibold, "▶  Play Game", play.cx(), play.y + 36, 27, ink,
+                     gfx::Align::center);
+            const Rect more{384, 298, 57, 56};
+            hub_panel(list, more, false, cyan);
+            ui::text(list, fonts.semibold, "···", more.cx(), more.y + 35, 29, ink,
+                     gfx::Align::center);
         }
         else
         {
-            ui::text(list, fonts.display, "Recently Played", 132, 228, 54, ink);
-            ui::text(list, fonts.regular, "Games you play will appear here.", 136, 284, 25, muted);
+            ui::text(list, fonts.display, "ORION", 70, 180, 73, ink);
+            ui::text(list, fonts.regular, "Choose a platform to open your library.", 74, 223, 25,
+                     muted);
         }
 
-        ui::text(list, fonts.semibold, "Recently Played", 96, 432, 31, ink);
-        constexpr int visible = 9;
+        ui::text(list, fonts.semibold, "Recently Played", 55, 396, 34, ink);
+        constexpr int visible = 8;
         const int count = static_cast<int>(hub_rows_.size());
         const int first = std::clamp(hub_row_ - visible / 2, 0, std::max(0, count - visible));
         for (int i = first; i < std::min(count, first + visible); ++i)
@@ -3440,11 +3505,18 @@ class Library final : public app::Concept
             const auto *title = find_title(hub_rows_[i]);
             if (title == nullptr)
                 continue;
-            const Rect card{96.0f + (i - first) * 193.0f, 449, 183, 187};
-            const bool selected = home_recent_focused_ && hub_row_ == i;
+            const Rect card{47.0f + (i - first) * 230.0f, 418, 219, 180};
+            const bool selected = hub_row_ == i;
             hub_panel(list, card, selected, cyan);
-            if (title->texture != 0)
-                list.image(title->texture, card.inset(3), {0, 0, 1, 1}, ink, 9);
+            const auto art = title->texture != 0 ? title->texture : title->sharp_texture;
+            if (art != 0)
+            {
+                const float aspect =
+                    title->icon_height > 0
+                        ? static_cast<float>(title->icon_width) / title->icon_height
+                        : 1.0f;
+                list.image(art, card.inset(3), fill_uv(aspect, card.w / card.h), ink, 9);
+            }
             list.gradient_rect({card.x + 3, card.y + 118, card.w - 6, 66}, 8,
                                Color::rgb(0x030711, 0.08f), Color::rgb(0x030711, 0.98f));
             const auto name = fonts.semibold.font->fit(title->name, 19, card.w - 20);
@@ -3453,7 +3525,10 @@ class Library final : public app::Concept
             if (selected)
                 list.bordered_rect(card, 10, Color::rgb(0x000000, 0), 3, cyan);
         }
-        ui::text(list, fonts.semibold, "Emulator Hub", 96, 676, 31, ink);
+        ui::text(list, fonts.semibold, "Emulator Hub", 55, 635, 34, ink);
+        list.line(35, 645, 1885, 645, 5, cyan.with_alpha(0.30f));
+        list.line(35, 645, 1885, 645, 1, cyan);
+        list.line(35, 922, 1885, 922, 2, cyan.with_alpha(0.7f));
     }
 
     void draw_hub(gfx::DrawList &list) const
@@ -3469,17 +3544,31 @@ class Library final : public app::Concept
         ui::text(list, fonts.display, "ORION", 56, 68, 48, ink, gfx::Align::left, 5.0f);
         ui::text(list, fonts.semibold, "MEDIA CENTER", 59, 93, 17, cyan, gfx::Align::left, 5.0f);
         // Real drive values only. The same helper supplies internal and USB totals.
-        if (!hub_ftp_.empty())
+        if (hub_mode_ == -1 && !hub_ftp_.empty())
         {
             const Rect ftp{295, 36, 366, 42};
             hub_panel(list, ftp, false, cyan);
             ui::text(list, fonts.semibold, hub_ftp_.c_str(), ftp.cx(), 64, 20, ink,
                      gfx::Align::center);
         }
-        float x = 735.0f;
+        if (hub_mode_ >= 0 && hub_mode_ < kHubSearch)
+        {
+            const auto &tile = kHubTiles[hub_mode_];
+            list.line(287, 18, 287, 82, 1.5f, muted);
+            const bool has_logo = draw_platform_logo(list, tile, {323, 24, 148, 51}, ink);
+            std::string name = tile.label;
+            if (const auto *emulator = platform_emulator())
+                name += " Emulator (" + emulator->name + ")";
+            else
+                name += " Library";
+            const float left = has_logo ? 492.0f : 323.0f;
+            const std::string label = fonts.semibold.font->fit(name, 27, 1080 - left);
+            ui::text(list, fonts.semibold, label.c_str(), left, 58, 27, ink);
+        }
+        float x = 1230.0f;
         for (const orion::Drive &drive : hub_drives_)
         {
-            if (drive.space.capacity == 0 || x > 1440.0f)
+            if (drive.space.capacity == 0 || x > 1520.0f)
                 continue;
             const std::uint64_t used =
                 drive.space.capacity - std::min(drive.space.free, drive.space.capacity);
@@ -3488,21 +3577,21 @@ class Library final : public app::Concept
                                           ? "External " + std::to_string(drive.number + 1)
                                           : "Expansion Bay";
             const std::string amount =
-                orion::format_bytes(used) + " used / " + orion::format_bytes(drive.space.capacity);
+                orion::format_bytes(used) + " / " + orion::format_bytes(drive.space.capacity);
             const std::string free = orion::format_bytes(drive.space.free) + " free";
-            ui::text(list, fonts.semibold, label.c_str(), x, 43, 18, muted);
-            ui::text(list, fonts.regular, amount.c_str(), x, 66, 17, ink);
-            list.rounded_rect({x, 77, 225, 5}, 2.5f, Color::rgb(0x233450));
+            const std::string drive_label = fonts.regular.font->fit(label + " " + amount, 17, 228);
+            ui::text(list, fonts.regular, drive_label.c_str(), x, 27, 17, ink);
+            list.rounded_rect({x, 39, 225, 7}, 2.5f, Color::rgb(0x233450));
             list.rounded_rect(
-                {x, 77,
+                {x, 39,
                  225.0f * static_cast<float>(static_cast<double>(used) /
                                              static_cast<double>(drive.space.capacity)),
-                 5},
+                 7},
                 2.5f, cyan);
-            ui::text(list, fonts.regular, free.c_str(), x, 105, 17, muted);
+            ui::text(list, fonts.regular, free.c_str(), x, 67, 17, muted);
             x += 240.0f;
         }
-        ui::text(list, fonts.semibold, hub_time_.c_str(), 1824, 58, 25, ink, gfx::Align::right);
+        ui::text(list, fonts.semibold, hub_time_.c_str(), 1885, 48, 31, ink, gfx::Align::right);
         const char *network = "";
         switch (hub_network_)
         {
@@ -3521,10 +3610,14 @@ class Library final : public app::Concept
         case sys::NetworkStatus::unknown:
             break;
         }
-        ui::text(list, fonts.regular, network, 1824, 86, 18, muted, gfx::Align::right);
-        const Rect search{1500, 29, 180, 55};
-        hub_panel(list, search, false);
-        ui::text(list, fonts.semibold, "Search", search.cx(), 65, 22, ink, gfx::Align::center);
+        if (hub_network_ == sys::NetworkStatus::wifi)
+        {
+            for (int ring = 1; ring <= 3; ++ring)
+                list.arc(1763, 48, 7.0f * ring, 3, -2.35f, -0.79f, cyan);
+            list.rounded_rect({1761, 46, 4, 4}, 2, cyan);
+        }
+        else
+            ui::text(list, fonts.regular, network, 1783, 84, 17, muted, gfx::Align::right);
 
         if (hub_mode_ == -1)
         {
@@ -3551,29 +3644,40 @@ class Library final : public app::Concept
 
         const bool media = hub_mode_ == kHubMedia;
         const bool payloads = hub_mode_ == kHubPayloads;
-        const char *heading = hub_mode_ < kHubSearch        ? kHubTiles[hub_mode_].label
-                              : hub_mode_ == kHubSearch     ? "Search all games"
-                              : hub_mode_ == kHubFavourites ? "Favourites"
-                              : hub_mode_ == kHubPayloads   ? "Payloads"
-                                                            : "Media";
+        const std::string heading = hub_mode_ == 2 ? "PlayStation 3 Games"
+                                    : hub_mode_ < kHubSearch
+                                        ? std::string(kHubTiles[hub_mode_].label) + " Games"
+                                    : hub_mode_ == kHubSearch     ? "Search all games"
+                                    : hub_mode_ == kHubFavourites ? "Favourites"
+                                    : payloads                    ? "Payloads"
+                                                                  : "Media";
         const float shown = context_.settings.reduced_motion ? 1.0f : tween::cubic_out(hub_open_);
-        const Color violet = Color::rgb(0xa477ff);
+        const Color violet = cyan;
         list.push_opacity(shown);
         list.push_transform(1.0f, 0.0f, 0.0f, 0.0f, 12.0f * (1.0f - shown));
-        hub_panel(list, {96, kHubVideo.y, 695, kHubDetails.y + kHubDetails.h - kHubVideo.y}, false,
-                  violet);
-        ui::text(list, fonts.display, heading, 115, 161, 32, ink);
+        const auto frame = [&](Rect panel)
+        {
+            list.glow(panel, 17, 25, cyan.with_alpha(0.43f));
+            hub_panel(list, panel, false, cyan);
+            list.bordered_rect(panel, 17, Color::rgb(0x000000, 0), 2, cyan);
+        };
+        list.line(35, 102, 1885, 102, 2, cyan.with_alpha(0.82f));
+        list.line(35, 939, 1885, 939, 3, cyan.with_alpha(0.82f));
+        frame(kHubList);
+        const std::string label = fonts.display.font->fit(heading, 30, 438);
+        ui::text(list, fonts.display, label.c_str(), 70, 163, 30, ink);
         const std::string summary = std::to_string(hub_rows_.size()) +
                                     (payloads ? " payloads"
                                      : media  ? " installed apps"
                                               : " games") +
                                     (query_.empty() ? "" : "  /  " + query_);
-        const std::string fitted = fonts.regular.font->fit(summary, 20, 380);
-        ui::text(list, fonts.regular, fitted.c_str(), 115, 194, 20, muted);
-        ui::text(list, fonts.regular, kHubStorage[hub_storage_], 771, 192, 20, muted,
+        const std::string fitted = fonts.regular.font->fit(summary, 18, 380);
+        ui::text(list, fonts.regular, fitted.c_str(), 72, 186, 18, muted);
+        ui::text(list, fonts.regular, kHubStorage[hub_storage_], 691, 186, 18, muted,
                  gfx::Align::right);
-        ui::text(list, fonts.semibold, hub_reverse_ ? "Z–A" : "A–Z", 771, 161, 20, ink,
-                 gfx::Align::right);
+        ui::text(list, fonts.semibold, hub_reverse_ ? "Sort: Title (Z–A)" : "Sort: Title (A–Z)",
+                 691, 157, 21, ink, gfx::Align::right);
+        list.line(59, 194, 700, 194, 1.5f, cyan.with_alpha(0.65f));
         const int count = static_cast<int>(hub_rows_.size());
         const int first =
             std::max(0, std::min(hub_row_ - kHubVisibleRows / 2, count - kHubVisibleRows));
@@ -3582,25 +3686,61 @@ class Library final : public app::Concept
             const Title *title = find_title(hub_rows_[static_cast<std::size_t>(i)]);
             if (title == nullptr)
                 continue;
-            const Rect row{110, 209.0f + (i - first) * 63.0f, 667, 55};
-            hub_panel(list, row, i == hub_row_ && hub_pane_ == HubPane::games, violet);
-            const Rect thumbnail{row.x + 7, row.y + 5, 44, 44};
+            const Rect row{56, 202.0f + (i - first) * 86.0f, 638, 79};
+            const bool focus = i == hub_row_ && hub_pane_ == HubPane::games;
+            if (focus)
+                hub_panel(list, row, true, cyan);
+            else
+                list.line(row.x + 9, row.y + row.h + 2, row.x + row.w - 8, row.y + row.h + 2, 1,
+                          cyan.with_alpha(0.24f));
+            const Rect thumbnail{row.x + 9, row.y + 4, 119, 71};
             const auto icon = title->texture != 0 ? title->texture : title->sharp_texture;
             if (icon != 0)
-                list.image(icon, thumbnail, {0, 0, 1, 1}, ink, 6);
+            {
+                const float aspect =
+                    title->icon_height > 0
+                        ? static_cast<float>(title->icon_width) / title->icon_height
+                        : 1.0f;
+                list.image(icon, thumbnail, fill_uv(aspect, thumbnail.w / thumbnail.h), ink, 7);
+            }
             else
             {
-                list.rounded_rect(thumbnail, 6, Color::rgb(0x242a49));
+                list.rounded_rect(thumbnail, 7, Color::rgb(0x13294a));
                 const int category = hub_category(*title);
                 if (category >= 0)
-                    draw_platform_logo(list, kHubTiles[category], thumbnail.inset(5), muted);
+                    draw_platform_logo(list, kHubTiles[category], thumbnail.inset(12), muted);
             }
-            const std::string name = fonts.semibold.font->fit(title->name, 22, 432);
-            ui::text(list, fonts.semibold, name.c_str(), row.x + 64, row.y + 36, 22, ink);
+            const std::string name = fonts.semibold.font->fit(title->name, 26, 365);
+            ui::text(list, fonts.semibold, name.c_str(), row.x + 146, row.y + 36, 26, ink);
             const int drive = hub_storage_of(*title);
-            const char *location = hub_storage_name(drive);
-            ui::text(list, fonts.regular, location, row.x + row.w - 13, row.y + 36, 17,
-                     drive == 2 ? Color::rgb(0x85eba9) : muted, gfx::Align::right);
+            std::string identity = title->serial.empty() ? title->id : title->serial;
+            if (shows_installed_content(*title))
+            {
+                const auto version = hub_installed_.versions.find(title->id);
+                if (version != hub_installed_.versions.end())
+                    identity += " · " + version->second;
+                else if (!title->version.empty())
+                    identity += " · " + title->version;
+            }
+            const std::string sub = fonts.regular.font->fit(identity, 20, 350);
+            ui::text(list, fonts.regular, sub.c_str(), row.x + 146, row.y + 63, 20, muted);
+            const auto known_size = sizes_.find(title->id);
+            const auto bytes = i == hub_row_                ? hub_title_bytes_
+                               : known_size != sizes_.end() ? known_size->second
+                                                            : 0;
+            if (bytes > 0)
+                ui::text(list, fonts.semibold, orion::format_bytes(bytes).c_str(),
+                         row.x + row.w - 14, row.y + 37, 21, ink, gfx::Align::right);
+            ui::text(list, fonts.regular, hub_storage_name(drive), row.x + row.w - 14, row.y + 62,
+                     18, drive == 2 ? Color::rgb(0x85eba9) : muted, gfx::Align::right);
+        }
+        if (count > kHubVisibleRows)
+        {
+            constexpr float track = 681;
+            const float thumb = track * kHubVisibleRows / count;
+            const float offset = (track - thumb) * first / (count - kHubVisibleRows);
+            list.rounded_rect({704, 205, 7, track}, 3.5f, cyan.with_alpha(0.16f));
+            list.rounded_rect({704, 205 + offset, 7, thumb}, 3.5f, Color::rgb(0x9fdcff));
         }
         if (count == 0)
         {
@@ -3615,11 +3755,11 @@ class Library final : public app::Concept
 
         const bool results = hub_mode_ == kHubSearch || (!media && !payloads && !query_.empty());
         const Title *title = hub_title();
-        hub_panel(list, kHubVideo, false, violet);
+        frame(kHubVideo);
         hub_panel(list, kHubDetails, false, violet);
         if (title != nullptr)
         {
-            const Rect art = kHubVideo;
+            const Rect art = kHubVideo.inset(10);
             const bool preview =
                 !context_.gameplay_preview_path.empty() &&
                 context_.gameplay_preview_path == context_.gameplay_preview_shown &&
@@ -3631,39 +3771,53 @@ class Library final : public app::Concept
             const float artwork_aspect = w > 0 && h > 0 ? static_cast<float>(w) / h : 1.0f;
             if (preview)
             {
-                const float aspect = context_.gameplay_preview_aspect;
-                const float width = std::min(art.w - 20, (art.h - 20) * aspect);
-                const float height = width / aspect;
-                list.image(context_.gameplay_preview_texture,
-                           {art.cx() - width / 2, art.cy() - height / 2, width, height},
-                           {0, 0, 1, 1}, ink, 8);
+                list.image(context_.gameplay_preview_texture, art,
+                           fill_uv(context_.gameplay_preview_aspect, art.w / art.h), ink, 12);
+                list.rounded_rect({art.x, art.y + art.h - 38, art.w, 38}, 8,
+                                  Color::rgb(0x030818, 0.82f));
+                ui::text(list, fonts.semibold, "Gameplay preview", art.x + 18, art.y + art.h - 12,
+                         21, ink);
             }
-            else if (media && artwork != 0)
+            else if (artwork != 0 && media)
             {
                 const float width = std::min(art.w - 40, (art.h - 40) * artwork_aspect);
                 const float height = width / artwork_aspect;
                 list.image(artwork, {art.cx() - width / 2, art.cy() - height / 2, width, height},
-                           {0, 0, 1, 1}, ink, 8);
+                           gfx::kFullUv, ink, 8);
+            }
+            else if (!media && !payloads && title->wide_texture && title->wide_height > 0)
+            {
+                const auto aspect = static_cast<float>(title->wide_width) / title->wide_height;
+                list.image(title->wide_texture, art, fill_uv(aspect, art.w / art.h), ink, 12);
+                list.rounded_rect({art.x, art.y + art.h - 38, art.w, 38}, 8,
+                                  Color::rgb(0x030818, 0.82f));
+                ui::text(list, fonts.semibold, "No gameplay clip available", art.x + 18,
+                         art.y + art.h - 12, 21, ink);
             }
             else
                 ui::text(list, fonts.regular,
                          media      ? "Media app"
                          : payloads ? "Local ELF file"
-                                    : "No gameplay preview",
+                                    : "No gameplay clip available",
                          art.cx(), art.cy(), 26, muted, gfx::Align::center);
 
-            const bool show_cover = artwork != 0 && !media;
-            if (show_cover)
+            const Rect cover{746, 594, 270, 316};
+            if (!media && !payloads)
             {
-                const float width = std::min(207.0f, 300.0f * artwork_aspect);
-                const float height = width / artwork_aspect;
-                list.image(artwork, {933 - width / 2, 725 - height / 2, width, height},
-                           {0, 0, 1, 1}, ink, 8);
+                frame(cover);
+                if (artwork)
+                    list.image(artwork, cover.inset(9), fill_uv(artwork_aspect, cover.w / cover.h),
+                               ink, 10);
             }
-            const float title_x = show_cover ? 1066.0f : 831.0f;
-            const float text_width = 1803.0f - title_x;
-            const std::string name = fonts.display.font->fit(title->name, 38, text_width);
-            ui::text(list, fonts.display, name.c_str(), title_x, 610, 38, ink);
+            const float title_x = media || payloads ? 771.0f : 1043.0f;
+            const float text_width = 1866.0f - title_x;
+            const std::string name = fonts.display.font->fit(title->name, 42, text_width);
+            ui::text(list, fonts.display, name.c_str(), title_x, 640, 42, ink);
+            const std::string identifier = title->serial.empty() ? title->id : title->serial;
+            const std::string identity =
+                identifier + "  ·  " + hub_storage_name(hub_storage_of(*title));
+            const std::string subtitle = fonts.semibold.font->fit(identity, 21, text_width);
+            ui::text(list, fonts.semibold, subtitle.c_str(), title_x, 670, 21, cyan);
             const bool online = title->description.empty() && description_id_ == title->id &&
                                 !description_.text.empty();
             const std::string description = online                        ? description_.text
@@ -3675,68 +3829,90 @@ class Library final : public app::Concept
                                             : media    ? "Open this app to stream on your PS5."
                                             : payloads ? "Run this file using the console's loader."
                                                        : "No description available";
-            ui::paragraph(list, fonts.regular, description, title_x, 652, 23, text_width, 27, muted,
-                          5);
+            ui::paragraph(list, fonts.regular, description, title_x, 705, 23, text_width, 25, ink,
+                          3);
             if (online)
-                ui::text(list, fonts.regular, "Google Gemini · AI-generated", title_x, 782, 20,
+                ui::text(list, fonts.regular, "Google Gemini · AI-generated", title_x, 776, 17,
                          muted);
-            const std::string location =
-                std::string("Location: ") + hub_storage_name(hub_storage_of(*title));
-            ui::text(list, fonts.regular, location.c_str(), title_x, 801, 22, ink);
+            int card = 0;
+            const auto fact = [&](const char *label, std::string value, Color accent)
+            {
+                const Rect bounds{title_x + card++ * 205.0f, 800, 191, 75};
+                hub_panel(list, bounds, false, accent);
+                list.rounded_rect({bounds.x + 12, bounds.y + 13, 4, 49}, 2, accent);
+                ui::text(list, fonts.regular, label, bounds.x + 26, bounds.y + 27, 18, muted);
+                const auto fitted = fonts.semibold.font->fit(value, 23, 154);
+                ui::text(list, fonts.semibold, fitted.c_str(), bounds.x + 26, bounds.y + 54, 23,
+                         ink);
+            };
             if (shows_installed_content(*title))
             {
+                const auto version = hub_installed_.versions.find(title->id);
+                fact(version != hub_installed_.versions.end() ? "Patch Version"
+                     : title->version.empty()                 ? "Patch Version"
+                                                              : "Base Version",
+                     version != hub_installed_.versions.end() ? version->second
+                     : title->version.empty()                 ? "Unknown"
+                                                              : title->version,
+                     Color::rgb(0xb864ff));
                 int dlc = 0;
                 const std::string prefix = title->id + "/";
                 for (const std::string &entry : hub_installed_.addcont)
-                    if (entry.compare(0, prefix.size(), prefix) == 0)
+                    if (entry.starts_with(prefix))
                         ++dlc;
-                const std::string installed =
-                    "DLC: " + (title->is_rom() || !hub_installed_.addcont_known
-                                   ? std::string("Unknown")
-                                   : std::to_string(dlc) + " reported");
-                ui::text(list, fonts.regular, installed.c_str(), title_x, 837, 22, ink);
-                const auto version = hub_installed_.versions.find(title->id);
-                const bool has_installed_version = version != hub_installed_.versions.end();
-                const std::string installed_version =
-                    tr(has_installed_version || title->version.empty() ? "Installed version"
-                                                                       : "Base version") +
-                    ": " +
-                    (has_installed_version    ? version->second
-                     : title->version.empty() ? tr("Unknown")
-                                              : title->version);
-                ui::text(list, fonts.regular, installed_version.c_str(), title_x + 350, 837, 22,
-                         ink);
+                fact("DLC Installed",
+                     title->is_rom() || !hub_installed_.addcont_known
+                         ? "Unknown"
+                         : std::to_string(dlc) + " items",
+                     Color::rgb(0x30e8a7));
             }
+            fact(media || payloads ? "Size" : "Game Size",
+                 hub_title_bytes_ > 0 ? orion::format_bytes(hub_title_bytes_) : "Unknown", cyan);
+            if (media || payloads)
+                fact("Storage", hub_storage_name(hub_storage_of(*title)), Color::rgb(0x30e8a7));
+            else if (opens_standalone_shelf(game_emulator(*title)))
+                fact("Status", "Opens emulator", Color::rgb(0x45aaff));
+            else
+                fact("Status", hub_can_play(*title) ? "Ready to Play" : "Unavailable",
+                     hub_can_play(*title) ? Color::rgb(0x30e8a7) : Color::rgb(0xffae70));
             if (orion::cheatrunner::supports(*title))
             {
-                const auto draw_mod =
-                    [&](const char *label, orion::cheatrunner::ModState state, float x)
+                const auto mod_colour = [](orion::cheatrunner::ModState state)
                 {
-                    const float value_x = ui::text(list, fonts.regular, label, x, 873, 21, muted);
-                    const bool enabled = state == orion::cheatrunner::ModState::enabled;
-                    ui::text(list, fonts.semibold, orion::cheatrunner::state_label(state),
-                             x + value_x + 6, 873, 21, enabled ? Color::rgb(0x85eba9) : muted);
+                    return state == orion::cheatrunner::ModState::enabled ? Color::rgb(0x85eba9)
+                                                                          : Color::rgb(0xa7bbd7);
                 };
-                draw_mod("Cheats:", hub_native_mods_.cheats, title_x);
-                draw_mod("Patches:", hub_native_mods_.patches, title_x + 350);
+                const std::string cheats = std::string("Cheats: ") +
+                                           orion::cheatrunner::state_label(hub_native_mods_.cheats);
+                const std::string patches =
+                    std::string("Patches: ") +
+                    orion::cheatrunner::state_label(hub_native_mods_.patches);
+                ui::text(list, fonts.semibold, cheats.c_str(), title_x, 899, 19,
+                         mod_colour(hub_native_mods_.cheats));
+                ui::text(list, fonts.semibold, patches.c_str(), title_x + 290, 899, 19,
+                         mod_colour(hub_native_mods_.patches));
             }
-            const std::string size =
-                hub_title_bytes_ > 0 ? orion::format_bytes(hub_title_bytes_) : "Unknown";
-            ui::text(list, fonts.regular, ("Size: " + size).c_str(), title_x + 350, 801, 22, muted);
             const char *action = results                                         ? "Game Details"
                                  : opens_standalone_shelf(game_emulator(*title)) ? "Open Emulator"
                                  : media                                         ? "Open App"
                                  : payloads                                      ? "Run Payload"
-                                 : hub_can_play(*title)                          ? "Play Game"
+                                 : hub_can_play(*title)                          ? "Launch Game"
                                                         : "Play Unavailable";
-            const char *actions[] = {action, media || payloads ? "Options" : "Game Options",
-                                     media || payloads ? "Info" : "Manage Content", "More"};
+            const char *actions[] = {action, media || payloads ? "Options" : "Game Settings",
+                                     shows_installed_content(*title) ? "Manage DLC" : "Content",
+                                     media || payloads ? "Files" : "Manage Patches", "Game Info"};
+            constexpr ui::Button glyphs[] = {ui::Button::cross, ui::Button::square,
+                                             ui::Button::triangle, ui::Button::r2,
+                                             ui::Button::right_stick};
             for (int i = 0; i < kHubActionCount; ++i)
             {
                 const Rect button = hub_action_button(i);
                 hub_panel(list, button, hub_pane_ == HubPane::actions && hub_action_ == i, violet);
-                ui::text(list, fonts.semibold, actions[i], button.cx(), button.y + 31, 22, ink,
-                         gfx::Align::center);
+                ui::draw_button(list, fonts, ui::GlyphStyle::dark(), glyphs[i], button.x + 15,
+                                button.cy(), 32);
+                const auto fitted = fonts.semibold.font->fit(actions[i], 23, button.w - 64);
+                ui::text(list, fonts.semibold, fitted.c_str(), button.x + 57, button.y + 41, 23,
+                         ink);
             }
         }
         else
@@ -3747,7 +3923,7 @@ class Library final : public app::Concept
                      kHubDetails.cx(), kHubDetails.cy(), 26, muted, gfx::Align::center);
         list.pop_transform();
         list.pop_opacity();
-        const char *enter = results ? "Details" : media ? "Open" : payloads ? "Run" : "Play";
+        const char *enter = results ? "Details" : media ? "Open" : payloads ? "Run" : "Select";
         const bool per_game = has_platform_game_settings();
         const ui::Hint hints[] = {
             {confirm, enter},
@@ -3761,7 +3937,7 @@ class Library final : public app::Concept
             {ui::Button::r2, "Cheats and Patches"}};
         ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints,
                        std::size(hints) - (title && orion::cheatrunner::supports(*title) ? 0 : 1),
-                       1824, true, {.size = 32, .text_size = 22, .cy = 1004});
+                       1885, true, {.size = 27, .text_size = 19, .cy = 1054});
     }
 
     // ---- styling ----
@@ -10276,9 +10452,8 @@ class Library final : public app::Concept
     }
 
     // The part of a picture of this aspect that fills the screen.
-    static Rect fill_uv(float picture)
+    static Rect fill_uv(float picture, float screen = gfx::kVirtualWidth / gfx::kVirtualHeight)
     {
-        const float screen = gfx::kVirtualWidth / gfx::kVirtualHeight;
         Rect uv = gfx::kFullUv;
         picture = std::max(0.2f, picture);
         if (picture > screen)

@@ -172,8 +172,10 @@ void load_platform_logos(Library &library, const std::string &folder, gfx::GlBat
             continue;
         std::string bytes;
         Image image;
-        if (!save::read_file(folder + "/" + entry.name, &bytes, 256u << 10) ||
-            !decode_png(bytes, 400, &image))
+        const bool hub_backdrop = entry.name == "hub-alpine.png";
+        if (!save::read_file(folder + "/" + entry.name, &bytes,
+                             hub_backdrop ? 4u << 20 : 256u << 10) ||
+            !decode_png(bytes, hub_backdrop ? 1536 : 400, &image))
             continue;
         const auto texture = batch.create_texture(image.width, image.height, image.rgba.data());
         if (texture != 0)
