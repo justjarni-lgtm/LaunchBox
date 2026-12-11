@@ -258,6 +258,8 @@ struct LibraryPrefs
     bool auto_art = true;
     // A game started from ORION brings ORION back when it closes.
     bool return_on_close = true;
+    bool launcher_lock = false;
+    bool retroarch_shortcuts = false;
     // Ask GitHub for a newer ORION each time it opens (orion/updates.hpp).
     bool check_updates = true;
     // A newer ORION found is downloaded and made ready by itself; ORION
@@ -354,6 +356,7 @@ struct LibraryPrefs
     // Titles (and games for an emulator) the player hid: they leave every
     // tab but Hidden. By item id (library::is_item_id).
     std::vector<std::string> hidden_titles;
+    std::vector<std::string> soft_patches_disabled;
     // How the player chose to play a game for an emulator (library::Player
     // key), by its id; games not listed play as found.
     std::vector<std::pair<std::string, std::string>> game_players;

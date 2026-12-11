@@ -82,6 +82,13 @@ enum : int
     kNewTab,
     kArtAuto,
     kReturn,
+    kLauncherLock,
+    kPsp5TextureReplacement,
+    kPsp5TextureDump,
+    kPsp5UsbPads,
+    kPsp5FrameGeneration,
+    kPsp5Reset,
+    kRetroArchShortcuts,
     kGameBackgrounds,
     kBlurredCovers,
     kBackgroundStrength,
@@ -378,16 +385,33 @@ void SettingsPanel::set_theme(const ui::Theme &theme, bool reduced_motion)
         reduced_motion;
 }
 
-void SettingsPanel::open(const Look &look, const LibraryPrefs &prefs, ui::Feedback &feedback)
+void SettingsPanel::open(const Look &look, const LibraryPrefs &prefs, ui::Feedback &feedback,
+                         Section section)
 {
     page_.clear();
     in_rows_ = false;
     build_nav();
-    show(sections_.front(), look, prefs);
+    show(std::find(sections_.begin(), sections_.end(), section) != sections_.end()
+             ? section
+             : sections_.front(),
+         look, prefs);
     sheet_.open(feedback);
     layout();
     nav_.enter();
     leave_rows();
+}
+
+void SettingsPanel::open_emulator(const std::string &key, const Look &look,
+                                  const LibraryPrefs &prefs, ui::Feedback &feedback)
+{
+    build_nav();
+    show(Section::emulators, look, prefs);
+    emulator_page_ = emulator_ != nullptr && emulator_->app(key) != nullptr ? key : std::string();
+    build(look, prefs);
+    sheet_.open(feedback);
+    layout();
+    nav_.enter();
+    enter_rows(true);
 }
 
 void SettingsPanel::open_tab(const std::string &key, const Look &look, const LibraryPrefs &prefs,
@@ -433,10 +457,13 @@ void SettingsPanel::build_nav()
     // Emulators always, so Scan for emulators is there before one is found.
     sections_ = {Section::library,   Section::tabs, Section::labels,
                  Section::emulators, Section::romm, Section::network};
+    if (hub_navigation_)
+        sections_ = {Section::emulators};
     if (emulator_ != nullptr && !emulator_->systems.empty())
         sections_.push_back(Section::art);
     sections_.push_back(Section::storage);
-    sections_.push_back(Section::appearance);
+    if (!hub_navigation_)
+        sections_.push_back(Section::appearance);
     if (app_settings_ != nullptr)
         sections_.push_back(Section::sound);
     sections_.push_back(Section::system);
@@ -759,8 +786,14 @@ void SettingsPanel::build_system(const LibraryPrefs &prefs)
         form_.add_choice(kLanguage, tr("Language"), std::move(names), chosen).description =
             tr("Automatic follows the console's language");
     }
+    form_.add_toggle(kLauncherLock, "Launcher Lock Mode", prefs.launcher_lock).description =
+        "Keeps ORION open and returns after supported games. Hold L1 + R1 and confirm to unlock.";
     form_.add_toggle(kReturn, tr("Return to ORION after a game"), prefs.return_on_close)
         .description = tr("Close a game from the PS button menu and ORION opens again");
+    form_
+        .add_toggle(kRetroArchShortcuts, tr("RetroArch controller shortcuts"),
+                    prefs.retroarch_shortcuts)
+        .description = tr("L3 + R3 opens the menu. L1 + R1 + Start + Select quits.");
     form_.add_toggle(kReopenAfterRest, tr("Open ORION after rest mode"), prefs.reopen_after_rest)
         .description = tr("When the console wakes on the home screen, ORION opens; a game left "
                           "running stays in front");
@@ -1155,24 +1188,23 @@ void SettingsPanel::build_emulators(const LibraryPrefs &prefs)
     form_.add_header(tr("Emulators"));
     form_.add_action(kScanEmulators, tr("Scan for emulators")).description =
         scan_status_.empty()
-            ? trf("Finds {0}, and their games",
-                  {"RetroArch, Porpoise, PS5SX2, PSwanStation, ProsperoEden, PS5-ECAM"})
+            ? trf("Finds {0}, and their games", {"RetroArch, Porpoise, PS5SX2, PS5-ECAM, XPSemu"})
             : scan_status_;
     for (std::size_t i = 0; emulator_ != nullptr && i < emulator_->apps.size(); ++i)
     {
         const library::EmulatorApp &app = emulator_->apps[i];
         ui::FormRow &row = form_.add_action(kEmulatorRow + static_cast<int>(i), app.name);
         row.chevron = true;
-        row.text = i18n::plural(app.games, "{0} game", "{0} games");
+        row.text = library::supports_emulator_scan(app.key)
+                       ? i18n::plural(app.games, "{0} game", "{0} games")
+                       : tr("Installed");
         std::string plays;
         for (const library::KnownEmulator &known : library::known_emulators())
         {
             if (app.key == known.key)
                 plays = tr(known.plays);
         }
-        row.description = app.starts_games
-                              ? trf("{0}. ORION starts its games", {plays})
-                              : trf("{0}. Its games open it; you pick the game there", {plays});
+        row.description = app.starts_games ? trf("{0}. ORION starts its games", {plays}) : plays;
     }
     int missing = 0;
     for (const library::KnownEmulator &known : library::known_emulators())
@@ -1253,9 +1285,30 @@ void SettingsPanel::build_emulator_page(const library::EmulatorApp &app, const L
 {
     form_.add_header(tr("Emulators") + "  ·  " + app.name);
     form_.add_value(kAppInfo, tr("App"), app.title_id).description = app.root;
+    if (!library::supports_emulator_scan(app.key))
+    {
+        form_.add_value(kAppStarts, tr("Games"), tr("Game scanning unavailable"));
+        return;
+    }
     form_.add_value(kAppStarts, tr("Games"), std::to_string(app.games)).description =
-        app.starts_games ? trf("Cross on a game starts it in {0}", {app.name})
-                         : trf("Cross on a game opens {0}; pick the game there", {app.name});
+        app.starts_games ? trf("Cross on a game starts it in {0}", {app.name}) : app.name;
+
+    if (app.key == "psp5")
+    {
+        const auto options = library::psp5_options(app.root);
+        constexpr const char *labels[] = {"Replace textures", "Dump new textures",
+                                          "USB controllers", "Frame generation (experimental)"};
+        if (std::any_of(options.begin(), options.end(),
+                        [](const auto &option) { return option.has_value(); }))
+        {
+            form_.add_header("PSP5 configuration");
+            for (std::size_t i = 0; i < options.size(); ++i)
+                if (options[i].has_value())
+                    form_.add_toggle(kPsp5TextureReplacement + static_cast<int>(i), labels[i],
+                                     *options[i]);
+            form_.add_action(kPsp5Reset, "Reset PSP5 options");
+        }
+    }
 
     form_.add_header(tr("Game folders"));
     ui::FormRow &add = form_.add_action(kAddRomFolder, tr("Add a game folder"));
@@ -1781,6 +1834,28 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
 
     const ui::Event event = form_.handle(input, feedback);
     const int id = form_.changed_id();
+    if ((event == ui::Event::changed && id >= kPsp5TextureReplacement &&
+         id <= kPsp5FrameGeneration) ||
+        (event == ui::Event::activated && id == kPsp5Reset))
+    {
+        if (const auto *app = page_app(); app != nullptr && app->key == "psp5")
+        {
+            auto options = library::psp5_options(app->root);
+            if (id == kPsp5Reset)
+            {
+                for (std::size_t i = 0; i < options.size(); ++i)
+                    if (options[i].has_value())
+                        options[i] = library::kPsp5Defaults[i];
+            }
+            else
+                options[static_cast<std::size_t>(id - kPsp5TextureReplacement)] =
+                    form_.toggle_value(id);
+            const bool saved = library::write_psp5_options(app->root, options);
+            refresh(*look, *prefs);
+            feedback.play(saved ? audio::Cue::saved : audio::Cue::error);
+        }
+        return Change::none;
+    }
     if (event == ui::Event::activated)
     {
         if (id == kSaveTheme)
@@ -2056,8 +2131,23 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
     case kArtAuto:
         prefs->auto_art = form_.toggle_value(kArtAuto);
         return Change::prefs;
+    case kLauncherLock:
+    {
+        const auto unlock = action_bit(Action::page_prev) | action_bit(Action::page_next);
+        if (prefs->launcher_lock && (input.held & unlock) != unlock)
+        {
+            form_.set_toggle(kLauncherLock, true);
+            feedback.play(audio::Cue::error);
+            return Change::none;
+        }
+        prefs->launcher_lock = form_.toggle_value(kLauncherLock);
+        return Change::prefs;
+    }
     case kReturn:
         prefs->return_on_close = form_.toggle_value(kReturn);
+        return Change::prefs;
+    case kRetroArchShortcuts:
+        prefs->retroarch_shortcuts = form_.toggle_value(kRetroArchShortcuts);
         return Change::prefs;
     case kGameBackgrounds:
         prefs->game_backgrounds = form_.toggle_value(kGameBackgrounds);

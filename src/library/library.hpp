@@ -48,7 +48,8 @@ struct Title
     bool kind_set = false;
     bool own_homebrew = false;
     Category own_category = Category::game;
-    std::string version; // "01.000.010"; empty when unknown
+    std::string description; // from local title metadata when available
+    std::string version;     // "01.000.010"; empty when unknown
     Category category = Category::game;
     Platform platform = Platform::unknown;
     Source source = Source::folder;
@@ -178,11 +179,19 @@ struct CaseTemplate
     bool window_solid = false; // a flat colour, not clear: the cover goes over it
 };
 
+struct PlatformLogo
+{
+    std::string key;
+    std::uint32_t texture = 0;
+    float aspect = 1.0f;
+};
+
 struct Library
 {
     std::vector<Title> titles;
     // The player's case pictures, uploaded at start (load_case_templates).
     std::vector<CaseTemplate> cases;
+    std::vector<PlatformLogo> platform_logos;
     // True once a scan ran (an empty list then means "nothing installed").
     bool scanned = false;
     // Where ORION keeps what the player chooses (favourites, ...); empty

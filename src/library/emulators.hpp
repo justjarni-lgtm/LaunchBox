@@ -6,7 +6,9 @@
 
 #include "library/library.hpp"
 
+#include <array>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -67,6 +69,27 @@ struct KnownEmulator
     const char *plays; // "GameCube, Wii"
 };
 std::span<const KnownEmulator> known_emulators();
+bool supports_emulator_scan(std::string_view key);
+
+struct Ps2DiscIdentity
+{
+    std::string serial;
+    std::string crc;
+};
+Ps2DiscIdentity ps2_iso_identity(const std::string &game);
+
+std::string psp5_disc_id(const std::string &game);
+
+// PSP5 reads its per-disc switch from config/psp5.txt. Expose it only when
+// a PBP or ISO supplies a valid DISC_ID and the emulator has a matching cheat file.
+std::string psp5_cheat_disc_id(const std::string &game, const std::string &app_root);
+// Entries present in PSP5's config/psp5.txt, in this order.
+using Psp5Options = std::array<std::optional<bool>, 4>;
+inline constexpr Psp5Options kPsp5Defaults = {true, false, true, false};
+Psp5Options psp5_options(const std::string &root);
+bool write_psp5_options(const std::string &root, const Psp5Options &options);
+bool psp5_cheats_enabled(const std::string &app_root, const std::string &disc_id);
+bool set_psp5_cheats(const std::string &app_root, const std::string &disc_id, bool enabled);
 // Which of them an installed title is ("porpoise"), or empty.
 std::string emulator_key(const Title &title);
 
@@ -229,6 +252,7 @@ std::string game_arguments(const std::string &game);
 // by), from its default.xex: the file itself, or the one on a disc image
 // (read through the disc's file system). Empty when it cannot be read.
 std::string xbox360_title_id(const std::string &path);
+std::string xbox_title_id(const std::string &path);
 // The title ID in the start of an Xbox 360 executable (its XEX2 header's
 // execution info), or empty.
 std::string xex_title_id(std::string_view head);
@@ -320,7 +344,8 @@ int attach_rom_art(std::vector<Title> &roms, const std::string &root, const std:
 // token (unique to the start) sits in a comment, so the launch helper can tell
 // this start's file from a later one's.
 std::string retroarch_args(const std::string &core_file, const std::string &rom,
-                           const std::string &token, const std::string &append_config = {});
+                           const std::string &token, const std::string &append_config = {},
+                           bool disable_soft_patches = false);
 // Lines RetroArch's launcher reads no longer than this.
 constexpr std::size_t kRetroArchArgMax = 255;
 

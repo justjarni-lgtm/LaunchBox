@@ -5,13 +5,20 @@
 #include "core/save_file.hpp"
 #include "library/json.hpp"
 #include "orion/look.hpp"
+#include "orion/cheatrunner.hpp"
 #include "orion/prefs.hpp"
+#include "orion/emulator_game_settings.hpp"
+#include "orion/game_description.hpp"
+#include "orion/ps2_content.hpp"
 #include "orion/theme_file.hpp"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
+#include <sys/stat.h>
 
 namespace hui
 {
@@ -25,6 +32,558 @@ std::string fresh_dir(const char *name)
     std::remove((dir + "/library.json").c_str());
     std::remove((dir + "/theme.json").c_str());
     return dir;
+}
+
+TEST(OrionPs5sx3, UpdatesOnlyTheExistingVideoResolution)
+{
+    const std::string root = ::testing::TempDir() + "orion-ps5sx3-resolution";
+    ASSERT_TRUE(hui::save::ensure_directory(root));
+    ASSERT_TRUE(hui::save::ensure_directory(root + "/game_configs"));
+    const std::string path = root + "/game_configs/config_BLUS30127.yml";
+    const std::string config =
+        "# Existing game config\r\nVideo:\r\n  Resolution Scale: 100 # preserve\r\n"
+        "Audio:\r\n  Resolution Scale: 150\r\n";
+    ASSERT_TRUE(hui::save::write_atomic(path, config).empty());
+    EXPECT_EQ(hui::orion::ps5sx3_resolution_scale(root, "BLUS30127"), 100);
+    EXPECT_FALSE(hui::orion::set_ps5sx3_resolution_scale(root, "../bad", 200));
+    ASSERT_TRUE(hui::orion::set_ps5sx3_resolution_scale(root, "BLUS30127", 200));
+    std::string actual;
+    ASSERT_TRUE(hui::save::read_file(path, &actual));
+    EXPECT_EQ(actual, std::string(config).replace(config.find("100"), 3, "200"));
+    EXPECT_EQ(hui::orion::ps5sx3_resolution_scale(root, "BLUS30127"), 200);
+}
+
+TEST(OrionPs5sx3, CyclesExistingScalingAndAudioSettingsWithoutChangingOtherFields)
+{
+    const std::string root = fresh_dir("orion-ps5sx3-options");
+    ASSERT_TRUE(save::ensure_directory(root + "/game_configs"));
+    const std::string path = root + "/game_configs/config_BLUS30127.yml";
+    const std::string config =
+        "Video:\r\n  Output Scaling Mode: \"FidelityFX Super Resolution\" # keep\r\n"
+        "Audio:\r\n  Enable Buffering: true\r\n  Enable Time Stretching: false\r\n";
+    ASSERT_TRUE(save::write_atomic(path, config).empty());
+    using orion::Ps5sx3Setting;
+    EXPECT_EQ(orion::ps5sx3_setting(root, "BLUS30127", Ps5sx3Setting::audio_buffering), "true");
+    EXPECT_EQ(orion::cycle_ps5sx3_setting(root, "BLUS30127", Ps5sx3Setting::scaling_mode),
+              "Nearest");
+    EXPECT_EQ(orion::cycle_ps5sx3_setting(root, "BLUS30127", Ps5sx3Setting::audio_time_stretching),
+              "true");
+    std::string saved;
+    ASSERT_TRUE(save::read_file(path, &saved));
+    EXPECT_EQ(saved, "Video:\r\n  Output Scaling Mode: \"Nearest\" # keep\r\n"
+                     "Audio:\r\n  Enable Buffering: true\r\n  Enable Time Stretching: true\r\n");
+    ASSERT_TRUE(
+        save::write_atomic(path, config + "Audio:\r\n  Enable Time Stretching: true\r\n").empty());
+    EXPECT_TRUE(orion::cycle_ps5sx3_setting(root, "BLUS30127", Ps5sx3Setting::audio_time_stretching)
+                    .empty());
+}
+
+TEST(OrionPs5sx3, ProfileUsesWikiPrecedenceStagesWritesAndRestoresABackup)
+{
+    const auto root = fresh_dir("orion-ps5sx3-profile");
+    ASSERT_TRUE(save::ensure_directory(root + "/game_configs"));
+    ASSERT_TRUE(save::ensure_directory(root + "/game_configs_wiki"));
+    const auto custom = root + "/game_configs/config_BLUS30127.yml";
+    const auto wiki = root + "/game_configs_wiki/config_BLUS30127.yml";
+    const auto other = root + "/game_configs/config_BLUS30682.yml";
+    const auto exchange = root + "/ps5sx3-config-BLUS30127.yml";
+    const std::string initial = "# user file\r\nVideo:\r\n  Resolution Scale: 125 # keep\r\n"
+                                "  Unknown Key: text\r\n";
+    const std::string recommendations = "Video:\n  Resolution Scale: 150\n"
+                                        "  Output Scaling Mode: Bilinear\n";
+    ASSERT_TRUE(save::write_atomic(custom, initial).empty());
+    ASSERT_TRUE(save::write_atomic(wiki, recommendations).empty());
+    ASSERT_TRUE(save::write_atomic(other, "Video:\n  Resolution Scale: 75\n").empty());
+    std::remove(exchange.c_str());
+
+    orion::Ps5sx3Profile profile;
+    ASSERT_TRUE(profile.open(root, "BLUS30127", root));
+    const auto value = [&](std::string_view label)
+    {
+        for (const auto &entry : profile.settings())
+            if (entry.label == label)
+                return entry.value;
+        return std::string();
+    };
+    EXPECT_EQ(value("Resolution scale"), "125");
+    EXPECT_EQ(value("Output scaling"), "Bilinear");
+    profile.apply_recommended();
+    EXPECT_TRUE(profile.dirty());
+    std::string actual;
+    ASSERT_TRUE(save::read_file(custom, &actual));
+    EXPECT_EQ(actual, initial);
+    ASSERT_TRUE(profile.save().empty());
+    ASSERT_TRUE(save::read_file(custom, &actual));
+    EXPECT_EQ(actual, "# user file\r\nVideo:\r\n  Resolution Scale: 150 # keep\r\n"
+                      "  Unknown Key: text\r\n");
+    ASSERT_TRUE(save::read_file(other, &actual));
+    EXPECT_EQ(actual, "Video:\n  Resolution Scale: 75\n");
+    ASSERT_TRUE(profile.export_config().empty());
+    ASSERT_TRUE(profile.restore().empty());
+    EXPECT_EQ(value("Resolution scale"), "125");
+    ASSERT_TRUE(profile.use_emulator_defaults().empty());
+    EXPECT_FALSE(profile.has_custom());
+    EXPECT_EQ(value("Resolution scale"), "150");
+    ASSERT_TRUE(save::write_atomic(exchange, "Audio:\n  Enable Time Stretching: true\n").empty());
+    ASSERT_TRUE(profile.import_values().empty());
+    ASSERT_TRUE(profile.save().empty());
+    ASSERT_TRUE(save::read_file(custom, &actual));
+    EXPECT_EQ(actual, "Audio:\n  Enable Time Stretching: true\n");
+    EXPECT_EQ(value("Resolution scale"), "150");
+    ASSERT_TRUE(save::read_file(wiki, &actual));
+    EXPECT_EQ(actual, recommendations);
+}
+
+TEST(OrionPs5sx3, ProfileRejectsInvalidImportsAndEditsBasedOnAnOldFile)
+{
+    const auto root = fresh_dir("orion-ps5sx3-profile-conflict");
+    ASSERT_TRUE(save::ensure_directory(root + "/game_configs"));
+    const auto custom = root + "/game_configs/config_BLUS30127.yml";
+    const auto exchange = root + "/ps5sx3-config-BLUS30127.yml";
+    ASSERT_TRUE(save::write_atomic(custom, "Video:\n  Resolution Scale: 100\n").empty());
+    ASSERT_TRUE(save::write_atomic(exchange, "Video:\n  Resolution Scale: 900\n").empty());
+
+    orion::Ps5sx3Profile profile;
+    ASSERT_TRUE(profile.open(root, "BLUS30127", root));
+    EXPECT_FALSE(profile.import_values().empty());
+    EXPECT_FALSE(profile.dirty());
+    const auto &rows = profile.settings();
+    const auto row = std::find_if(rows.begin(), rows.end(), [](const auto &r)
+                                  { return std::string_view(r.label) == "Resolution scale"; });
+    ASSERT_NE(row, rows.end());
+    ASSERT_TRUE(profile.change(static_cast<std::size_t>(row - rows.begin()), 1));
+    ASSERT_TRUE(save::write_atomic(custom, "Video:\n  Resolution Scale: 50\n").empty());
+    EXPECT_FALSE(profile.save().empty());
+    std::string actual;
+    ASSERT_TRUE(save::read_file(custom, &actual));
+    EXPECT_EQ(actual, "Video:\n  Resolution Scale: 50\n");
+}
+
+TEST(OrionPs5sx2, ProfileUsesTheBootReadersFlatKeysAndPreservesOtherGames)
+{
+    const auto root = fresh_dir("orion-ps5sx2-profile");
+    ASSERT_TRUE(save::ensure_directory(root + "/settings"));
+    ASSERT_TRUE(save::ensure_directory(root + "/cache"));
+    const auto global = root + "/gs.ini";
+    const auto path = root + "/settings/Harbor.ini";
+    const auto other = root + "/settings/Valley.ini";
+    const auto exchange = root + "/ps5sx2-config-Harbor.ini";
+    const std::string initial =
+        "# Own profile\r\nEmuCore/GS/upscale_multiplier = 3\r\nPatches/Enable=Example\r\n";
+    const std::string defaults = "upscale_multiplier=2\nAspectRatio=16:9\n";
+    ASSERT_TRUE(save::write_atomic(global, defaults).empty());
+    ASSERT_TRUE(save::write_atomic(path, initial).empty());
+    ASSERT_TRUE(save::write_atomic(other, "upscale_multiplier=6\n").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/cache/game-crcs.txt", "SLUS-20312 ab123456\n").empty());
+
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_ps5sx2(root, "/games/Harbor.CHD", root));
+    ASSERT_TRUE(profile.is_ps5sx2());
+    EXPECT_EQ(profile.ps5sx2_cached_crc(root, "SLUS20312"), "AB123456");
+    const auto row = [&](std::string_view name)
+    {
+        const auto &fields = profile.settings();
+        const auto it = std::find_if(fields.begin(), fields.end(),
+                                     [name](const auto &field) { return field.label == name; });
+        EXPECT_NE(it, fields.end());
+        return static_cast<std::size_t>(it - fields.begin());
+    };
+    EXPECT_EQ(profile.display_value(row("Internal resolution")), "3× native");
+    EXPECT_EQ(profile.display_value(row("Aspect ratio")), "16:9");
+    ASSERT_TRUE(profile.change(row("Internal resolution"), 1));
+    ASSERT_TRUE(profile.change(row("Renderer"), 1));
+    ASSERT_TRUE(profile.save().empty());
+    std::string text;
+    ASSERT_TRUE(save::read_file(path, &text));
+    EXPECT_EQ(text, "# Own profile\r\nEmuCore/GS/upscale_multiplier = 4\r\n"
+                    "Patches/Enable=Example\r\nPS5SX2/Renderer=Software\r\n");
+    ASSERT_TRUE(save::read_file(path + ".orion.bak", &text));
+    EXPECT_EQ(text, initial);
+    ASSERT_TRUE(save::read_file(global, &text));
+    EXPECT_EQ(text, defaults);
+    ASSERT_TRUE(save::read_file(other, &text));
+    EXPECT_EQ(text, "upscale_multiplier=6\n");
+
+    ASSERT_TRUE(save::write_atomic(exchange, "upscale_multiplier=7\n").empty());
+    EXPECT_FALSE(profile.import_values().empty());
+    ASSERT_TRUE(
+        save::write_atomic(exchange, "upscale_multiplier=3\nEmuCore/GS/upscale_multiplier=5\n")
+            .empty());
+    EXPECT_FALSE(profile.import_values().empty());
+    ASSERT_TRUE(profile.use_emulator_defaults().empty());
+    EXPECT_EQ(profile.display_value(row("Internal resolution")), "2× native");
+    ASSERT_TRUE(profile.enable_custom().empty());
+    ASSERT_TRUE(save::read_file(path, &text));
+    EXPECT_EQ(text, "upscale_multiplier=2\n");
+    EXPECT_FALSE(profile.open_ps5sx2(root, "/games/Harbor.zip", root));
+}
+
+TEST(OrionPs5sx2, SelectsExistingMemoryCardsAndRestoresInheritance)
+{
+    const auto root = fresh_dir("orion-ps5sx2-cards");
+    ASSERT_TRUE(save::ensure_directory(root + "/settings"));
+    ASSERT_TRUE(save::ensure_directory(root + "/memcards"));
+    ASSERT_TRUE(save::ensure_directory(root + "/cache"));
+    ASSERT_TRUE(save::write_atomic(root + "/memcards/Backup.MC2", std::string(131072, 0)).empty());
+    ASSERT_TRUE(save::write_atomic(root + "/memcards/TooSmall.ps2", "invalid").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/cache/chd-serials.txt",
+                                   "/games/Harbor.CHD\t0\t0\tSLUS-20312\tHarbor\n")
+                    .empty());
+    const std::string original = "# Kept\r\nMemoryCards/Slot2_Enable=false\r\n";
+    const auto path = root + "/settings/Harbor.ini";
+    ASSERT_TRUE(save::write_atomic(path, original).empty());
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_ps5sx2(root, "/games/Harbor.CHD", root));
+    EXPECT_EQ(profile.ps5sx2_serial(root, "/games/Harbor.CHD"), "SLUS-20312");
+    const auto &fields = profile.settings();
+    const auto card = std::find_if(fields.begin(), fields.end(), [](const auto &row)
+                                   { return std::string_view(row.label) == "Slot 1 card file"; });
+    ASSERT_NE(card, fields.end());
+    const auto index = static_cast<std::size_t>(card - fields.begin());
+    EXPECT_EQ(profile.display_value(index), "Emulator default");
+    ASSERT_TRUE(profile.change(index, 1));
+    EXPECT_EQ(profile.display_value(index), "Backup.MC2");
+    ASSERT_TRUE(profile.save().empty());
+    std::string text;
+    ASSERT_TRUE(save::read_file(path, &text));
+    EXPECT_EQ(text, original + "MemoryCards/Slot1_Filename=Backup.MC2\r\n");
+    ASSERT_TRUE(profile.change(index, 1));
+    ASSERT_TRUE(profile.save().empty());
+    ASSERT_TRUE(save::read_file(path, &text));
+    EXPECT_EQ(text, original);
+}
+
+TEST(OrionPs5sx2, DownloadedCodesRequireMatchingDiscAndExplicitActivation)
+{
+    using namespace orion::ps2_content;
+    EXPECT_TRUE(valid_serial("SLUS-20312"));
+    EXPECT_FALSE(valid_serial("../SLUS203"));
+    EXPECT_TRUE(named_pnach("<html>not codes</html>", "").empty());
+    EXPECT_EQ(named_pnach("gametitle=Example\r\npatch=1,EE,1234,word,0\r\n"
+                          "[60 FPS]\r\npatch=1,EE,4321,word,0\r\n",
+                          "Gabominated"),
+              "gametitle=Example\n[Gabominated]\npatch=1,EE,1234,word,0\n"
+              "[60 FPS (Gabominated)]\npatch=1,EE,4321,word,0\n");
+}
+
+TEST(OrionDescriptions, MatchesTheGameAndUsesPlatformToResolveIdenticalNames)
+{
+    using namespace orion::game_description;
+    const auto reply = R"wiki({"query":{"pages":[
+        {"pageid":22,"title":"Harbor","extract":"Harbor is a novel about sailors."},
+        {"pageid":32,"title":"Harbor (1992 video game)","extract":"Harbor is a video game released for the Amiga."},
+        {"pageid":42,"title":"Harbor (2001 video game)","extract":"Harbor is a video game for PlayStation 2."},
+        {"pageid":52,"title":"Harbor II","extract":"Harbor II is a video game for PlayStation 2."}
+    ]}})wiki";
+    EXPECT_TRUE(match(reply, "Harbor", "PC").text.empty());
+    const auto chosen = match(reply, "Harbor", platform_query("Sony - PlayStation 2"));
+    EXPECT_EQ(chosen.text, "Harbor is a video game for PlayStation 2.");
+    EXPECT_EQ(chosen.page, "42");
+    EXPECT_TRUE(chosen.source().ends_with("curid=42"));
+    EXPECT_TRUE(url("Harbor & Valley", "PlayStation 2")
+                    .ends_with("Harbor%20%26%20Valley%20PlayStation%202%20video%20game"));
+}
+
+TEST(CheatRunner, RoutesNativeGamesToTheVerifiedCollections)
+{
+    using namespace orion::cheatrunner;
+    library::Title game;
+    game.category = library::Category::game;
+    game.id = "CUSA01234";
+    game.platform = library::Platform::ps4;
+    EXPECT_TRUE(supports(game));
+    EXPECT_EQ(download_path(Action::download_cheats, game),
+              "/api/cheats/repo/download?source=goldhen&overwrite=0");
+    game.id = "PPSA01234";
+    game.platform = library::Platform::ps5;
+    EXPECT_TRUE(supports(game));
+    EXPECT_EQ(download_path(Action::download_cheats, game),
+              "/api/cheats/repo/download?source=henppsa&overwrite=0");
+    EXPECT_EQ(download_path(Action::download_patches, game),
+              "/api/cheats/repo/download?source=psgamepatch&overwrite=0");
+    game.id = "PPSA1234?";
+    EXPECT_FALSE(supports(game));
+    EXPECT_TRUE(download_path(Action::download_patches, game).empty());
+    EXPECT_FALSE(service_ready(R"({"ok":true,"version":"0.18.1","httpPort":9999})"));
+    EXPECT_TRUE(service_ready(
+        R"({"ok":true,"version":"0.18.1","httpPort":9999,"cheatSource":"local","cheats":{}})"));
+    EXPECT_TRUE(download_started(R"({"ok":true,"state":"running"})"));
+}
+
+TEST(CheatRunner, KeepsLiveStateSeparateFromSavedAutoload)
+{
+    using namespace orion::cheatrunner;
+    constexpr auto id = "PPSA01234";
+    constexpr auto on = R"({"ok":true,"titleId":"PPSA01234","mods":[{"state":"on"}]})";
+    constexpr auto autoload = R"({"ok":true,"titleId":"PPSA01234","mods":["Infinite health"]})";
+    constexpr auto off = R"({"ok":true,"titleId":"PPSA01234","mods":[]})";
+    constexpr auto patch =
+        R"({"ok":true,"titleId":"PPSA01234","gameRunning":true,"entries":[{"applied":true}]})";
+    EXPECT_EQ(mod_state(on, autoload, id, false, true), ModState::enabled);
+    EXPECT_EQ(mod_state(on, autoload, id, false, false), ModState::autoload);
+    EXPECT_EQ(mod_state(on, off, id, false, false), ModState::disabled);
+    EXPECT_EQ(mod_state(on, autoload, "PPSA01235", false, true), ModState::unknown);
+    EXPECT_EQ(mod_state(patch, "", id, true, true), ModState::enabled);
+    EXPECT_EQ(mod_state(patch, "", id, true, false), ModState::unknown);
+}
+
+TEST(CheatRunner, OnlyBuildsNativeActionsForVerifiedCompatibleLiveEntries)
+{
+    using namespace orion::cheatrunner;
+    const auto cheats = read_entries(
+        R"({"ok":true,"titleId":"PPSA01234","versionMatch":true,"mods":[{"index":0,"name":"Health","state":"off","canEnable":true},{"index":1,"name":"Unsafe","state":"crash_suspect","canEnable":true}]})",
+        "PPSA01234", false, true);
+    ASSERT_EQ(cheats.size(), 2u);
+    EXPECT_EQ(entry_path("PPSA01234", false, cheats[0]),
+              "/api/cheats/toggle?titleId=PPSA01234&index=0&on=1");
+    EXPECT_TRUE(entry_path("PPSA01234", false, cheats[1]).empty());
+    const auto patches = read_entries(
+        R"({"ok":true,"titleId":"PPSA01234","gameRunning":true,"entries":[{"entryId":"entry-a","name":"Example","versionStatus":"match","applied":true},{"entryId":"entry-b","name":"Other version","versionStatus":"mismatch"}]})",
+        "PPSA01234", true, true);
+    ASSERT_EQ(patches.size(), 1u);
+    EXPECT_EQ(active_profile(patches, true), R"(["entry-a"])");
+}
+
+TEST(CheatRunner, ShowsSavedEntriesAndReadsBackgroundProgress)
+{
+    using namespace orion::cheatrunner;
+    const auto entries = saved_cheats(R"({"mods":[{"name":"Health"}]})", "CUSA01234");
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_FALSE(entries.front().available);
+    EXPECT_TRUE(entry_path("CUSA01234", false, entries.front()).empty());
+    const auto patches = read_entries(
+        R"({"ok":true,"titleId":"CUSA01234","entries":[{"entryId":"example","name":"Patch","versionStatus":"unknown"}]})",
+        "CUSA01234", true, false);
+    ASSERT_EQ(patches.size(), 1u);
+    EXPECT_FALSE(patches.front().available);
+    const auto progress = read_download(
+        R"({"state":"running","source":"goldhen","pct":34,"downloaded":3,"skipped":2,"unchanged":4,"failed":1})");
+    EXPECT_EQ(progress.percent, 34);
+    EXPECT_EQ(progress.saved, 3);
+    EXPECT_EQ(progress.unchanged, 6);
+    EXPECT_EQ(progress.failed, 1);
+    EXPECT_EQ(read_download(R"({"state":"running","phase":"archive","pct":0})").percent, -1);
+}
+
+TEST(OrionPsp5, SavesOnlyTheSelectedDiscsVerifiedSettings)
+{
+    const auto root = fresh_dir("orion-psp5-profile");
+    const auto system = root + "/memstick/PSP/SYSTEM";
+    for (const auto *dir : {"/memstick", "/memstick/PSP", "/memstick/PSP/SYSTEM"})
+        ASSERT_TRUE(save::ensure_directory(root + dir));
+    const auto global = system + "/ppsspp.ini";
+    const auto game = system + "/ULUS12345_ppsspp.ini";
+    const auto another = system + "/ULUS54321_ppsspp.ini";
+    const std::string global_text = "[Graphics]\nInternalResolution=2\n[Sound]\nEnable=True\n";
+    const std::string other_text = "[Graphics]\nInternalResolution=6\n";
+    ASSERT_TRUE(save::write_atomic(global, global_text).empty());
+    ASSERT_TRUE(save::write_atomic(another, other_text).empty());
+    ASSERT_TRUE(save::write_atomic(
+                    game, "# Preserve\r\n[Graphics]\r\nUIOnlyFlag=1\r\n[Other]\r\nName=Kept\r\n")
+                    .empty());
+
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_psp5(root, "ULUS12345", root));
+    ASSERT_TRUE(profile.is_psp5());
+    EXPECT_EQ(profile.display_value(0), "2×");
+    ASSERT_TRUE(profile.change(0, 1));
+    ASSERT_TRUE(profile.change(4, 1));
+    EXPECT_TRUE(profile.save().empty());
+    std::string text;
+    ASSERT_TRUE(save::read_file(game, &text));
+    EXPECT_EQ(text, "# Preserve\r\n[Graphics]\r\nUIOnlyFlag=1\r\nInternalResolution=3\r\n"
+                    "[Other]\r\nName=Kept\r\n[Sound]\r\nEnable=False\r\n");
+    ASSERT_TRUE(save::read_file(global, &text));
+    EXPECT_EQ(text, global_text);
+    ASSERT_TRUE(save::read_file(another, &text));
+    EXPECT_EQ(text, other_text);
+    EXPECT_FALSE(profile.open_psp5(root, "../escape", root));
+}
+
+TEST(OrionPorpoise, UsesSelectedStorageAndPreservesUnrelatedSettings)
+{
+    const auto root = fresh_dir("orion-porpoise-profiles");
+    const auto data = root + "/data";
+    const auto moved = root + "/moved";
+    ASSERT_TRUE(save::ensure_directory(data));
+    ASSERT_TRUE(save::ensure_directory(moved));
+    ASSERT_TRUE(save::ensure_directory(moved + "/game-settings"));
+    ASSERT_TRUE(save::write_atomic(data + "/location.txt", moved + "\n").empty());
+    const std::string global = "resolution = 2\nvolume = 5\n";
+    ASSERT_TRUE(save::write_atomic(moved + "/settings.ini", global).empty());
+    const auto selected = moved + "/game-settings/GM8E01.ini";
+    const auto other = moved + "/game-settings/GM8P01.ini";
+    ASSERT_TRUE(save::write_atomic(selected, "# Kept\ndolphin.Video_Hacks.EFBAccessEnable = True\n")
+                    .empty());
+    ASSERT_TRUE(save::write_atomic(other, "resolution=6\n").empty());
+    EXPECT_EQ(orion::GameProfile::porpoise_data(data, root), moved);
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_porpoise(moved, "GM8E01", root));
+    EXPECT_EQ(profile.display_value(0), "2×");
+    ASSERT_TRUE(profile.change(0, 1));
+    ASSERT_TRUE(profile.save().empty());
+    std::string content;
+    ASSERT_TRUE(save::read_file(selected, &content));
+    EXPECT_EQ(content, "# Kept\ndolphin.Video_Hacks.EFBAccessEnable = True\nresolution=3\n");
+    ASSERT_TRUE(save::read_file(other, &content));
+    EXPECT_EQ(content, "resolution=6\n");
+    ASSERT_TRUE(save::read_file(moved + "/settings.ini", &content));
+    EXPECT_EQ(content, global);
+    EXPECT_EQ(profile.copy_sources(), std::vector<std::string>{"GM8P01.ini"});
+    EXPECT_FALSE(profile.copy_from("../settings.ini").empty());
+    ASSERT_TRUE(profile.copy_from("GM8P01.ini").empty());
+    EXPECT_EQ(profile.display_value(0), "6×");
+    ASSERT_TRUE(save::read_file(selected, &content));
+    EXPECT_TRUE(content.ends_with("resolution=3\n"));
+    EXPECT_FALSE(profile.open_porpoise(moved, "../bad", root));
+}
+
+TEST(OrionSwanStation, SelectsTheActiveProfileAndRejectsStaleDiscIdentity)
+{
+    const auto root = fresh_dir("orion-swan-profiles");
+    ASSERT_TRUE(save::ensure_directory(root + "/cache"));
+    ASSERT_TRUE(save::ensure_directory(root + "/profiles"));
+    const auto user = root + "/profiles/Player Two";
+    ASSERT_TRUE(save::ensure_directory(user));
+    ASSERT_TRUE(save::ensure_directory(user + "/game-settings"));
+    ASSERT_TRUE(save::write_atomic(user + "/game-settings/SLUS-01234.ini", "# Own\n").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/profile.txt", "Player Two\n").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/profiles.txt", "Player Two\n").empty());
+    ASSERT_TRUE(save::write_atomic(user + "/SwanStationPS5.ini", "internal_scale=2\n").empty());
+    const auto game = root + "/disc.chd";
+    ASSERT_TRUE(save::write_atomic(game, "disc").empty());
+    const auto cache = root + "/cache/serials.tsv";
+    struct stat info
+    {
+    };
+    ASSERT_EQ(::stat(game.c_str(), &info), 0);
+    const auto record = [&](const std::string &size)
+    { return game + "\t" + size + "\t" + std::to_string(info.st_mtime) + "\tSLUS-01234\n"; };
+    ASSERT_TRUE(save::write_atomic(cache, record("5")).empty());
+    EXPECT_TRUE(orion::GameProfile::swanstation_disc(root, game, "").empty());
+    ASSERT_TRUE(save::write_atomic(cache, record("4")).empty());
+    EXPECT_EQ(orion::GameProfile::swanstation_disc(root, game, ""), "SLUS-01234");
+    EXPECT_EQ(orion::GameProfile::swanstation_user(root), user);
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_swanstation(user, "SLUS-01234", root));
+    ASSERT_TRUE(profile.change(0, 1));
+    ASSERT_TRUE(profile.save().empty());
+    std::string content;
+    ASSERT_TRUE(save::read_file(user + "/game-settings/SLUS-01234.ini", &content));
+    EXPECT_EQ(content, "# Own\ninternal_scale=3\n");
+    ASSERT_TRUE(save::read_file(user + "/SwanStationPS5.ini", &content));
+    EXPECT_EQ(content, "internal_scale=2\n");
+}
+
+TEST(OrionGenesis, SavesUnderTheEmulatorsRomKeyAndKeepsGlobalSettings)
+{
+    auto root = ::testing::TempDir() + "orion-genesis-profiles-XXXXXX";
+    ASSERT_NE(::mkdtemp(root.data()), nullptr);
+    const std::string system = "Sega - Mega Drive - Genesis";
+    const std::string global = "scale=1\nvolume=67\nrewind=1\n";
+    ASSERT_TRUE(save::write_atomic(root + "/genplus-ps5.ini", global).empty());
+    EXPECT_EQ(orion::GameProfile::genesis_profile_key(system, "/roms/Orbit (Europe).md"),
+              "MegaDrive/Orbit (Europe)");
+    EXPECT_NE(orion::GameProfile::genesis_profile_key("Sega - Game Gear", "/roms/Orbit.gg"),
+              "MegaDrive/Orbit");
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_genesis(root, system, "/roms/Orbit (Europe).md", root));
+    EXPECT_EQ(profile.display_value(0), "Integer");
+    EXPECT_EQ(profile.display_value(6), "67%");
+    ASSERT_TRUE(profile.change(0, 1));
+    ASSERT_TRUE(profile.save().empty());
+    std::string text;
+    ASSERT_TRUE(save::read_file(root + "/games/MegaDrive/Orbit (Europe).ini", &text));
+    EXPECT_EQ(text, "scale=2\n");
+    ASSERT_TRUE(save::read_file(root + "/genplus-ps5.ini", &text));
+    EXPECT_EQ(text, global);
+    ASSERT_TRUE(profile.open_genesis(root, system, "/roms/Second.md", root));
+    EXPECT_EQ(profile.display_value(0), "Integer");
+}
+
+TEST(OrionXps, RemovesAnOverrideWithoutChangingUnrelatedOptions)
+{
+    const auto root = fresh_dir("orion-xps-profiles");
+    const auto path = root + "/game-settings/4D530001.txt";
+    const std::string global = "scale=2\n";
+    ASSERT_TRUE(save::write_atomic(root + "/settings.txt", global).empty());
+    ASSERT_TRUE(save::ensure_directory(root + "/game-settings"));
+    const std::string previous = "resolution=3\nbutton_mapping=custom\nnew_option=1\n";
+    ASSERT_TRUE(save::write_atomic(path, previous).empty());
+    orion::GameProfile profile;
+    EXPECT_FALSE(profile.open_xpsemu(root, "BADKEY!!", root));
+    ASSERT_TRUE(profile.open_xpsemu(root, "4D530001", root));
+    EXPECT_EQ(profile.display_value(0), "3×");
+    profile.reset_category(orion::GameSettingsCategory::graphics);
+    ASSERT_TRUE(profile.save().empty());
+    std::string text;
+    ASSERT_TRUE(save::read_file(path, &text));
+    EXPECT_EQ(text, "button_mapping=custom\nnew_option=1\n");
+    EXPECT_EQ(profile.display_value(0), "Emulator default");
+    ASSERT_TRUE(save::read_file(path + ".orion.bak", &text));
+    EXPECT_EQ(text, previous);
+    ASSERT_TRUE(save::read_file(root + "/settings.txt", &text));
+    EXPECT_EQ(text, global);
+}
+
+TEST(OrionPs5sx2, CreatesRawCardsAndSavesSelectedPnachGroups)
+{
+    const auto root = fresh_dir("orion-ps2-cards-and-groups");
+    ASSERT_TRUE(save::ensure_directory(root + "/settings"));
+    ASSERT_TRUE(save::ensure_directory(root + "/memcards"));
+    std::remove((root + "/memcards/ORION Card 1.ps2").c_str());
+    const auto profile_file = root + "/settings/Harbor.ini";
+    ASSERT_TRUE(save::write_atomic(profile_file, "Patches/Enable=Keep\n").empty());
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_ps5sx2(root, "/games/Harbor.chd", root));
+    EXPECT_TRUE(profile.create_memory_card().starts_with("Created ORION Card 1.ps2"));
+    std::string bytes;
+    ASSERT_TRUE(save::read_file(root + "/memcards/ORION Card 1.ps2", &bytes, 9u << 20));
+    EXPECT_EQ(bytes.size(), 528u * 16384u);
+    EXPECT_EQ(bytes.find_first_not_of(static_cast<char>(0xff)), std::string::npos);
+    profile.toggle_mod(false, "Widescreen");
+    profile.toggle_mod(true, "Health");
+    ASSERT_TRUE(profile.save().empty());
+    ASSERT_TRUE(save::read_file(profile_file, &bytes));
+    EXPECT_TRUE(bytes.find("Patches/Enable=Keep") != std::string::npos);
+    EXPECT_TRUE(bytes.find("Patches/Enable=Widescreen") != std::string::npos);
+    EXPECT_TRUE(bytes.find("Cheats/Enable=Health") != std::string::npos);
+    EXPECT_TRUE(bytes.find("EmuCore/EnableCheats=true") != std::string::npos);
+    profile.toggle_mod(false, "Widescreen");
+    EXPECT_TRUE(profile.save().empty());
+    EXPECT_FALSE(profile.mod_enabled(false, "Widescreen"));
+    EXPECT_TRUE(profile.mod_enabled(false, "Keep"));
+}
+
+TEST(OrionDescriptions, AcceptsGeminiCandidateText)
+{
+    using namespace orion::game_description;
+    json::Value request;
+    ASSERT_TRUE(json::parse(gemini_request("Harbor", "PlayStation 2"), &request));
+    const auto reply = gemini_result(
+        R"({"candidates":[{"content":{"parts":[{"text":"A nautical adventure."}]}}]})");
+    EXPECT_EQ(reply.text, "A nautical adventure.");
+    EXPECT_EQ(reply.page, "gemini");
+    EXPECT_TRUE(gemini_result("{}").text.empty());
+}
+
+TEST(OrionPs5sx2, FindsInstalledContentByDisc)
+{
+    const auto root = fresh_dir("orion-ps5sx2-content");
+    for (const auto *dir : {"/patches", "/cheats", "/textures", "/textures/SLUS-20312"})
+        ASSERT_TRUE(save::ensure_directory(root + dir));
+    ASSERT_TRUE(save::write_atomic(root + "/patches/SLUS-20312_AB123456.pnach", "a").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/patches/SLUS-99999_FFFFFFFF.pnach", "b").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/cheats/AB123456.pnach", "c").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/textures/SLUS-20312/replacements.pak", "d").empty());
+    using C = orion::GameSettingsCategory;
+    using orion::ps2_content::installed;
+    EXPECT_EQ(installed(root, "SLUS-20312", "", C::patches),
+              std::vector<std::string>{"SLUS-20312_AB123456.pnach"});
+    EXPECT_EQ(installed(root, "SLUS-20312", "AB123456", C::cheats),
+              std::vector<std::string>{"AB123456.pnach"});
+    EXPECT_EQ(installed(root, "SLUS-20312", "", C::textures),
+              std::vector<std::string>{"replacements.pak"});
 }
 
 TEST(Json, QuotesWhatAWriterNeeds)
@@ -192,9 +751,15 @@ TEST(OrionPrefs, GamesBringOrionBackUnlessToldNot)
     orion::LibraryPrefs prefs;
     EXPECT_TRUE(prefs.return_on_close);
     prefs.return_on_close = false;
+    prefs.launcher_lock = true;
+    prefs.retroarch_shortcuts = true;
+    prefs.soft_patches_disabled = {"rom-0123456789ab"};
     ASSERT_TRUE(orion::save_prefs(dir, prefs));
     const orion::LibraryPrefs back = orion::load_prefs(dir);
     EXPECT_FALSE(back.return_on_close);
+    EXPECT_TRUE(back.launcher_lock);
+    EXPECT_TRUE(back.retroarch_shortcuts);
+    EXPECT_EQ(back.soft_patches_disabled, prefs.soft_patches_disabled);
 }
 
 TEST(OrionPrefs, AGameKeepsTheEmulatorChosenForIt)

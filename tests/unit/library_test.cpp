@@ -8,6 +8,7 @@
 
 #include "core/save_file.hpp"
 #include "library/favourites.hpp"
+#include "library/recompiled.hpp"
 #include "library/library.hpp"
 
 #include <gtest/gtest.h>
@@ -89,6 +90,27 @@ TEST(Library, PrefersTheDefaultLanguage)
     const Title *title = find(titles, "PPSA90108");
     ASSERT_NE(title, nullptr);
     EXPECT_EQ(title->name, "Ciel Ouvert");
+}
+
+TEST(Library, KeepsLocalDescriptionsAndBaseVersionsInTheRegisteredCache)
+{
+    library::Title title;
+    ASSERT_TRUE(library::read_param_json(R"({
+        "titleId":"PPSA90101","contentVersion":"01.002.000",
+        "localizedParameters":{"defaultLanguage":"es",
+            "es":{"titleName":"Estrella","titleDescription":"Una historia."},
+            "en-US":{"titleName":"Star","titleDescription":"A story."}}
+    })",
+                                         &title));
+    EXPECT_EQ(title.description, "Una historia.");
+    library::Library titles;
+    const std::string path = "/mnt/ext1/user/app/PPSA90101";
+    title.path = path;
+    ASSERT_EQ(library::merge_registered(titles, library::registered_line(title), "", ""), 1);
+    EXPECT_EQ(titles.titles[0].path, path);
+    EXPECT_EQ(titles.titles[0].version, "01.002.000");
+    EXPECT_EQ(titles.titles[0].description, "Una historia.");
+    EXPECT_EQ(titles.titles[0].name, "Estrella");
 }
 
 TEST(Library, ReadsPs4ParamSfo)
@@ -252,6 +274,22 @@ TEST(Library, RefusesMetadataWithoutAValidId)
     // A title without any name shows its ID.
     ASSERT_TRUE(library::read_param_json(R"({"titleId": "PPSA01234"})", &title));
     EXPECT_EQ(title.name, "PPSA01234");
+}
+
+TEST(Library, RecognisesPublishedRecompIdsWithoutClassifyingOtherHomebrew)
+{
+    library::Title title;
+    title.homebrew = true;
+    title.platform = library::Platform::ps5;
+    title.id = "PPSA99314";
+    EXPECT_TRUE(library::is_recompiled_game(title));
+    title.source = library::Source::installed;
+    EXPECT_TRUE(library::is_recompiled_game(title));
+    title.id = "PPSA97358";
+    EXPECT_FALSE(library::is_recompiled_game(title));
+    title.id = "PPSA99314";
+    title.source = library::Source::image;
+    EXPECT_FALSE(library::is_recompiled_game(title));
 }
 
 TEST(Library, ShelvesFollowTheMetadata)

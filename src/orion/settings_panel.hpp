@@ -328,7 +328,14 @@ class SettingsPanel
     // After a scan: the rail (Box art comes and goes with the systems) and
     // the rows, staying in the section that is showing.
     void rebuild_nav(const Look &look, const LibraryPrefs &prefs);
-    void open(const Look &look, const LibraryPrefs &prefs, ui::Feedback &feedback);
+    void open(const Look &look, const LibraryPrefs &prefs, ui::Feedback &feedback,
+              Section section = Section::library);
+    void set_hub_navigation(bool enabled)
+    {
+        hub_navigation_ = enabled;
+    }
+    void open_emulator(const std::string &key, const Look &look, const LibraryPrefs &prefs,
+                       ui::Feedback &feedback);
     // Opens straight on one tab's page.
     void open_tab(const std::string &key, const Look &look, const LibraryPrefs &prefs,
                   ui::Feedback &feedback);
@@ -373,6 +380,7 @@ class SettingsPanel
     void draw(ui::Canvas &canvas) const;
 
   private:
+    bool hub_navigation_ = false;
     void build(const Look &look, const LibraryPrefs &prefs);
     void build_library(const LibraryPrefs &prefs);
     void build_romm(const LibraryPrefs &prefs);

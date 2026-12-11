@@ -26,7 +26,7 @@ override APP_IMPORT_STUBS := $(strip $(OPENGL_SDK)/lib/libSceAgc.so \
 # pictures and other art saved as WebP; libwebpdemux (part of it): WebP
 # backgrounds that move. libsmb2: games on Windows shares and NAS drives.
 # libarchive: PS5 games installed from ZIP, 7z and RAR archives.
-PACBREW_PACKAGES ?= libcurl libwebp libwebpdemux libsmb2 libarchive
+PACBREW_PACKAGES ?= libcurl libwebp libwebpdemux libsmb2 libarchive libavformat libswscale
 PACBREW_INCLUDE_PATHS ?=
 PACBREW_STATIC_ARCHIVES ?=
 PS5_HOST ?=

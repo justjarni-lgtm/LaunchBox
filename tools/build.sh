@@ -152,6 +152,11 @@ if (( ${#pacbrew_packages[@]} > 0 || ${#pacbrew_includes[@]} > 0 || ${#pacbrew_a
     printf 'PacBrew dependencies: %s\n' "${pacbrew_packages[*]:-(manual archives)}"
 fi
 
+if [[ " ${pacbrew_packages[*]} " == *" libavformat "* &&
+      " ${pacbrew_packages[*]} " == *" libswscale "* ]]; then
+    definitions+=(HUI_FFMPEG_PREVIEWS)
+fi
+
 objects=()
 for source in "${sources[@]}"; do
     [[ $source =~ ^src/[A-Za-z0-9_./-]+\.(c|cc|cpp)$ && -f $root/$source ]] || {

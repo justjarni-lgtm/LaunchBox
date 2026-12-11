@@ -139,9 +139,9 @@ linked third-party library retain their upstream licenses; applications must
 review those terms before redistribution.
 
 ORION links these ports statically (`PACBREW_PACKAGES=libcurl libwebp
-libwebpdemux libsmb2 libarchive` in the Makefile) to download box art over
-HTTPS, to read WebP pictures (still and moving), to read games off SMB shares
-and to unpack PS5 games from archives:
+libwebpdemux libsmb2 libarchive libavformat libswscale` in the Makefile) to download box art over
+HTTPS, to read WebP pictures (still and moving), to read games off SMB shares,
+to unpack PS5 games from archives, and to decode local MP4 previews:
 
 | Library | Version | License |
 | --- | --- | --- |
@@ -204,3 +204,27 @@ cover art inside the app is rendered at start-up from invented titles; no real
 product's name, artwork or trademark is used.
 
 No proprietary runtime module, encryption key, or game file is included.
+
+## Platform category marks
+
+The logo PNGs in `assets/platform-logos/` are monochrome, cropped conversions of
+the system marks from Anthony Caccese's [Art Book Next for ES-DE](https://github.com/anthonycaccese/art-book-next-es-de/tree/d772d07109701d9bd7c9fda305bfef6601105ab8/_inc/systems/logos)
+and its [Batocera variant](https://github.com/anthonycaccese/art-book-next-es/blob/9a50ef366e750aabfab29e6915a2867607212971/_inc/systems/logos/ps5.svg)
+for PS5. The source credits [Dan Patrick](https://archive.org/details/console-logos-professionally-redrawn-plus-official-versions)
+for most of the system marks. These assets are distributed separately from
+ORION's code under [CC BY-NC-SA 2.0](https://creativecommons.org/licenses/by-nc-sa/2.0/).
+The platform marks identify the corresponding platforms and belong to their
+respective trademark owners.
+
+The `hardware-*.png` controller and handheld art, excluding ORION's PS5 and
+Switch 2 illustrations, adapts the
+[controller art from es-theme-carbon](https://github.com/fabricecaruso/es-theme-carbon/tree/f58038ef7797d87904fea1ca2d8bdf5c52721a0b/art/controllers).
+The theme credits Fabrice Caruso, Eric Hettervik (Rookervik), and Nils
+Bonenberger and distributes the art under CC BY-NC-SA.
+
+The MP4 preview links [FFmpeg](https://ffmpeg.org/) 7.0.1
+(`libavformat`, `libavcodec`, `libavutil`, `libswresample`, `libswscale`),
+built under GPL-3.0-or-later by PacBrew with the GPL-licensed x264 encoder.
+The [PacBrew FFmpeg recipe](https://github.com/ps5-payload-dev/pacbrew-repo/tree/v0.40.2/ffmpeg)
+and [x264 recipe](https://github.com/ps5-payload-dev/pacbrew-repo/tree/v0.40.2/libx264)
+identify the corresponding upstream sources and console build options.

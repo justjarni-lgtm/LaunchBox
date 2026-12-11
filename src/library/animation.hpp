@@ -6,8 +6,10 @@
 
 #include "library/icon.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -76,6 +78,23 @@ class AnimationDecoder
     // for 100 ms, as browsers do: GIFs written with 0 ("as fast as you
     // can") were made to be seen that way. False at the end or on a broken
     // frame.
+    bool next(Image *frame, int *delay_ms);
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+// Short, muted excerpts from a player's local MP4. On platforms without the
+// video dependencies open() fails and the library can show its usual artwork.
+class VideoPreviewDecoder
+{
+  public:
+    VideoPreviewDecoder();
+    ~VideoPreviewDecoder();
+    VideoPreviewDecoder(const VideoPreviewDecoder &) = delete;
+    VideoPreviewDecoder &operator=(const VideoPreviewDecoder &) = delete;
+    bool open(const std::string &path, const std::atomic<bool> &cancel);
     bool next(Image *frame, int *delay_ms);
 
   private:

@@ -155,13 +155,19 @@ static int ends_with(const char *text, const char *end)
 // PS5SX2's launch note: it deletes the note once read, after a jailbreak
 // that can take ten seconds, so the note is put back only when it closes.
 static const char *const kPs5sx2Note = "/data/PCSX2/logs/disc-launch.txt";
+static const char *const kXpsNote = "/data/xpsemu/launch.txt";
+
+static int one_shot_note(const char *path)
+{
+    return strcmp(path, kPs5sx2Note) == 0 || strcmp(path, kXpsNote) == 0;
+}
 
 // Only args.txt, test-run.txt, orion-continue.cfg (RetroArch's settings for
 // a Continue) and config/frontend.cfg (which earlier builds changed) of a
-// title under /data/homebrew, and PS5SX2's launch note.
+// title under /data/homebrew and the two one-shot launch notes.
 static int changeable(const char *path)
 {
-    if (strcmp(path, kPs5sx2Note) == 0)
+    if (one_shot_note(path))
         return 1;
     return strncmp(path, "/data/homebrew/", 15) == 0 && strstr(path, "..") == NULL &&
            strlen(path) <= 400 &&
@@ -210,6 +216,11 @@ static int install(installed_t *file)
         strstr(file->staged, "..") != NULL)
     {
         say("not installing %s: not a file ORION changes", file->path);
+        return 0;
+    }
+    if (strcmp(file->path, kXpsNote) == 0 && mkdir("/data/xpsemu", 0777) != 0 && errno != EEXIST)
+    {
+        say("cannot prepare XPSemu's data folder");
         return 0;
     }
     file->size = read_up_to(file->staged, file->bytes, sizeof(file->bytes));
@@ -1071,15 +1082,24 @@ int main(void)
     for (int i = 0; i < arguments; ++i)
         say("  argument %d: %s", i + 1, job.argv[i]);
     for (int i = 0; i < file_count; ++i)
+    {
+        if (strcmp(files[i].path, kXpsNote) == 0 &&
+            (strcmp(job.title, "PPSA97358") != 0 ||
+             strcmp(files[i].staged, "/data/orion/xpsemu-launch.txt") != 0))
+        {
+            say("XPSemu's launch note must accompany its release title");
+            return 1;
+        }
         say("  %s is for this start only", files[i].path);
+    }
 
     // ORION closes itself after sending this payload; wait until no app is
     // in front before asking for the next one.
     int waited = 0;
     int app = sceSystemServiceGetAppIdOfRunningBigApp();
-    for (; app > 0 && waited < WAIT_FOR_EXIT_MS; waited += 200)
+    for (; app > 0 && waited < WAIT_FOR_EXIT_MS; waited += 50)
     {
-        usleep(200 * 1000);
+        usleep(50 * 1000);
         app = sceSystemServiceGetAppIdOfRunningBigApp();
     }
     if (app > 0)
@@ -1144,7 +1164,6 @@ int main(void)
             return 1;
         }
     }
-    usleep(500 * 1000); // let the system finish tearing the last one down
     sceUserServiceInitialize(NULL);
     // -1: no answer yet (the title may still come up); below that, refused.
     // A refusal is not always the end: PS5SX2 has come up three seconds
@@ -1195,9 +1214,8 @@ int main(void)
     int restored = file_count == 0;
     int note_out = 0;
     for (int i = 0; i < file_count; ++i)
-        note_out |= strcmp(files[i].path, kPs5sx2Note) == 0;
-    const int watching =
-        (return_to != NULL || record_id != NULL || note_out) && title_app > 0;
+        note_out |= one_shot_note(files[i].path);
+    const int watching = (return_to != NULL || record_id != NULL || note_out) && title_app > 0;
     while (!restored || watching)
     {
         usleep(POLL_MS * 1000);
@@ -1206,7 +1224,7 @@ int main(void)
         {
             for (int i = 0; i < file_count; ++i)
             {
-                if (strcmp(files[i].path, kPs5sx2Note) != 0)
+                if (!one_shot_note(files[i].path))
                     restore(&files[i]);
             }
             restored = 1;

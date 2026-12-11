@@ -99,6 +99,7 @@ void Shell::show(std::size_t index, bool animate)
         return;
     previous_ = current_;
     current_ = index;
+    context_.gameplay_preview_path.clear();
     concepts_[current_]->enter();
     banner_ = kBannerSeconds;
     if (animate)
@@ -116,7 +117,7 @@ void Shell::set_info_open(bool open)
 
 Shell::~Shell()
 {
-    for (PictureLoad *load : {&backdrop_, &wallpaper_})
+    for (PictureLoad *load : {&backdrop_, &wallpaper_, &gameplay_preview_})
     {
         load->cancel = true; // a worker waiting for room in its queue stops
         if (load->worker.joinable())
@@ -124,17 +125,15 @@ Shell::~Shell()
     }
 }
 
-bool Shell::stream_frames(PictureLoad &load, const std::string &bytes,
-                          const library::AnimationPlan &plan, const std::string &wanted,
-                          bool bounded)
+bool Shell::stream_frames(PictureLoad &load, const std::string &wanted, bool bounded,
+                          const std::function<bool(library::Image *, int *)> &next)
 {
     // On the console the worker waits while this much is queued: the app's
     // heap is a fixed 128 MiB, and each frame leaves it once uploaded.
     constexpr std::size_t kQueued = 8u << 20;
-    library::AnimationDecoder decoder;
     library::Image frame;
     int delay = 0;
-    if (!decoder.open(bytes, plan.factor) || !decoder.next(&frame, &delay))
+    if (!next(&frame, &delay) || load.cancel.load())
         return false;
     {
         const std::lock_guard<std::mutex> lock(load.mutex);
@@ -149,7 +148,7 @@ bool Shell::stream_frames(PictureLoad &load, const std::string &bytes,
         load.frames.emplace_back(std::move(frame), delay);
     }
     int count = 1;
-    while (count < library::kAnimationFrames && !load.cancel.load() && decoder.next(&frame, &delay))
+    while (count < library::kAnimationFrames && !load.cancel.load() && next(&frame, &delay))
     {
         while (bounded && !load.cancel.load())
         {
@@ -171,22 +170,20 @@ bool Shell::stream_frames(PictureLoad &load, const std::string &bytes,
         const std::lock_guard<std::mutex> lock(load.mutex);
         load.moving_done = true;
     }
-    const std::string note = "backdrop moving: " + std::to_string(plan.width) + "x" +
-                             std::to_string(plan.height) + ", " + std::to_string(count) +
-                             " frames" + (load.cancel.load() ? " (stopped)" : "");
+    const std::string note = "Moving preview: " + std::to_string(count) + " frames";
     sys::art_trace(note.c_str());
     return true;
 }
 
 void Shell::load_picture(PictureLoad &load, const std::string &path, int version, int size,
-                         bool may_move)
+                         bool may_move, bool gameplay_clip)
 {
     const std::string wanted = path + "\n" + std::to_string(version);
     // A moving picture decodes for as long as it has frames: a new choice
     // (or none) stops it rather than waiting for it.
     if (load.busy.load() && wanted != load.decoding)
         load.cancel = true;
-    if (path.empty() || wanted == load.decoding || load.busy.load())
+    if (path.empty() || load.busy.load() || (wanted == load.decoding && !load.cancel.load()))
         return;
     if (load.worker.joinable())
         load.worker.join();
@@ -199,23 +196,54 @@ void Shell::load_picture(PictureLoad &load, const std::string &path, int version
     }
     load.busy = true;
     const bool bounded = sys::on_console();
-    const auto work = [&load, path, wanted, size, may_move, bounded]
+    const auto work = [&load, path, wanted, size, may_move, bounded, gameplay_clip]
     {
         std::string bytes;
         library::Image image;
-        const bool read = save::read_file(path, &bytes, library::kAnimationFile);
+        constexpr std::size_t kClipFileLimit = 8u << 20;
+        bool read = false;
+        if (gameplay_clip && path.ends_with(".mp4"))
+        {
+            library::VideoPreviewDecoder video;
+            if (video.open(path, load.cancel) &&
+                stream_frames(load, wanted, bounded, [&](library::Image *frame, int *delay)
+                              { return video.next(frame, delay); }))
+            {
+                load.busy = false;
+                return;
+            }
+        }
+        else if (gameplay_clip && path.ends_with(".url"))
+        {
+            std::string url;
+            if (save::read_file(path, &url, 2048))
+            {
+                while (!url.empty() && (url.back() == '\n' || url.back() == '\r'))
+                    url.pop_back();
+                if (url.starts_with("https://") &&
+                    url.find_first_of(" \t\r\n") == std::string::npos)
+                    read = sys::http_preview(url, kClipFileLimit, &bytes, load.cancel);
+            }
+        }
+        else
+            read = save::read_file(path, &bytes,
+                                   gameplay_clip ? kClipFileLimit : library::kAnimationFile);
         library::AnimationInfo info;
         library::AnimationPlan plan;
         // One that cannot fit the caps (library/animation.hpp) shows its
         // first frame, still; ORION's picture browser refuses those anyway.
+        library::AnimationDecoder decoder;
         if (read && may_move && library::probe_animation(bytes, &info) &&
             library::plan_animation(info, &plan) == library::AnimationRefusal::none &&
-            stream_frames(load, bytes, plan, wanted, bounded))
+            (!gameplay_clip || (plan.bytes <= (24u << 20) && !load.cancel.load())) &&
+            decoder.open(bytes, plan.factor) &&
+            stream_frames(load, wanted, bounded, [&](library::Image *frame, int *delay)
+                          { return decoder.next(frame, delay); }))
         {
             load.busy = false;
             return;
         }
-        const bool ok = read && library::decode_png(bytes, size, &image);
+        const bool ok = !gameplay_clip && read && library::decode_png(bytes, size, &image);
         // Which pictures came in, in the console's step log.
         const std::string note =
             "backdrop " + path +
@@ -300,6 +328,8 @@ void Shell::update(const InputFrame &input, float dt)
     load_backdrop();
     // A moving background holds its first frame for reduced motion.
     wallpaper_.clock.advance(settings_.reduced_motion ? 0.0f : dt);
+    load_picture(gameplay_preview_, context_.gameplay_preview_path, 0, 640, true, true);
+    gameplay_preview_.clock.advance(dt);
 
     if (context_.settings_changed)
     {

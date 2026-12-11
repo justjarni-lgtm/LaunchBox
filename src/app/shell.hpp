@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cstddef>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -205,10 +206,9 @@ class Shell
     // may_move: an animated GIF or WebP plays (the player's own background);
     // otherwise its first frame is the picture.
     void load_picture(PictureLoad &load, const std::string &path, int version, int size,
-                      bool may_move);
-    static bool stream_frames(PictureLoad &load, const std::string &bytes,
-                              const library::AnimationPlan &plan, const std::string &wanted,
-                              bool bounded);
+                      bool may_move, bool gameplay_clip = false);
+    static bool stream_frames(PictureLoad &load, const std::string &wanted, bool bounded,
+                              const std::function<bool(library::Image *, int *)> &next);
     // Uploads what was made; with let_go, frees the texture instead.
     void upload_picture(PictureLoad &load, gfx::Renderer &renderer, bool let_go,
                         std::uint32_t *texture, float *aspect);
@@ -242,6 +242,7 @@ class Shell
     // The pictures Context::backdrop_path and wallpaper_path name.
     PictureLoad backdrop_;
     PictureLoad wallpaper_;
+    PictureLoad gameplay_preview_;
 };
 
 } // namespace hui::app

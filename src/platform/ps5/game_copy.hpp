@@ -40,6 +40,10 @@ struct CopyProgress
     std::function<void(const std::string &line)> note;
 };
 
+// Extract a single PS2 game's loose replacement textures from a local archive.
+bool unpack_ps2_textures(const std::string &file, const std::string &serial,
+                         const std::string &into, std::string *error);
+
 // The game copied, or unpacked, into the folder `into` (which exists): a
 // folder's contents, the file by its own name, an archive's tree. Archives
 // are read as they come off the network, so nothing but what they hold is

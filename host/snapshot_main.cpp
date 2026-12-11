@@ -5,6 +5,8 @@
 // usage: hui_snapshots <assets dir> <output dir> [design id|all] [width height]
 //
 // HUI_LIBRARY=<dir> shows that library instead of tests/fixtures/library.
+// HUI_PS3_GAMES=<dir> adds an extracted PS3 fixture library for PS5SX3.
+// HUI_PS2_GAMES=<dir> adds a PS2 disc image fixture library for PS5SX2.
 // HUI_THEME=<id> wears that theme (built in, or a file in <output>/.data/themes).
 // HUI_PREFS=<json> starts ORION with that library.json (tabs, tab themes, ...).
 //
@@ -507,8 +509,12 @@ int main(int argc, char **argv)
             hui::save::write_atomic(data_root + "/library.json", std::string(prefs) + "\n");
         // The emulators' games, with the folders HUI_PREFS names.
         const hui::orion::LibraryPrefs prefs = hui::orion::load_prefs(titles.state_dir);
-        hui::library::add_emulator_games(titles, hui::orion::game_folders(prefs),
-                                         titles.state_dir + "/art");
+        auto folders = hui::orion::game_folders(prefs);
+        if (const char *ps3_games = std::getenv("HUI_PS3_GAMES"))
+            folders.push_back({ps3_games, "Sony - PlayStation 3", "ps5sx3"});
+        if (const char *ps2_games = std::getenv("HUI_PS2_GAMES"))
+            folders.push_back({ps2_games, "Sony - PlayStation 2", "ps5sx2"});
+        hui::library::add_emulator_games(titles, folders, titles.state_dir + "/art");
         // HUI_FAVOURITE_ALL=1: every title starred, the hidden ones aside:
         // Favourites then holds games, homebrew and emulated games together.
         if (std::getenv("HUI_FAVOURITE_ALL") != nullptr)
@@ -521,6 +527,7 @@ int main(int argc, char **argv)
             }
             hui::library::save_favourites(titles.state_dir, ids);
         }
+        hui::library::load_platform_logos(titles, assets + "/platform-logos", renderer.batch());
         const int icons = hui::library::load_icons(titles, renderer.batch());
         std::fprintf(stderr, "library: %zu titles, %d icons from %s\n", titles.titles.size(), icons,
                      base.c_str());

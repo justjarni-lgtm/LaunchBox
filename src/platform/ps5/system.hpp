@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -35,6 +36,18 @@ void sleep_us(std::uint32_t microseconds);
 
 // True on the console, false in the PC builds (tests and pictures).
 bool on_console();
+
+enum class NetworkStatus : std::uint8_t
+{
+    unknown,
+    offline,
+    connecting,
+    online,
+    wifi
+};
+
+// Local connection state. This does not probe an Internet host or expose the SSID.
+NetworkStatus network_status();
 
 // The console's language as a code ORION's language files are named by: "en",
 // "es", "pt-BR", "fr", "de", "ja"... (both Spanish settings are "es", both
@@ -70,6 +83,9 @@ void art_trace(const char *step, bool reset = false);
 // otherwise, a page that is not 200 included. Blocking: call it from a
 // worker thread. On a PC it always says there is no network.
 bool http_get(const std::string &url, std::size_t limit, std::string *body, std::string *error);
+// Short, cancellable HTTPS transfer for a focused gameplay preview.
+bool http_preview(const std::string &url, std::size_t limit, std::string *body,
+                  const std::atomic<bool> &cancel);
 // The same with request headers ("Authorization: Bearer <key>"), sent to the
 // first address only: never on to wherever a redirect points.
 bool http_get(const std::string &url, const std::vector<std::string> &headers, std::size_t limit,

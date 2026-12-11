@@ -34,6 +34,21 @@ class OrionSettings : public hui::testing::ComponentFixture
     hui::orion::LibraryPrefs prefs_;
 };
 
+TEST_F(OrionSettings, HubSettingsOnlyExposeTheRequestedSections)
+{
+    using Section = SettingsPanel::Section;
+    SettingsPanel panel;
+    panel.set_hub_navigation(true);
+    panel.open(look_, prefs_, feedback_);
+    for (const auto section :
+         {Section::emulators, Section::storage, Section::system, Section::about})
+    {
+        EXPECT_EQ(panel.section(), section);
+        send_to(panel, press(Action::page_next));
+    }
+    EXPECT_EQ(panel.section(), Section::about);
+}
+
 // Add a game folder opens a browser: the places, then folders, Circle up one
 // level, and Use this folder hands the folder back with the emulator it is for.
 TEST_F(OrionSettings, TheFolderBrowserPicksAGameFolder)
@@ -50,6 +65,7 @@ TEST_F(OrionSettings, TheFolderBrowserPicksAGameFolder)
     porpoise.key = "porpoise";
     porpoise.name = "Porpoise";
     porpoise.title_id = "PPSA90130";
+    porpoise.starts_games = true;
     emulator.apps.push_back(porpoise);
 
     SettingsPanel panel;

@@ -68,6 +68,8 @@ int load_sharp_icons(Library &library, const std::vector<std::string> &ids, gfx:
 // there before are released. Returns how many were taken.
 int load_case_templates(Library &library, const std::vector<std::string> &folders,
                         gfx::GlBatch &batch);
+// Upload the bundled transparent platform marks for the hub and sidebar.
+void load_platform_logos(Library &library, const std::string &folder, gfx::GlBatch &batch);
 // The same for the wide copies in <folder>/<ID>.tga, for wide covers.
 int load_wide_icons(Library &library, const std::vector<std::string> &ids,
                     const std::string &folder, gfx::GlBatch &batch, int budget);
