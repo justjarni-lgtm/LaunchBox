@@ -1122,6 +1122,9 @@ class Library final : public app::Concept
         {
             next_network_check_ = clock_ + 3.0f;
             hub_network_ = sys::network_status();
+            const auto address = sys::on_console() ? orion::local_address() : std::string();
+            hub_ftp_ = address.empty() ? std::string()
+                                       : "FTP " + address + ":" + std::to_string(ftp_port());
         }
 
         tabs_.update(dt);
@@ -1273,9 +1276,12 @@ class Library final : public app::Concept
             // Use the shared backdrop shader on the hub. This avoids drawing four
             // overlapping screen-sized shadow meshes every frame.
             frame.backdrop.mode = gfx::BackdropMode::stars;
-            frame.backdrop.params[0] = drift * 2.0f;
-            frame.backdrop.params[1] = std::sin(drift * 0.05f) * 24.0f;
-            const float wave = std::sin(drift * 0.35f);
+            constexpr float period = 24.0f;
+            const float phase = std::fmod(drift, period) * (6.2831853f / period);
+            const float wave = std::sin(phase);
+            frame.backdrop.time = 1.0f - std::cos(phase);
+            frame.backdrop.params[0] = wave * 52.0f;
+            frame.backdrop.params[1] = std::sin(phase * 2.0f) * 24.0f;
             frame.scene.arc(930 + wave * 90, 1740, 1070, 4, -3.05f, -0.12f,
                             Color::rgb(0x438dff, 0.35f));
             frame.scene.arc(1000 - wave * 105, 1840, 1190, 3, -3.02f, -0.11f,
@@ -1424,17 +1430,19 @@ class Library final : public app::Concept
     static constexpr int kHubFavourites = kHubSearch + 1;
     static constexpr int kHubRecent = kHubSearch + 2;
     static constexpr int kHubManage = kHubSearch + 3;
-    static constexpr std::array<const char *, 6> kManageActions = {"Browse games",
+    static constexpr int kHubPayloads = kHubSearch + 4;
+    static constexpr std::array<const char *, 7> kManageActions = {"Browse games",
                                                                    "Rescan library",
                                                                    "Download artwork",
                                                                    "Emulator Settings",
                                                                    "Install from network storage",
-                                                                   "Storage and file locations"};
+                                                                   "Storage and file locations",
+                                                                   "Favourites"};
     static constexpr int kHubActionCount = 4;
 
     static constexpr float kStartupSeconds = 1.05f;
     static constexpr int kPlatformColumns = 9;
-    static constexpr std::array<const char *, 4> kHomeShortcuts = {"Favourites", "Recently Played",
+    static constexpr std::array<const char *, 4> kHomeShortcuts = {"Payloads", "Recently Played",
                                                                    "Manage Games", "Game Settings"};
 
     bool starting_up() const
@@ -1664,6 +1672,10 @@ class Library final : public app::Concept
                                     (title.is_rom() || category >= 0);
             const bool in = hub_mode_ >= 0 && hub_mode_ < kHubSearch ? category == hub_mode_
                             : hub_mode_ == kHubSearch                ? local_game
+                            : hub_mode_ == kHubPayloads
+                                ? title.source == library::Source::payload &&
+                                      removed_ids_.count(title.id) == 0 &&
+                                      !prefs_.title_hidden(title.id)
                             : hub_mode_ == kHubFavourites ? local_game && favourite_of(title.id)
                             : (hub_mode_ == kHubRecent || hub_mode_ == -1)
                                 ? local_game && played(title).sessions > 0
@@ -1827,7 +1839,7 @@ class Library final : public app::Concept
 
     void open_home_shortcut(int shortcut, app::Feedback &feedback)
     {
-        constexpr int collections[] = {kHubFavourites, kHubRecent, kHubManage};
+        constexpr int collections[] = {kHubPayloads, kHubRecent, kHubManage};
         if (shortcut < static_cast<int>(std::size(collections)))
             open_hub(collections[shortcut], feedback);
         else
@@ -1931,6 +1943,9 @@ class Library final : public app::Concept
                 break;
             case 5:
                 open_settings(feedback, orion::SettingsPanel::Section::storage);
+                break;
+            case 6:
+                open_hub(kHubFavourites, feedback);
                 break;
             }
         }
@@ -3068,21 +3083,7 @@ class Library final : public app::Concept
             cheat_runner_status_due_ = clock_ + 0.6f;
         }
         update_cheat_runner_status(title);
-        if (!changed)
-            return;
         hub_mods_id_ = id;
-        hub_cheats_ = "Unavailable";
-        hub_patches_ = "Unavailable";
-        if (title == nullptr)
-            return;
-        if (has_local_soft_patch(*title))
-            hub_patches_ = soft_patches_enabled(id) ? "On" : "Off";
-        if (const auto *app = game_emulator(*title); app != nullptr && app->key == "psp5")
-        {
-            const std::string disc = library::psp5_cheat_disc_id(title->path, app->root);
-            if (!disc.empty())
-                hub_cheats_ = library::psp5_cheats_enabled(app->root, disc) ? "On" : "Off";
-        }
     }
 
     static bool opens_standalone_shelf(const library::EmulatorApp *app)
@@ -3353,6 +3354,13 @@ class Library final : public app::Concept
         ui::text(list, fonts.display, "ORION", 56, 68, 48, ink, gfx::Align::left, 5.0f);
         ui::text(list, fonts.semibold, "MEDIA CENTER", 59, 93, 17, cyan, gfx::Align::left, 5.0f);
         // Real drive values only. The same helper supplies internal and USB totals.
+        if (!hub_ftp_.empty())
+        {
+            const Rect ftp{295, 36, 366, 42};
+            hub_panel(list, ftp, false, cyan);
+            ui::text(list, fonts.semibold, hub_ftp_.c_str(), ftp.cx(), 64, 20, ink,
+                     gfx::Align::center);
+        }
         float x = 735.0f;
         for (const orion::Drive &drive : hub_drives_)
         {
@@ -3416,7 +3424,7 @@ class Library final : public app::Concept
             ui::text(list, fonts.display, "Manage Games", 96, 211, 52, ink);
             for (int i = 0; i < static_cast<int>(kManageActions.size()); ++i)
             {
-                const Rect row{95, 255.0f + i * 116.0f, 760, 94};
+                const Rect row{95, 255.0f + i * 94.0f, 760, 80};
                 hub_panel(list, row, manage_focus_ == i, Color::rgb(0xa477ff));
                 ui::text(list, fonts.semibold, kManageActions[i], 125, row.y + 56, 29, ink);
             }
@@ -3429,6 +3437,7 @@ class Library final : public app::Concept
         const char *heading = hub_mode_ < kHubSearch        ? kHubTiles[hub_mode_].label
                               : hub_mode_ == kHubSearch     ? "Search all games"
                               : hub_mode_ == kHubFavourites ? "Favourites"
+                              : hub_mode_ == kHubPayloads   ? "Payloads"
                                                             : "Recently Played";
         const float shown = context_.settings.reduced_motion ? 1.0f : tween::cubic_out(hub_open_);
         const Color violet = Color::rgb(0xa477ff);
@@ -3437,8 +3446,9 @@ class Library final : public app::Concept
         hub_panel(list, {96, kHubVideo.y, 695, kHubDetails.y + kHubDetails.h - kHubVideo.y}, false,
                   violet);
         ui::text(list, fonts.display, heading, 115, 161, 32, ink);
-        const std::string summary =
-            std::to_string(hub_rows_.size()) + " games" + (query_.empty() ? "" : "  /  " + query_);
+        const std::string summary = std::to_string(hub_rows_.size()) +
+                                    (hub_mode_ == kHubPayloads ? " payloads" : " games") +
+                                    (query_.empty() ? "" : "  /  " + query_);
         const std::string fitted = fonts.regular.font->fit(summary, 20, 380);
         ui::text(list, fonts.regular, fitted.c_str(), 115, 194, 20, muted);
         ui::text(list, fonts.regular, kHubStorage[hub_storage_], 771, 192, 20, muted,
@@ -3476,7 +3486,10 @@ class Library final : public app::Concept
         if (count == 0)
         {
             const bool unavailable = hub_mode_ < kHubSearch && !kHubTiles[hub_mode_].integrated;
-            ui::text(list, fonts.regular, unavailable ? "Scanner not integrated" : "No games found",
+            ui::text(list, fonts.regular,
+                     unavailable                 ? "Scanner not integrated"
+                     : hub_mode_ == kHubPayloads ? "No payloads found"
+                                                 : "No games found",
                      115, 249, 23, muted);
         }
 
@@ -3574,13 +3587,6 @@ class Library final : public app::Concept
                 };
                 draw_mod("Cheats:", hub_native_mods_.cheats, title_x);
                 draw_mod("Patches:", hub_native_mods_.patches, title_x + 350);
-            }
-            else
-            {
-                const float mods_y = shows_installed_content(*title) ? 873.0f : 837.0f;
-                ui::text(list, fonts.regular, "Cheats: " + hub_cheats_, title_x, mods_y, 21, muted);
-                ui::text(list, fonts.regular, "Patches: " + hub_patches_, title_x + 350, mods_y, 21,
-                         muted);
             }
             const std::string size =
                 hub_title_bytes_ > 0 ? orion::format_bytes(hub_title_bytes_) : "Unknown";
@@ -12640,6 +12646,7 @@ class Library final : public app::Concept
     std::string gameplay_focus_;
     float gameplay_dwell_ = 0.0f;
     std::string hub_time_;
+    std::string hub_ftp_;
     sys::NetworkStatus hub_network_ = sys::NetworkStatus::unknown;
     float next_network_check_ = 0.0f;
     std::uint64_t hub_title_bytes_ = 0;
@@ -12923,8 +12930,6 @@ class Library final : public app::Concept
     std::shared_ptr<CheatRunnerStatus> cheat_runner_status_request_;
     orion::cheatrunner::ModStatus hub_native_mods_;
     float cheat_runner_status_due_ = 0.0f;
-    std::string hub_cheats_;
-    std::string hub_patches_;
     std::string details_psp_disc_;
     std::string details_psp_root_;
     std::string info_title_; // a message waiting to be shown
