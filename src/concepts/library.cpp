@@ -3910,8 +3910,8 @@ class Library final : public app::Concept
                 hub_panel(list, button, hub_pane_ == HubPane::actions && hub_action_ == i, violet);
                 ui::draw_button(list, fonts, ui::GlyphStyle::dark(), glyphs[i], button.x + 15,
                                 button.cy(), 32);
-                const auto fitted = fonts.semibold.font->fit(actions[i], 23, button.w - 64);
-                ui::text(list, fonts.semibold, fitted.c_str(), button.x + 57, button.y + 41, 23,
+                const auto fitted = fonts.semibold.font->fit(actions[i], 21, button.w - 56);
+                ui::text(list, fonts.semibold, fitted.c_str(), button.x + 49, button.y + 41, 21,
                          ink);
             }
         }
