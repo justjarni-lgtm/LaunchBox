@@ -1664,15 +1664,17 @@ class Library final : public app::Concept
             const bool in = hub_mode_ >= 0 && hub_mode_ < kHubSearch ? category == hub_mode_
                             : hub_mode_ == kHubSearch                ? local_game
                             : hub_mode_ == kHubFavourites ? local_game && favourite_of(title.id)
-                            : hub_mode_ == kHubRecent     ? local_game && played(title).sessions > 0
-                                                          : false;
+                            : (hub_mode_ == kHubRecent || hub_mode_ == -1)
+                                ? local_game && played(title).sessions > 0
+                                : false;
             if (!in || (hub_storage_ != 0 && hub_storage_ != hub_storage_of(title)))
                 continue;
             auto name = folded(title.name);
             if (needle.empty() || name.find(needle) != std::string::npos ||
                 folded(title.id).find(needle) != std::string::npos)
                 matches.push_back(
-                    {&title, std::move(name), hub_mode_ == kHubRecent ? played(title).last : 0});
+                    {&title, std::move(name),
+                     (hub_mode_ == kHubRecent || hub_mode_ == -1) ? played(title).last : 0});
         }
         std::stable_sort(matches.begin(), matches.end(),
                          [this](const Match &a, const Match &b)
@@ -1698,6 +1700,7 @@ class Library final : public app::Concept
             hub_platform_ = mode;
         hub_pane_ = mode == -1 ? HubPane::platforms : HubPane::games;
         home_shortcuts_focused_ = false;
+        home_recent_focused_ = false;
         hub_action_ = 0;
         manage_focus_ = 0;
         hub_storage_ = 0;
@@ -1720,7 +1723,7 @@ class Library final : public app::Concept
             update_manage(input, feedback);
             return;
         }
-        if (input.is_pressed(Action::jump_next))
+        if (hub_mode_ >= 0 && input.is_pressed(Action::jump_next))
         {
             if (const Title *title = hub_title(); title && orion::cheatrunner::supports(*title))
             {
@@ -1736,7 +1739,7 @@ class Library final : public app::Concept
                 open_settings(feedback);
             return;
         }
-        const Title *selected = hub_title();
+        const Title *selected = hub_mode_ >= 0 ? hub_title() : nullptr;
         const bool emulator_game = selected != nullptr && selected->is_rom();
         if (emulator_game && input.is_pressed(Action::north))
         {
@@ -1837,9 +1840,17 @@ class Library final : public app::Concept
         const int vertical = nav == Direction::up ? -1 : nav == Direction::down ? 1 : 0;
         const int column = hub_platform_ % kPlatformColumns;
         const int row = hub_platform_ / kPlatformColumns;
-        if (home_shortcuts_focused_)
+        if (home_recent_focused_)
         {
-            if (vertical > 0)
+            if (vertical > 0 || hub_rows_.empty())
+                home_recent_focused_ = false;
+            else
+                hub_row_ =
+                    std::clamp(hub_row_ + horizontal, 0, static_cast<int>(hub_rows_.size()) - 1);
+        }
+        else if (home_shortcuts_focused_)
+        {
+            if (vertical < 0)
                 home_shortcuts_focused_ = false;
             else
                 home_shortcut_ = std::clamp(home_shortcut_ + horizontal, 0,
@@ -1855,13 +1866,29 @@ class Library final : public app::Concept
         {
             if (row > 0)
                 hub_platform_ -= kPlatformColumns;
+            else if (!hub_rows_.empty())
+                home_recent_focused_ = true;
+        }
+        else if (vertical > 0)
+        {
+            if (hub_platform_ + kPlatformColumns < kHubSearch)
+                hub_platform_ += kPlatformColumns;
             else
                 home_shortcuts_focused_ = true;
         }
-        else if (vertical > 0 && hub_platform_ + kPlatformColumns < kHubSearch)
-            hub_platform_ += kPlatformColumns;
         if (nav != Direction::none)
             feedback.play(audio::Cue::focus);
+        if (home_recent_focused_)
+        {
+            if (const auto *title = hub_title())
+            {
+                if (input.is_pressed(Action::confirm))
+                    queue_hub_launch(title->id, feedback);
+                else if (input.is_pressed(Action::west) && !open_game_settings(*title, feedback))
+                    open_details(title->id, feedback, orion::TitleDetails::Page::options);
+            }
+            return;
+        }
         if (input.is_pressed(Action::confirm))
         {
             if (home_shortcuts_focused_)
@@ -3203,10 +3230,10 @@ class Library final : public app::Concept
         for (int i = 0; i < kHubSearch; ++i)
         {
             const Rect card{96.0f + 193.0f * (i % kPlatformColumns),
-                            757.0f + 113.0f * (i / kPlatformColumns), 183, 102};
+                            694.0f + 104.0f * (i / kPlatformColumns), 183, 96};
             const HubTile &tile = kHubTiles[i];
-            const bool focused =
-                hub_pane_ == HubPane::platforms && !home_shortcuts_focused_ && hub_platform_ == i;
+            const bool focused = hub_pane_ == HubPane::platforms && !home_shortcuts_focused_ &&
+                                 !home_recent_focused_ && hub_platform_ == i;
             constexpr std::array<std::uint32_t, kHubTiles.size()> accents{
                 0x39baff, 0x486cff, 0x9559e8, 0x657aff, 0x41acdd, 0x9261e9,
                 0x62bd67, 0x91c254, 0xe66379, 0xe66379, 0x40a5e6, 0xde727f,
@@ -3230,7 +3257,7 @@ class Library final : public app::Concept
                                     Color::rgb(0xffffff));
             const std::string count =
                 tile.integrated || hub_counts_[i] > 0 ? std::to_string(hub_counts_[i]) : "—";
-            ui::text(list, fonts.semibold, count.c_str(), card.x + card.w - 12, card.y + 92, 18,
+            ui::text(list, fonts.semibold, count.c_str(), card.x + card.w - 12, card.y + 86, 18,
                      muted, gfx::Align::right);
         }
     }
@@ -3242,10 +3269,10 @@ class Library final : public app::Concept
         for (int i = 0; i < static_cast<int>(kHomeShortcuts.size()); ++i)
         {
             constexpr std::uint32_t colours[] = {0xb65bff, 0x39a4ff, 0x25dcad, 0xffa143};
-            const Rect card{96.0f + 435.0f * i, 667, 423, 68};
+            const Rect card{96.0f + 435.0f * i, 912, 423, 58};
             const Color accent = Color::rgb(colours[i]);
             hub_panel(list, card, home_shortcuts_focused_ && home_shortcut_ == i, accent);
-            ui::text(list, fonts.semibold, kHomeShortcuts[i], card.cx(), card.y + 44, 23, ink,
+            ui::text(list, fonts.semibold, kHomeShortcuts[i], card.cx(), card.y + 37, 23, ink,
                      gfx::Align::center);
         }
         const ui::Hint hints[] = {{confirm, "Open"},
@@ -3253,6 +3280,63 @@ class Library final : public app::Concept
                                   {ui::Button::right_stick, "Settings"}};
         ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, std::size(hints), 1824, true,
                        {.size = 32, .text_size = 22, .cy = 1004});
+    }
+
+    void draw_home_recent(gfx::DrawList &list) const
+    {
+        const auto &fonts = context_.fonts;
+        const Color ink = Color::rgb(0xf0f5ff);
+        const Color muted = Color::rgb(0xa7bbd7);
+        const Color cyan = Color::rgb(0x42bfff);
+        const Rect hero{96, 122, 1728, 271};
+        hub_panel(list, hero, false, cyan);
+        if (const auto *title = hub_title())
+        {
+            const auto art = title->wide_texture != 0 ? title->wide_texture : title->texture;
+            if (art != 0)
+            {
+                const Rect picture = title->wide_texture != 0 ? Rect{1050, 122, 774, 271}
+                                                              : Rect{1414, 135, 250, 245};
+                list.image(art, picture, {0, 0, 1, 1}, Color::rgb(0xffffff, 0.87f), 14);
+            }
+            const auto name = fonts.display.font->fit(title->name, 60, 840);
+            ui::text(list, fonts.display, name.c_str(), 132, 223, 60, ink);
+            const auto platform = title->is_rom() ? library::short_system_name(title->system)
+                                                  : library::platform_name(title->platform);
+            ui::text(list, fonts.semibold, platform, 136, 269, 25, cyan);
+            if (!title->description.empty())
+                ui::paragraph(list, fonts.regular, title->description, 136, 309, 22, 800, 28, muted,
+                              2);
+        }
+        else
+        {
+            ui::text(list, fonts.display, "Recently Played", 132, 228, 54, ink);
+            ui::text(list, fonts.regular, "Games you play will appear here.", 136, 284, 25, muted);
+        }
+
+        ui::text(list, fonts.semibold, "Recently Played", 96, 432, 31, ink);
+        constexpr int visible = 9;
+        const int count = static_cast<int>(hub_rows_.size());
+        const int first = std::clamp(hub_row_ - visible / 2, 0, std::max(0, count - visible));
+        for (int i = first; i < std::min(count, first + visible); ++i)
+        {
+            const auto *title = find_title(hub_rows_[i]);
+            if (title == nullptr)
+                continue;
+            const Rect card{96.0f + (i - first) * 193.0f, 449, 183, 187};
+            const bool selected = home_recent_focused_ && hub_row_ == i;
+            hub_panel(list, card, selected, cyan);
+            if (title->texture != 0)
+                list.image(title->texture, card.inset(3), {0, 0, 1, 1}, ink, 9);
+            list.gradient_rect({card.x + 3, card.y + 118, card.w - 6, 66}, 8,
+                               Color::rgb(0x030711, 0.08f), Color::rgb(0x030711, 0.98f));
+            const auto name = fonts.semibold.font->fit(title->name, 19, card.w - 20);
+            ui::text(list, fonts.semibold, name.c_str(), card.cx(), card.y + 165, 19, ink,
+                     gfx::Align::center);
+            if (selected)
+                list.bordered_rect(card, 10, Color::rgb(0x000000, 0), 3, cyan);
+        }
+        ui::text(list, fonts.semibold, "Emulator Hub", 96, 676, 31, ink);
     }
 
     void draw_hub(gfx::DrawList &list) const
@@ -3320,6 +3404,7 @@ class Library final : public app::Concept
 
         if (hub_mode_ == -1)
         {
+            draw_home_recent(list);
             draw_platform_tabs(list);
             draw_hub_shortcuts(list, confirm);
             return;
@@ -9367,7 +9452,7 @@ class Library final : public app::Concept
                 for (int index : continue_view_)
                     want(index);
         }
-        else if (hub_mode_ >= 0)
+        else if (hub_mode_ >= -1)
         {
             const int start = std::max(0, hub_row_ - 6);
             const int end = std::min(static_cast<int>(hub_rows_.size()), hub_row_ + 12);
@@ -10196,6 +10281,8 @@ class Library final : public app::Concept
         if (sort == Sort::played || sort == Sort::most_played || sort == Sort::largest ||
             sort == Sort::smallest)
             rebuild();
+        else if (hub_mode_ == -1 || hub_mode_ == kHubRecent)
+            rebuild_hub();
     }
 
     // Installed packages are read by the helper, or else by an FTP server: with
@@ -12526,6 +12613,7 @@ class Library final : public app::Concept
     int hub_row_ = 0;
     HubPane hub_pane_ = HubPane::platforms;
     int hub_platform_ = 0;
+    bool home_recent_focused_ = false;
     int hub_action_ = 0;
     int manage_focus_ = 0;
     int hub_storage_ = 0;
