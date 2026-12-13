@@ -8,6 +8,7 @@
 #include "library/favourites.hpp"
 #include "library/emulators.hpp"
 #include "orion/prefs.hpp"
+#include "orion/emulator_game_settings.hpp"
 
 #include <cstdio>
 #include <filesystem>
@@ -173,8 +174,11 @@ TEST_F(LibraryDesign, Ps3SquareEditsTheSelectedProfileOnlyAfterSave)
     send(*design, press(hui::Action::back)); // cancel the draft
     send(*design, press(hui::Action::west));
     send(*design, press(hui::Action::confirm)); // stage 125 percent again
-    send(*design, nav(Direction::down));        // output scaling
-    send(*design, nav(Direction::down));        // Save Game Settings
+    hui::orion::GameProfile profile;
+    ASSERT_TRUE(profile.open(root, game.serial, ""));
+    for (const auto &setting : profile.settings())
+        if (!setting.hidden && setting.category == hui::orion::GameSettingsCategory::graphics)
+            send(*design, nav(Direction::down));
     send(*design, press(hui::Action::confirm));
     EXPECT_TRUE(played(Cue::saved));
     ASSERT_TRUE(hui::save::read_file(path, &actual));
