@@ -587,7 +587,10 @@ int main(int argc, char **argv)
                 hui::library::load_sharp_icons(titles, shell.sharp_icons(), renderer.batch(), 1);
                 hui::library::load_wide_icons(titles, shell.wide_icons(),
                                               titles.state_dir + "/wide", renderer.batch(), 2);
-                shell.rehearse();
+                if (i % 12 == 0)
+                    shell.compose(renderer);
+                else
+                    shell.rehearse();
             }
         };
         constexpr auto cross = hui::action_bit(hui::Action::confirm);
