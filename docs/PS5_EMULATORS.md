@@ -204,10 +204,21 @@ PS5SX2 reads a disc launch note at startup from
 PS5 starts PS5SX2. A similar handoff requires a startup reader in each
 target emulator.
 
-PSP5 at `d7e15a0` clears its pending game at startup and runs its own
-shelf to select a game. A PSP5 build with a startup handoff would need to
-set that pending game before opening the shelf. ORION opens the PS5SX3,
-PSP5 or Trinity 360 shelf for discovered games without a direct route.
+Stock PSP5 at `d7e15a0` clears its pending game at startup and opens
+its shelf. The [PSP5 startup patch](../patches/psp5/orion-direct-boot.patch)
+is for upstream revision `d7e15a035563ba32f2f0691e4111b56c86724f44`.
+At that revision, apply it with `git apply --unidiff-zero PATH_TO_PATCH`.
+It accepts `--orion-game` followed by one argument containing the absolute
+game path and routes it through PSP5's existing game launch loop. When
+that game ends, PSP5 exits so a launcher can restore its selection.
+Normal startup still opens the PSP5 shelf.
+
+The patch needs a PSP5 build with the upstream payload SDK fork and
+PS5_Vulkan RADV archive. Its command-line handoff and game exit need
+physical PS5 validation. The patch supplies the runtime startup path for
+future packaging. ORION currently still opens the installed PSP5 shelf.
+ORION also opens the PS5SX3 or Trinity 360 shelf for discovered games
+without a direct route.
 With return-on-close enabled, closing the emulator restores ORION’s selection.
 
 ## Separate RetroArch libraries
