@@ -3819,8 +3819,10 @@ class Library final : public app::Concept
             const std::string amount =
                 orion::format_bytes(used) + " / " + orion::format_bytes(drive.space.capacity);
             const std::string free = orion::format_bytes(drive.space.free) + " free";
-            const std::string drive_label = fonts.regular.font->fit(label + " " + amount, 19, 228);
-            ui::text(list, fonts.regular, drive_label.c_str(), x, 27, 19, ink);
+            const std::string drive_label = label + " " + amount;
+            const float label_width = fonts.regular.font->measure(drive_label, 19);
+            const float label_size = std::min(19.0f, 19.0f * 225.0f / std::max(label_width, 1.0f));
+            ui::text(list, fonts.regular, drive_label.c_str(), x, 27, label_size, ink);
             list.rounded_rect({x, 39, 225, 8}, 4, Color::rgb(0x24466a));
             list.gradient_rect(
                 {x, 39,

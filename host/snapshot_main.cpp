@@ -596,7 +596,7 @@ int main(int argc, char **argv)
         step(Direction::none, 0, 85);
         render("home");
         step(Direction::up);
-        step(Direction::right);
+        step(Direction::right, 0, 68);
         render("home-featured");
         step(Direction::down);
         step(Direction::right);
@@ -609,6 +609,11 @@ int main(int argc, char **argv)
         {
             step(Direction::none, cross, 44);
             render(std::string("library-") + names[i]);
+            if (i == 2)
+            {
+                step(Direction::down, 0, 66);
+                render("library-ps3-selected");
+            }
             step(Direction::none, back);
             if (i == 8)
             {
