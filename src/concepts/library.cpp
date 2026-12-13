@@ -3296,7 +3296,7 @@ class Library final : public app::Concept
 
     static bool opens_standalone_shelf(const library::EmulatorApp *app)
     {
-        return app != nullptr &&
+        return app != nullptr && !app->starts_games &&
                (app->key == "ps5sx3" || app->key == "psp5" || app->key == "trinity360");
     }
 
@@ -3305,7 +3305,8 @@ class Library final : public app::Concept
         if (!title.is_rom())
             return true;
         const auto player = player_of(title);
-        return player.app != nullptr && player.app->starts_games;
+        return player.app != nullptr &&
+               (player.app->starts_games || opens_standalone_shelf(player.app));
     }
 
     // The animation finishes before the launch helper is sent.
@@ -3609,7 +3610,10 @@ class Library final : public app::Concept
                               3);
             const Rect play{70, 298, 290, 56};
             hub_panel(list, play, hero_action_ == 0, cyan);
-            ui::text(list, fonts.semibold, "▶  Play Game", play.cx(), play.y + 36, 27, ink,
+            const char *action = opens_standalone_shelf(player_of(*title).app) ? "Open Emulator"
+                                 : hub_can_play(*title)                        ? "▶  Play Game"
+                                                                               : "Play Unavailable";
+            ui::text(list, fonts.semibold, action, play.cx(), play.y + 36, 27, ink,
                      gfx::Align::center);
             const Rect more{384, 298, 57, 56};
             list.bordered_rect(more, more.w * 0.5f, Color::rgb(0x071b32, 0.86f),
@@ -4119,6 +4123,8 @@ class Library final : public app::Concept
                  hub_title_bytes_ > 0 ? orion::format_bytes(hub_title_bytes_) : "Unknown", cyan);
             if (media || payloads)
                 fact("Storage", hub_storage_name(hub_storage_of(*title)), Color::rgb(0x30e8a7));
+            else if (opens_standalone_shelf(player_of(*title).app))
+                fact("Status", "Emulator menu", cyan);
             else
                 fact("Status", hub_can_play(*title) ? "Ready to Play" : "Unavailable",
                      hub_can_play(*title) ? Color::rgb(0x30e8a7) : Color::rgb(0xffae70));
@@ -4139,10 +4145,11 @@ class Library final : public app::Concept
                 ui::text(list, fonts.semibold, patches.c_str(), title_x + 290, 939, 19,
                          mod_colour(hub_native_mods_.patches));
             }
-            const char *action = results                ? "Game Details"
-                                 : media                ? "Open App"
-                                 : payloads             ? "Run Payload"
-                                 : hub_can_play(*title) ? "Launch Game"
+            const char *action = results                                         ? "Game Details"
+                                 : media                                         ? "Open App"
+                                 : payloads                                      ? "Run Payload"
+                                 : opens_standalone_shelf(player_of(*title).app) ? "Open Emulator"
+                                 : hub_can_play(*title)                          ? "Launch Game"
                                                         : "Play Unavailable";
             const char *actions[] = {action, media ? "Options" : "Game Settings", "Manage DLC",
                                      media ? "Files" : "Manage Patches",
