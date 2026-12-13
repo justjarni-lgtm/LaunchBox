@@ -568,6 +568,65 @@ int main(int argc, char **argv)
                      renderer.last_instances(), renderer.last_draw_calls(), glGetError());
     };
 
+    if (std::getenv("HUI_ORION_PLATFORM_SWEEP") != nullptr)
+    {
+        shell.show(0, false);
+        shell.hide_banner();
+        const auto step = [&](hui::Direction direction = hui::Direction::none,
+                              std::uint32_t actions = 0, int wait = 15)
+        {
+            hui::InputFrame input;
+            input.connected = true;
+            for (int i = 0; i < wait; ++i)
+            {
+                input.nav = i == 0 ? direction : hui::Direction::none;
+                input.pressed = i == 0 ? actions : 0;
+                shell.update(input, kDt);
+                if (auto wanted = shell.take_wanted_icons(); !wanted.empty())
+                    hui::library::load_wanted_icons(titles, &wanted, renderer.batch(), 1 << 20);
+                hui::library::load_sharp_icons(titles, shell.sharp_icons(), renderer.batch(), 1);
+                hui::library::load_wide_icons(titles, shell.wide_icons(),
+                                              titles.state_dir + "/wide", renderer.batch(), 2);
+                shell.rehearse();
+            }
+        };
+        constexpr auto cross = hui::action_bit(hui::Action::confirm);
+        constexpr auto back = hui::action_bit(hui::Action::back);
+        using hui::Direction;
+        step(Direction::none, 0, 85);
+        render("home");
+        step(Direction::up);
+        step(Direction::right);
+        render("home-featured");
+        step(Direction::down);
+        step(Direction::right);
+        render("home-platform");
+        step(Direction::left);
+        constexpr const char *names[] = {
+            "ps5",     "ps4",  "ps3", "ps2", "ps1",      "psp", "xbox",    "xbox360",   "switch",
+            "switch2", "wiiu", "3ds", "wii", "gamecube", "n64", "genesis", "dreamcast", "recomp"};
+        for (int i = 0; i < static_cast<int>(std::size(names)); ++i)
+        {
+            step(Direction::none, cross, 44);
+            render(std::string("library-") + names[i]);
+            step(Direction::none, back);
+            if (i == 8)
+            {
+                for (int col = 0; col < 8; ++col)
+                    step(Direction::left);
+                step(Direction::down);
+            }
+            else if (i + 1 < static_cast<int>(std::size(names)))
+                step(Direction::right);
+        }
+        step(Direction::down);
+        step(Direction::right);
+        step(Direction::right);
+        step(Direction::none, cross, 30);
+        render("manage-games");
+        return ok ? 0 : 1;
+    }
+
     if (const char *strip = std::getenv("HUI_STRIP"))
     {
         int from = 0;

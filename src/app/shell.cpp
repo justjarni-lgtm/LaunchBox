@@ -329,7 +329,28 @@ void Shell::update(const InputFrame &input, float dt)
     // A moving background holds its first frame for reduced motion.
     wallpaper_.clock.advance(settings_.reduced_motion ? 0.0f : dt);
     load_picture(gameplay_preview_, context_.gameplay_preview_path, 0, 640, true, true);
-    gameplay_preview_.clock.advance(dt);
+    auto &preview_clock = gameplay_preview_.clock;
+    const float seek = std::exchange(context_.gameplay_preview_seek, 0.0f);
+    if (!context_.gameplay_preview_paused)
+        preview_clock.advance(dt);
+    float elapsed = preview_clock.into;
+    float buffered = 0.0f;
+    for (std::size_t i = 0; i < preview_clock.delays.size(); ++i)
+    {
+        const float seconds = preview_clock.delays[i] / 1000.0f;
+        buffered += seconds;
+        if (i < preview_clock.frame)
+            elapsed += seconds;
+    }
+    if (seek != 0.0f && buffered > 0.0f)
+    {
+        elapsed = std::clamp(elapsed + seek, 0.0f, std::max(0.0f, buffered - 0.001f));
+        preview_clock.frame = 0;
+        preview_clock.into = 0.0f;
+        preview_clock.advance(elapsed);
+    }
+    context_.gameplay_preview_elapsed = elapsed;
+    context_.gameplay_preview_duration = preview_clock.complete ? buffered : 0.0f;
 
     if (context_.settings_changed)
     {

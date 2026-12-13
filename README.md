@@ -12,20 +12,26 @@ bug reports: the [ORION Discord](https://discord.gg/SS7N7ukzQv).
 
 ### Platform library controls
 
-Open a platform on the Emulator Hub. Press Right from the game list to reach
-its game actions. Triangle opens search,
-L1 cycles storage filters and R1 reverses the alphabetical sort. Manage Games
-opens the library tools, with title removal and artwork actions under **More**
-for an individual game.
+Every platform uses the same library. Press Right from the game list to reach
+its actions. Square opens the selected game's in-ORION settings when supported.
+L1 cycles storage filters, R1 reverses the alphabetical sort, and R2 opens
+CheatRunner on supported native PS4 and PS5 titles. From **Manage Games → Browse games**,
+press L2 on a game to open its delete confirmation.
 
-**Media** lists streaming apps already installed and registered on the PS5.
-Install any missing apps from the console's Media home. The Recently Played
-shelf remains on the ORION home screen.
+Gameplay clips play automatically when ORION finds a local file for the game.
+From the action row, press Up to focus the preview. Press Cross to play or pause,
+Left or Right to seek five seconds, Square for fullscreen, and Circle to return.
+Previews are muted.
 
-**Payloads** lists local ELF files. Select a file and press X to run it.
-Press Square to copy ELF files from the root or the `payloads` folder of a
-connected USB drive to `/data/orion/payloads`. Imports keep existing files with
-the same filename and report how many were copied, skipped or failed.
+The **Recently Played** shortcut opens the full history. Open **Manage Games →
+Media** for installed streaming apps. Install additional media apps through the
+PS5 Media home.
+
+**Payloads** lists local ELF files and shows active transfers. Select a file and
+press Cross to run it, or L2 to open its delete confirmation. Press Square or
+choose **Import USB** to copy ELF files from a USB drive's root or `payloads`
+folder to `/data/orion/payloads`. Imports preserve existing files with the same
+filename and report the result.
 
 **Game Settings → System → Launcher Lock Mode** disables ORION's hold-to-exit
 shortcut and requests return-to-ORION after supported launches. Hold L1 and
