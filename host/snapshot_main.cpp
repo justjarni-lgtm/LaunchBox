@@ -616,6 +616,9 @@ int main(int argc, char **argv)
             {
                 step(Direction::down, 0, 66);
                 render("library-ps3-selected");
+                step(Direction::none, hui::action_bit(hui::Action::west), 24);
+                render("library-ps3-settings");
+                step(Direction::none, back);
             }
             step(Direction::none, back);
             if (i == 8)
