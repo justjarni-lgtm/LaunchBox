@@ -2177,9 +2177,7 @@ class Library final : public app::Concept
         {SettingsCategory::controller, "Controller"},
         {SettingsCategory::system, "System"},
         {SettingsCategory::network, "Network"},
-        {SettingsCategory::cheats, "Cheats"},
-        {SettingsCategory::patches, "Game Patches"},
-        {SettingsCategory::saves, "Save Management"},
+        {SettingsCategory::saves, "Savestate Settings"},
         {SettingsCategory::advanced, "Advanced Settings"}};
 
     static constexpr GameSettingsSection kPs2SettingsSections[] = {
@@ -2724,7 +2722,10 @@ class Library final : public app::Concept
         if (!game_profile_crc_.empty())
             subtitle += "  /  Last detected CRC " + game_profile_crc_;
         ui::text(list, fonts.regular, subtitle.c_str(), title_x, 157, 22, muted);
-        ui::text(list, fonts.semibold, "Game Settings", title_x, 190, 24, violet);
+        ui::text(list, fonts.semibold,
+                 game_profile_.engine() == orion::ProfileEngine::ps5sx3 ? "PS5SX3 Game Settings"
+                                                                        : "Game Settings",
+                 title_x, 190, 24, violet);
         ui::text(list, fonts.regular,
                  game_profile_.has_custom() ? "Custom profile" : "Emulator defaults", 1724, 153, 23,
                  muted, gfx::Align::right);
@@ -2753,6 +2754,13 @@ class Library final : public app::Concept
         constexpr int visible = 8;
         const int first =
             std::clamp(game_profile_row_ - visible + 1, 0, std::max(0, count - visible));
+        if (count > visible)
+        {
+            const std::string range = std::to_string(first + 1) + "–" +
+                                      std::to_string(std::min(count, first + visible)) + " of " +
+                                      std::to_string(count) + " · Scroll";
+            ui::text(list, fonts.semibold, range.c_str(), 1720, 280, 20, muted, gfx::Align::right);
+        }
         for (int i = first; i < std::min(count, first + visible); ++i)
         {
             const Rect rect{610, 310.0f + (i - first) * 52.0f, 1110, 45};

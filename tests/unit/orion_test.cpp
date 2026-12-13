@@ -157,11 +157,18 @@ TEST(OrionPs5sx3, EditsExpandedOptionsInsideTheRpcs3DataDirectory)
     EXPECT_TRUE(change("VSync mode"));
     EXPECT_TRUE(change("VBlank frequency"));
     EXPECT_TRUE(change("Master volume"));
+    EXPECT_TRUE(change("Pad handler mode"));
+    EXPECT_TRUE(change("PS3 confirm button"));
+    EXPECT_TRUE(change("Savestate-compatible SPU mode"));
     ASSERT_TRUE(profile.save().empty());
     std::string actual;
     ASSERT_TRUE(save::read_file(path, &actual));
-    EXPECT_EQ(actual, "Video:\n  VSync Mode: Full # preserve\n  Vblank Rate: 60\n"
-                      "Audio:\n  Master Volume: 100\n  Unrelated Setting: keep\n");
+    EXPECT_TRUE(actual.starts_with("Video:\n  VSync Mode: Full # preserve\n  Vblank Rate: 60\n"
+                                   "Audio:\n  Master Volume: 100\n  Unrelated Setting: keep\n"));
+    EXPECT_NE(actual.find("Input/Output:\n  Pad handler mode: Single-threaded"), std::string::npos);
+    EXPECT_NE(actual.find("System:\n  Enter button assignment: Enter with cross"),
+              std::string::npos);
+    EXPECT_NE(actual.find("Savestate:\n  Compatible Savestate Mode: false"), std::string::npos);
     EXPECT_FALSE(save::read_file(root + "/game_configs/config_BLUS30127.yml", &actual));
 }
 
