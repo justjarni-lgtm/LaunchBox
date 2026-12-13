@@ -3315,7 +3315,7 @@ class Library final : public app::Concept
 
     bool hub_can_play(const Title &title) const
     {
-        if (!title.is_rom())
+        if (!title.is_rom() || ps5sx3_tiles_.contains(title.id))
             return true;
         const auto player = player_of(title);
         return player.app != nullptr &&
@@ -9719,8 +9719,11 @@ class Library final : public app::Concept
         }
         if (title == nullptr || launch_pending_ > 0.0f)
             return;
+        const auto shortcut = ps5sx3_tiles_.find(title->id);
+        const bool shortcut_launch = shortcut != ps5sx3_tiles_.end();
         // A game several emulators play, started for the first time: ask which.
-        if (title->is_rom() && prefs_.ask_player && prefs_.game_player(title->id).empty() &&
+        if (title->is_rom() && !shortcut_launch && prefs_.ask_player &&
+            prefs_.game_player(title->id).empty() &&
             library::players_for(context_.library.emulator, *title).size() >= 2)
         {
             menu_title_ = title->id;
@@ -9744,13 +9747,11 @@ class Library final : public app::Concept
         // A game for an emulator starts in the app that plays it, each the
         // way it takes a game (library/emulators.hpp).
         // The emulator and core the player chose for it (Play with…), or the default.
-        const library::Player player = title->is_rom() ? player_of(*title) : library::Player();
+        const library::Player player =
+            title->is_rom() && !shortcut_launch ? player_of(*title) : library::Player();
         const library::EmulatorApp *app = player.app;
-        const auto shortcut = ps5sx3_tiles_.find(title->id);
-        const bool shortcut_launch = shortcut != ps5sx3_tiles_.end();
-        const bool standalone_shelf = !shortcut_launch && opens_standalone_shelf(app);
-        if (title->is_rom() && app != nullptr && !app->starts_games && !standalone_shelf &&
-            !shortcut_launch)
+        const bool standalone_shelf = opens_standalone_shelf(app);
+        if (title->is_rom() && app != nullptr && !app->starts_games && !standalone_shelf)
         {
             show_note(false, "Direct game launch unavailable for this emulator");
             feedback.play(audio::Cue::error);
@@ -9830,7 +9831,7 @@ class Library final : public app::Concept
         if (!self_path.empty())
             request += "@record " + title->id + "\t" + self_path + "/play-log.txt\n";
         const bool retroarch_config = retroarch && (continuing || prefs_.retroarch_shortcuts);
-        if (title->is_rom() && app == nullptr)
+        if (title->is_rom() && !shortcut_launch && app == nullptr)
             why = tr("the emulator for it is not installed (Settings, Emulators: Scan)");
         else if (retroarch && core.empty())
             why = trf("no core plays {0}", {library::short_system_name(title->system)});

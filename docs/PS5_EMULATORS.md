@@ -206,9 +206,8 @@ target emulator.
 
 PSP5 at `d7e15a0` clears its pending game at startup and runs its own
 shelf to select a game. A PSP5 build with a startup handoff would need to
-set that pending game before opening the shelf. The standalone PS5SX3
-startup interface remains unverified. ORION opens the original PS5SX3, PSP5 or Trinity 360 shelf for games
-discovered through that emulator. Choose the selected game in its shelf.
+set that pending game before opening the shelf. ORION opens the PS5SX3,
+PSP5 or Trinity 360 shelf for discovered games without a direct route.
 With return-on-close enabled, closing the emulator restores ORION’s selection.
 
 ## Separate RetroArch libraries
@@ -222,8 +221,18 @@ user's separately built emulator and firmware. The ORION ZIP contains no
 RPCS3 binary. The companion build repository linked by the fork returned
 HTTP 404 during investigation, so that specific PS5 build could not be tested.
 
-PS5SX3 itself has no verified game entry point in ORION. Play leaves ORION
-open if there is no direct player. PS4 and PS5 titles are passed by title ID
+ORION launches an installed PS5SX3 home-screen tile by its title ID when
+the tile descriptor, RPCS3 root, PS3 serial and game path match. The tile
+uses the emulator runtime and shared RPCS3 data.
+
+Static inspection of the supplied PS5SX3 executable identified a startup
+reader for `boot.txt` under its resolved RPCS3 root. The parser accepts
+`game <path>` for game folders, ISOs and EBOOT.BIN files. The startup code
+also reads a `Game Seconds` setting and skips the elapsed-time stop when
+that value is zero. The standalone root, game lifetime and return to ORION
+still need verification on a console before ORION writes that file.
+
+PS4 and PS5 titles are passed by title ID
 to the system launcher. The PS5 owns the application transition, including
 any dashboard frame shown between apps. Direct boot and the return path
 still require a physical-console check.
@@ -279,8 +288,9 @@ keys with ORION.
 
 These launch and configuration interfaces were checked against upstream source.
 Console execution and library formats beyond the listed ones still need testing.
-PS5SX3 and Trinity 360 still need a verified direct-game handoff and default
-storage paths. Trinity 360 still needs a verified settings interface. In ORION, open **Game Settings → Emulators** and add
+PS5SX3 still needs a verified standalone handoff for games without installed
+tiles. Trinity 360 still needs a verified direct-game handoff. Default
+game storage paths for both apps still need verification. Trinity 360 still needs a verified settings interface. In ORION, open **Game Settings → Emulators** and add
 the game folder for each installed app, on internal storage or a mounted drive.
 The PS5SX3 scanner reads standard extracted PS3 game folders with
 `PARAM.SFO` and `USRDIR/EBOOT.BIN`. The Trinity scanner recognises
@@ -424,7 +434,7 @@ an in-memory ORION session.
 | Engine | Direct handoff implemented | Configuration in ORION | Return path |
 | --- | --- | --- | --- |
 | Native PS4 / PS5 | Selected title through the OS | CheatRunner integration for supported titles | OS closes the game, then helper can restore the checkpoint |
-| PS5SX3 | No verified standalone interface. An installed compatible RPCS3 core can be a separate direct player | Per-title YAML | Pending for the standalone |
+| PS5SX3 | Matching installed PS5SX3 game tile | Per-title YAML | Helper on tile process close, pending console verification |
 | PS5SX2 | Disc-image launch file | Per-image INI | Helper on process close |
 | PSP5 | No verified direct launch interface | Per-disc PPSSPP graphics, frame skipping and audio, plus CWCheat and supported PSP5 preferences | Pending |
 | SwanStationPS5 / PSwanStation | Supported disc arguments | Per-disc frontend settings in SwanStationPS5, player and library settings in PSwanStation | Helper on process close |
