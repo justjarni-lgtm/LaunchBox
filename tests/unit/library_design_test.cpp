@@ -182,8 +182,11 @@ TEST_F(LibraryDesign, Ps3SquareEditsTheSelectedProfileOnlyAfterSave)
     ASSERT_TRUE(hui::save::read_file(path + ".orion.bak", &actual));
     EXPECT_EQ(actual, old);
     send(*design, press(hui::Action::back));
-    send(*design, press(hui::Action::confirm)); // open the standalone emulator shelf
-    EXPECT_TRUE(played(Cue::select));
+    send(*design, press(hui::Action::confirm)); // This build lacks direct game handoff.
+    EXPECT_TRUE(played(Cue::error));
+    EXPECT_FALSE(played(Cue::select));
+    send(*design, press(hui::Action::west));
+    EXPECT_TRUE(played(Cue::modal_open));
 }
 
 TEST_F(LibraryDesign, Ps2SquareOpensTheSharedPerGamePanel)
