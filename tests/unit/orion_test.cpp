@@ -165,8 +165,9 @@ TEST(OrionPs5sx3, EditsExpandedOptionsInsideTheRpcs3DataDirectory)
     ASSERT_TRUE(save::read_file(path, &actual));
     EXPECT_TRUE(actual.starts_with("Video:\n  VSync Mode: Full # preserve\n  Vblank Rate: 60\n"
                                    "Audio:\n  Master Volume: 100\n  Unrelated Setting: keep\n"));
-    EXPECT_NE(actual.find("Input/Output:\n  Pad handler mode: Single-threaded"), std::string::npos);
-    EXPECT_NE(actual.find("System:\n  Enter button assignment: Enter with cross"),
+    EXPECT_NE(actual.find("Input/Output:\n  Pad handler mode: \"Single-threaded\""),
+              std::string::npos);
+    EXPECT_NE(actual.find("System:\n  Enter button assignment: \"Enter with cross\""),
               std::string::npos);
     EXPECT_NE(actual.find("Savestate:\n  Compatible Savestate Mode: false"), std::string::npos);
     EXPECT_FALSE(save::read_file(root + "/game_configs/config_BLUS30127.yml", &actual));
