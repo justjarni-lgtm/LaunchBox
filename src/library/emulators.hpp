@@ -19,6 +19,9 @@
 namespace hui::library
 {
 
+// Installed PS5SX3 home-screen tiles, keyed by the scanned PS3 game's ID.
+std::unordered_map<std::string, std::string> ps5sx3_game_tiles(const Library &library);
+
 // The RetroArch port keeps cores in <root>/cores (with their .info files)
 // and content in <root>/content/<database name>/. It takes a game the way
 // its own ES-DE starts one: `-L /app0/cores/<core> /app0/content/<system>/<file>`,

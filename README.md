@@ -23,6 +23,11 @@ From the action row, press Up to focus the preview. Press Cross to play or pause
 Left or Right to seek five seconds, Square for fullscreen, and Circle to return.
 Previews are muted.
 
+For PS5SX3 folder games, create the game's tile with **Add to Home Screen**
+in PS5SX3, then rescan in ORION. ORION uses the existing tile when its title ID,
+PS3 serial and game path match. Keep the PS5SX3 installation that the tile
+references. Games without a matched tile still offer **Open Emulator**.
+
 The **Recently Played** shortcut opens the full history. Open **Manage Games →
 Media** for installed streaming apps. Install additional media apps through the
 PS5 Media home.

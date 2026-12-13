@@ -971,6 +971,8 @@ std::string drive_tail(const std::string &path)
 // The folders an emulator looks in by itself, as ORION sees them.
 std::vector<std::string> own_folders(const std::string &key, const std::string &root)
 {
+    if (key == "ps5sx3" && !root.empty())
+        return {root + "/rpcs3/games"};
     if (key == "psp5" || key == "genesisplusgx" || key == "megastation")
     {
         std::vector<std::string> folders;
@@ -2116,6 +2118,62 @@ std::string xbox_title_id(const std::string &path)
     char id[9]{};
     std::snprintf(id, sizeof(id), "%08X", static_cast<unsigned>(title));
     return id;
+}
+
+std::unordered_map<std::string, std::string> ps5sx3_game_tiles(const Library &library)
+{
+    std::unordered_map<std::string, std::string> matches;
+    const auto *app = library.emulator.app("ps5sx3");
+    if (!app || app->root.empty())
+        return matches;
+
+    const std::string root = app->root + "/rpcs3";
+    constexpr std::string_view root_prefix = "@root/games/";
+    for (const Title &tile : library.titles)
+    {
+        if (!tile.homebrew || tile.is_rom() || tile.id == app->title_id ||
+            !tile.id.starts_with("PPSA") || !is_title_id(tile.id) || tile.path.empty())
+            continue;
+        std::string descriptor, tile_root, param;
+        if (!save::read_file(tile.path + "/ps5sx3-game-tile.txt", &descriptor, 4096) ||
+            !save::read_file(tile.path + "/rpcs3-root.txt", &tile_root, 4096) ||
+            trim(tile_root) != root ||
+            !save::read_file(tile.path + "/sce_sys/param.json", &param, kMaxInfo))
+            continue;
+        json::Value metadata;
+        if (!json::parse(param, &metadata) || metadata["titleId"].string_or("") != tile.id ||
+            metadata["contentId"].string_or("") != "UP9000-" + tile.id + "_00-PS5SX3GAMETILE02")
+            continue;
+
+        const auto lines = split(descriptor, '\n', false);
+        if (lines.empty() || trim(lines.front()) != "ps5sx3-game-tile 1")
+            continue;
+        std::unordered_map<std::string, std::string> fields;
+        for (const auto &line : lines)
+        {
+            const auto equals = line.find('=');
+            if (equals != std::string::npos)
+                fields.try_emplace(line.substr(0, equals), trim(line.substr(equals + 1)));
+        }
+        const auto &path = fields["path"];
+        const auto &serial = fields["title_id"];
+        if (fields["tile"] != tile.id || fields["kind"] != "Game folder" || !is_title_id(serial) ||
+            !path.starts_with(root_prefix))
+            continue;
+        const std::string folder = root + "/" + path.substr(sizeof("@root/") - 1);
+        for (const Title &game : library.titles)
+        {
+            if (game.launcher != app->title_id || game.serial != serial ||
+                game.system != "Sony - PlayStation 3" ||
+                (game.path != folder + "/PS3_GAME/USRDIR/EBOOT.BIN" &&
+                 game.path != folder + "/USRDIR/EBOOT.BIN"))
+                continue;
+            auto [entry, inserted] = matches.try_emplace(game.id, tile.id);
+            if (!inserted && tile.id < entry->second)
+                entry->second = tile.id;
+        }
+    }
+    return matches;
 }
 
 std::string cover_id(const Title &game)

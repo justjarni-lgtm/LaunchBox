@@ -1079,6 +1079,54 @@ TEST(Emulators, ScansSwanStationPlaylistsAndEglantineGameFolders)
     fs::remove_all(root);
 }
 
+TEST(Emulators, MatchesInstalledPs5sx3TilesByFolderAndSerial)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "orion-ps5sx3-tiles";
+    const auto app_root = root / "PPSA99303";
+    const auto emulator_data = app_root / "rpcs3";
+    const auto tile_root = root / "PPSA99342";
+    hui::library::Library library;
+    hui::library::EmulatorApp app;
+    app.key = "ps5sx3";
+    app.title_id = "PPSA99303";
+    app.root = app_root.string();
+    library.emulator.apps.push_back(app);
+
+    hui::library::Title tile;
+    tile.id = "PPSA99342";
+    tile.homebrew = true;
+    tile.path = tile_root.string();
+    library.titles.push_back(tile);
+    write_file(tile_root / "sce_sys/param.json",
+               R"({"titleId":"PPSA99342","contentId":"UP9000-PPSA99342_00-PS5SX3GAMETILE02"})");
+    write_file(tile_root / "rpcs3-root.txt", emulator_data.string() + "\r\n");
+    write_file(tile_root / "ps5sx3-game-tile.txt",
+               "ps5sx3-game-tile 1\r\ntile=PPSA99342\r\n"
+               "path=@root/games/Sample Disc\r\nkind=Game folder\r\ntitle_id=BLES00042\r\n");
+
+    hui::library::Title game;
+    game.id = "rom-exact";
+    game.system = "Sony - PlayStation 3";
+    game.serial = "BLES00042";
+    game.launcher = app.title_id;
+    game.path = (emulator_data / "games/Sample Disc/PS3_GAME/USRDIR/EBOOT.BIN").string();
+    library.titles.push_back(game);
+    game.id = "rom-other-serial";
+    game.serial = "BLES12345";
+    library.titles.push_back(game);
+    game.id = "rom-other-folder";
+    game.serial = "BLES00042";
+    game.path = (emulator_data / "games/Duplicate/PS3_GAME/USRDIR/EBOOT.BIN").string();
+    library.titles.push_back(game);
+
+    const auto matches = hui::library::ps5sx3_game_tiles(library);
+    ASSERT_EQ(matches.size(), 1u);
+    EXPECT_EQ(matches.at("rom-exact"), tile.id);
+    write_file(tile_root / "rpcs3-root.txt", "/data/homebrew/wrong-install/rpcs3\n");
+    EXPECT_TRUE(hui::library::ps5sx3_game_tiles(library).empty());
+}
+
 TEST(Emulators, DiscoversPs3AndTrinityWithoutAddingUnverifiedPlayers)
 {
     namespace fs = std::filesystem;

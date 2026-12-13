@@ -3300,6 +3300,11 @@ class Library final : public app::Concept
                (app->key == "ps5sx3" || app->key == "psp5" || app->key == "trinity360");
     }
 
+    bool hub_opens_emulator(const Title &title) const
+    {
+        return !ps5sx3_tiles_.contains(title.id) && opens_standalone_shelf(player_of(title).app);
+    }
+
     bool hub_can_play(const Title &title) const
     {
         if (!title.is_rom())
@@ -3610,9 +3615,9 @@ class Library final : public app::Concept
                               3);
             const Rect play{70, 298, 290, 56};
             hub_panel(list, play, hero_action_ == 0, cyan);
-            const char *action = opens_standalone_shelf(player_of(*title).app) ? "Open Emulator"
-                                 : hub_can_play(*title)                        ? "▶  Play Game"
-                                                                               : "Play Unavailable";
+            const char *action = hub_opens_emulator(*title) ? "Open Emulator"
+                                 : hub_can_play(*title)     ? "▶  Play Game"
+                                                            : "Play Unavailable";
             ui::text(list, fonts.semibold, action, play.cx(), play.y + 36, 27, ink,
                      gfx::Align::center);
             const Rect more{384, 298, 57, 56};
@@ -4123,7 +4128,7 @@ class Library final : public app::Concept
                  hub_title_bytes_ > 0 ? orion::format_bytes(hub_title_bytes_) : "Unknown", cyan);
             if (media || payloads)
                 fact("Storage", hub_storage_name(hub_storage_of(*title)), Color::rgb(0x30e8a7));
-            else if (opens_standalone_shelf(player_of(*title).app))
+            else if (hub_opens_emulator(*title))
                 fact("Status", "Emulator menu", cyan);
             else
                 fact("Status", hub_can_play(*title) ? "Ready to Play" : "Unavailable",
@@ -4145,12 +4150,12 @@ class Library final : public app::Concept
                 ui::text(list, fonts.semibold, patches.c_str(), title_x + 290, 939, 19,
                          mod_colour(hub_native_mods_.patches));
             }
-            const char *action = results                                         ? "Game Details"
-                                 : media                                         ? "Open App"
-                                 : payloads                                      ? "Run Payload"
-                                 : opens_standalone_shelf(player_of(*title).app) ? "Open Emulator"
-                                 : hub_can_play(*title)                          ? "Launch Game"
-                                                        : "Play Unavailable";
+            const char *action = results                      ? "Game Details"
+                                 : media                      ? "Open App"
+                                 : payloads                   ? "Run Payload"
+                                 : hub_opens_emulator(*title) ? "Open Emulator"
+                                 : hub_can_play(*title)       ? "Launch Game"
+                                                              : "Play Unavailable";
             const char *actions[] = {action, media ? "Options" : "Game Settings", "Manage DLC",
                                      media ? "Files" : "Manage Patches",
                                      media ? "App Info" : "Game Info"};
@@ -9733,8 +9738,11 @@ class Library final : public app::Concept
         // The emulator and core the player chose for it (Play with…), or the default.
         const library::Player player = title->is_rom() ? player_of(*title) : library::Player();
         const library::EmulatorApp *app = player.app;
-        const bool standalone_shelf = opens_standalone_shelf(app);
-        if (title->is_rom() && app != nullptr && !app->starts_games && !standalone_shelf)
+        const auto shortcut = ps5sx3_tiles_.find(title->id);
+        const bool shortcut_launch = shortcut != ps5sx3_tiles_.end();
+        const bool standalone_shelf = !shortcut_launch && opens_standalone_shelf(app);
+        if (title->is_rom() && app != nullptr && !app->starts_games && !standalone_shelf &&
+            !shortcut_launch)
         {
             show_note(false, "Direct game launch unavailable for this emulator");
             feedback.play(audio::Cue::error);
@@ -9770,7 +9778,9 @@ class Library final : public app::Concept
         const std::string token = std::to_string(std::time(nullptr)) + "-" +
                                   std::to_string(sys::monotonic_us() % 1000000);
         std::string request = title->id + "\n";
-        if (retroarch)
+        if (shortcut_launch)
+            request = shortcut->second + "\n";
+        else if (retroarch)
             request = launcher + "\n@install " + staged_args + "\t" + args + "\n@install " +
                       staged_test_run + "\t" + test_run + "\n";
         else if (app != nullptr &&
@@ -10902,6 +10912,7 @@ class Library final : public app::Concept
 
     void index_titles()
     {
+        ps5sx3_tiles_ = library::ps5sx3_game_tiles(context_.library);
         title_index_.clear();
         title_index_.reserve(titles().size());
         for (std::size_t i = 0; i < titles().size(); ++i)
@@ -13264,6 +13275,7 @@ class Library final : public app::Concept
     orion::PlayLog plays_;
     // Titles' sizes: the system's (orion/sizes.hpp), and single files' own,
     // looked at once each (size_of).
+    std::unordered_map<std::string, std::string> ps5sx3_tiles_;
     std::unordered_map<std::string, std::size_t> title_index_;
     std::unordered_map<std::string, std::uint64_t> sizes_;
     std::unordered_map<std::string, std::uint64_t> file_bytes_;
