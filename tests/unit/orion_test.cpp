@@ -134,6 +134,37 @@ TEST(OrionPs5sx3, ProfileUsesWikiPrecedenceStagesWritesAndRestoresABackup)
     EXPECT_EQ(actual, recommendations);
 }
 
+TEST(OrionPs5sx3, EditsExpandedOptionsInsideTheRpcs3DataDirectory)
+{
+    const auto root = fresh_dir("orion-ps5sx3-nested-profile");
+    const auto dir = root + "/rpcs3/game_configs";
+    ASSERT_TRUE(save::ensure_directory(root + "/rpcs3"));
+    ASSERT_TRUE(save::ensure_directory(dir));
+    const auto path = dir + "/config_BLUS30127.yml";
+    ASSERT_TRUE(save::write_atomic(path,
+                                   "Video:\n  VSync Mode: Adaptive # preserve\n  Vblank Rate: 50\n"
+                                   "Audio:\n  Master Volume: 75\n  Unrelated Setting: keep\n")
+                    .empty());
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open(root, "BLUS30127", root));
+    const auto change = [&](std::string_view label)
+    {
+        for (std::size_t i = 0; i < profile.settings().size(); ++i)
+            if (profile.settings()[i].label == label)
+                return profile.change(i, 1);
+        return false;
+    };
+    EXPECT_TRUE(change("VSync mode"));
+    EXPECT_TRUE(change("VBlank frequency"));
+    EXPECT_TRUE(change("Master volume"));
+    ASSERT_TRUE(profile.save().empty());
+    std::string actual;
+    ASSERT_TRUE(save::read_file(path, &actual));
+    EXPECT_EQ(actual, "Video:\n  VSync Mode: Full # preserve\n  Vblank Rate: 60\n"
+                      "Audio:\n  Master Volume: 100\n  Unrelated Setting: keep\n");
+    EXPECT_FALSE(save::read_file(root + "/game_configs/config_BLUS30127.yml", &actual));
+}
+
 TEST(OrionPs5sx3, ProfileRejectsInvalidImportsAndEditsBasedOnAnOldFile)
 {
     const auto root = fresh_dir("orion-ps5sx3-profile-conflict");

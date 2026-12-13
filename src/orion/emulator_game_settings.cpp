@@ -37,9 +37,19 @@ bool supported_scale(int value)
 
 std::string config_path(const std::string &root, const std::string &serial)
 {
-    return root.empty() || !library::is_title_id(serial)
-               ? std::string()
-               : root + "/game_configs/config_" + serial + ".yml";
+    if (root.empty() || !library::is_title_id(serial))
+        return {};
+    const std::string name = "/game_configs/config_" + serial + ".yml";
+    const std::string nested = root + "/rpcs3";
+    struct stat info = {};
+    if (::stat((nested + name).c_str(), &info) == 0 && S_ISREG(info.st_mode))
+        return nested + name;
+    if (::stat((root + name).c_str(), &info) == 0 && S_ISREG(info.st_mode))
+        return root + name;
+    return (::stat((nested + "/game_configs").c_str(), &info) == 0 && S_ISDIR(info.st_mode)
+                ? nested
+                : root) +
+           name;
 }
 
 std::string_view read_scalar(std::string_view text, std::string_view section, std::string_view key)
@@ -274,7 +284,7 @@ constexpr ProfileField kProfileFields[] = {
      "Video:", "  Resolution Scale:", "50|75|100|125|150|175|200|225|250|275|300", "100", "%"},
     {Category::graphics, "Output scaling",
      "Chooses how the rendered image is enlarged. FSR can sharpen low-resolution output.",
-     "Video:", "  Output Scaling Mode:", "Nearest|Bilinear|FidelityFX Super Resolution", ""},
+     "Video:", "  Output Scaling Mode:", "Nearest|Bilinear|FidelityFX Super Resolution|SGSR", ""},
     {Category::audio, "Audio buffering",
      "Buffers sound to avoid dropouts at the cost of some latency.",
      "Audio:", "  Enable Buffering:", "false|true", "true"},
@@ -366,6 +376,67 @@ constexpr ProfileField kProfileFields[] = {
     {Category::network, "UPnP",
      "Lets the emulator ask a compatible router to open multiplayer ports automatically.",
      "Net:", "  UPNP Enabled:", "false|true", ""},
+    // Configuration names checked against the PS5SX3 executable. Enum
+    // spellings and ranges match RPCS3's shared system configuration.
+    {Category::graphics, "Base resolution", "Sets the emulated PS3 video mode.", "Video:",
+     "  Resolution:", "1280x720|1920x1080|1920x1080i|720x480|720x480i|720x576|720x576i", ""},
+    {Category::graphics, "Aspect ratio", "Sets the aspect ratio reported to the game.",
+     "Video:", "  Aspect ratio:", "16:9|4:3", ""},
+    {Category::graphics, "Frame limit", "Limits the game's rendered frame rate.",
+     "Video:", "  Frame limit:", "Auto|PS3 Native|Off|30|50|60|120|Display|Infinite", ""},
+    {Category::graphics, "VSync mode",
+     "Controls how frame presentation synchronises with the display.",
+     "Video:", "  VSync Mode:", "Disabled|Adaptive|Full", ""},
+    {Category::graphics, "Anti-aliasing", "Controls multisample anti-aliasing.",
+     "Video:", "  MSAA:", "Auto|Disabled", ""},
+    {Category::graphics, "Shader mode", "Chooses how the emulator compiles and runs shaders.",
+     "Video:", "  Shader Mode:",
+     "Async Recompiler with Shader Interpreter|Async Recompiler (multi-threaded)|"
+     "Legacy Recompiler (single-threaded)|Shader Interpreter only",
+     ""},
+    {Category::graphics, "Stretch to display",
+     "Fills the display even if its aspect ratio differs.",
+     "Video:", "  Stretch To Display Area:", "false|true", ""},
+    {Category::graphics, "Strict rendering", "Uses stricter rendering rules for compatibility.",
+     "Video:", "  Strict Rendering Mode:", "false|true", ""},
+    {Category::graphics, "Write depth buffer", "Writes depth data back for games that read it.",
+     "Video:", "  Write Depth Buffer:", "false|true", ""},
+    {Category::graphics, "Read colour buffers", "Reads colour buffer data from guest memory.",
+     "Video:", "  Read Color Buffers:", "false|true", ""},
+    {Category::graphics, "Read depth buffer", "Reads depth buffer data from guest memory.",
+     "Video:", "  Read Depth Buffer:", "false|true", ""},
+    {Category::graphics, "VBlank frequency",
+     "Changes emulated display interrupts and can affect game speed.",
+     "Video:", "  Vblank Rate:", "30|50|60|75|90|100|120|144|240", "", " Hz"},
+    {Category::graphics, "VBlank NTSC fixup", "Uses NTSC timing for the emulated display.",
+     "Video:", "  Vblank NTSC Fixup:", "false|true", ""},
+    {Category::performance, "Disable vertex cache",
+     "Bypasses the vertex cache for troubleshooting.",
+     "Video:", "  Disable Vertex Cache:", "false|true", ""},
+    {Category::performance, "Force CPU blit", "Runs supported graphics copies on the CPU.",
+     "Video:", "  Force CPU Blit:", "false|true", ""},
+    {Category::performance, "Strict texture flushing",
+     "Tightens synchronisation of texture writes.",
+     "Video:", "  Strict Texture Flushing:", "false|true", ""},
+    {Category::performance, "Allow host GPU labels",
+     "Lets the renderer synchronise GPU label updates on the host.",
+     "Video:", "  Allow Host GPU Labels:", "false|true", ""},
+    {Category::performance, "Accurate ZCULL statistics",
+     "Uses more accurate occlusion query statistics.",
+     "Video:", "  Accurate ZCULL stats:", "false|true", ""},
+    {Category::cpu, "Accurate SPU DMA", "Uses more accurate SPU data transfers.",
+     "Core:", "  Accurate SPU DMA:", "false|true", ""},
+    {Category::cpu, "Accurate SPU reservations",
+     "Uses more accurate SPU memory reservation behaviour.",
+     "Core:", "  Accurate SPU Reservations:", "false|true", ""},
+    {Category::audio, "Master volume", "Sets the emulated audio volume.",
+     "Audio:", "  Master Volume:", "0|25|50|75|100|125|150|175|200", "", "%"},
+    {Category::audio, "Time stretching threshold", "Sets when audio time stretching starts.",
+     "Audio:", "  Time Stretching Threshold:", "25|50|60|70|75|80|90|100", "", "%"},
+    {Category::system, "Emulate HDD read speed", "Applies emulated hard drive read timing.",
+     "VFS:", "  Emulate HDD Read Speed:", "false|true", ""},
+    {Category::system, "Emulate Blu-ray read speed", "Applies emulated disc drive read timing.",
+     "VFS:", "  Emulate BD-ROM Read Speed:", "false|true", ""},
 };
 
 // PS5SX2's on-console options and boot reader, Swordpdf/PS5SX2 at
@@ -1118,14 +1189,35 @@ bool editable_value(const ProfileField &field, std::string_view value)
         return parsed.ec == std::errc() && parsed.ptr == value.data() + value.size() &&
                level >= 0 && level <= 100;
     }
-    if (value.empty() ||
-        (field.key != "  Resolution Scale:" && field.key != "  Desired Audio Buffer Duration:"))
+    if (value.empty())
+        return false;
+    int minimum = 0;
+    int maximum = 0;
+    if (field.key == "  Resolution Scale:")
+    {
+        minimum = 50;
+        maximum = 300;
+    }
+    else if (field.key == "  Desired Audio Buffer Duration:")
+    {
+        minimum = 4;
+        maximum = 250;
+    }
+    else if (field.key == "  Vblank Rate:")
+    {
+        minimum = 1;
+        maximum = 6000;
+    }
+    else if (field.key == "  Master Volume:")
+        maximum = 200;
+    else if (field.key == "  Time Stretching Threshold:")
+        maximum = 100;
+    else
         return false;
     int number = 0;
     const auto parsed = std::from_chars(value.data(), value.data() + value.size(), number);
     return parsed.ec == std::errc() && parsed.ptr == value.data() + value.size() &&
-           (field.key == "  Resolution Scale:" ? supported_scale(number)
-                                               : number >= 4 && number <= 250);
+           number >= minimum && number <= maximum;
 }
 
 struct ScalarLocation
@@ -1349,8 +1441,8 @@ bool GameProfile::open(const std::string &root, const std::string &serial,
     path_ = config_path(root, serial);
     if (path_.empty())
         return false;
-    directory_ = root + "/game_configs";
-    wiki_ = root + "/game_configs_wiki/config_" + serial + ".yml";
+    directory_ = path_.substr(0, path_.rfind('/'));
+    wiki_ = directory_ + "_wiki/config_" + serial + ".yml";
     if (!state_dir.empty())
         exchange_ = state_dir + "/ps5sx3-config-" + serial + ".yml";
     if (!load_current(baseline_, custom_))
