@@ -267,7 +267,6 @@ enum : int
     kItemCheatRunnerPatches,
     kItemCheatRunnerDownloadCheats,
     kItemCheatRunnerDownloadPatches,
-    kItemCheatRunnerSources,
     kItemCheatRunnerAutoCheats,
     kItemCheatRunnerAutoPatches,
     kItemCheatRunnerExtraCheats,
@@ -1059,6 +1058,8 @@ class Library final : public app::Concept
             if (activity_.take_clear())
                 finished_.clear();
         }
+        else if (!cheat_page_title_.empty())
+            update_cheat_page(input, feedback);
         else if (input.is_pressed(Action::l3) && !dialog_.is_open() && typing_ == Typing::none &&
                  !previewing() && game_profile_id_.empty())
             activity_.open(feedback);
@@ -1352,7 +1353,9 @@ class Library final : public app::Concept
         }
         list.push_opacity(intro);
 
-        if (hub_mode_ != -2)
+        if (!cheat_page_title_.empty())
+            draw_cheat_page(list);
+        else if (hub_mode_ != -2)
             draw_hub(list);
         else
         {
@@ -1382,7 +1385,8 @@ class Library final : public app::Concept
             draw_keyboard(canvas, paint);
         else if (keyboard_shown_.value <= 0.01f && hub_mode_ == -2)
             draw_hints(list, paint);
-        draw_launch_card(list, paint);
+        if (cheat_page_title_.empty())
+            draw_launch_card(list, paint);
         draw_hub_launch(list);
         draw_hold_to_exit(list, paint);
         details_.draw(canvas);
@@ -1394,7 +1398,8 @@ class Library final : public app::Concept
         setup_.draw(canvas);
         if (keyboard_shown_.value > 0.01f && over_settings)
             draw_keyboard(canvas, paint);
-        if (cheat_runner_request_ && cheat_runner_request_->downloading.load())
+        if (cheat_page_title_.empty() && cheat_runner_request_ &&
+            cheat_runner_request_->downloading.load())
         {
             const auto fonts = canvas.fonts;
             const auto ink = Color::rgb(0xf4f1ff);
@@ -1642,7 +1647,7 @@ class Library final : public app::Concept
     void update_gameplay_preview(float dt)
     {
         const Title *title = hub_mode_ >= 0 && hub_mode_ != kHubManage && hub_mode_ != kHubMedia &&
-                                     hub_mode_ != kHubPayloads &&
+                                     hub_mode_ != kHubPayloads && cheat_page_title_.empty() &&
                                      !context_.settings.reduced_motion && !settings_.is_open() &&
                                      !details_.is_open() && !setup_.is_open() &&
                                      game_profile_id_.empty() && typing_ == Typing::none &&
@@ -1785,6 +1790,14 @@ class Library final : public app::Concept
             update_manage(input, feedback);
             return;
         }
+        if (hub_mode_ >= 0 && input.is_pressed(Action::jump_next))
+        {
+            if (const Title *title = hub_title(); title && orion::cheatrunner::supports(*title))
+            {
+                open_cheat_runner(*title, feedback);
+                return;
+            }
+        }
         if (hub_pane_ == HubPane::video)
         {
             if (input.is_pressed(Action::back))
@@ -1810,14 +1823,6 @@ class Library final : public app::Concept
             if (const Title *title = hub_title())
                 ask_direct_delete(*title, feedback);
             return;
-        }
-        if (hub_mode_ >= 0 && input.is_pressed(Action::jump_next))
-        {
-            if (const Title *title = hub_title(); title && orion::cheatrunner::supports(*title))
-            {
-                open_cheat_runner(*title, feedback);
-                return;
-            }
         }
         if (hub_mode_ == kHubPayloads && input.is_pressed(Action::west))
         {
@@ -2819,28 +2824,94 @@ class Library final : public app::Concept
         list.pop_opacity();
     }
 
+    static bool cheat_download_tag(int tag)
+    {
+        return tag == kItemCheatRunnerDownloadCheats || tag == kItemCheatRunnerDownloadPatches ||
+               tag == kItemCheatRunnerExtraCheats || tag == kItemCheatRunnerExtraPatches;
+    }
+
+    static const char *cheat_download_label(int tag)
+    {
+        if (tag == kItemCheatRunnerExtraCheats)
+            return "PS5 cheat collection";
+        if (tag == kItemCheatRunnerExtraPatches)
+            return "CheatRunner patch collection";
+        return tag == kItemCheatRunnerDownloadPatches ? "Patch collection" : "Cheat collection";
+    }
+
     void open_cheat_runner(const Title &title, app::Feedback &feedback)
     {
-        menu_title_ = title.id;
-        std::vector<ui::MenuItem> items;
-        const auto add = [&](const char *name, int tag)
+        cheat_page_title_ = title.id;
+        cheat_page_column_ = 0;
+        for (int side = 0; side < 2; ++side)
         {
-            auto item = menu_item(name);
-            item.tag = tag;
-            items.push_back(std::move(item));
-        };
-        add("Cheats", kItemCheatRunnerCheats);
-        add("Patches", kItemCheatRunnerPatches);
-        add("Download Cheat Collection", kItemCheatRunnerDownloadCheats);
-        add("Download Patch Collection", kItemCheatRunnerDownloadPatches);
-        if (title.platform == library::Platform::ps5)
-            add("Get PS5 Cheats", kItemCheatRunnerExtraCheats);
-        add("Get CheatRunner Patches", kItemCheatRunnerExtraPatches);
-        add("Save Active Cheats to Autoload", kItemCheatRunnerAutoCheats);
-        add("Save Patches for Autoload", kItemCheatRunnerAutoPatches);
-        add("Download Progress", kItemCheatRunnerSources);
-        menu_.set_items(std::move(items));
-        menu_.open(hub_action_button(kHubActionCount - 1), feedback);
+            cheat_page_cursor_[side] = 0;
+            cheat_page_entries_[side].clear();
+        }
+        cheat_page_message_.clear();
+        cheat_runner_queue_.emplace_back(title.id, kItemCheatRunnerCheats);
+        cheat_runner_queue_.emplace_back(title.id, kItemCheatRunnerPatches);
+        feedback.play(audio::Cue::select);
+    }
+
+    int cheat_page_extra(int side) const
+    {
+        if (side == 1)
+            return kItemCheatRunnerExtraPatches;
+        const Title *title = find_title(cheat_page_title_);
+        return title && title->platform == library::Platform::ps5 ? kItemCheatRunnerExtraCheats : 0;
+    }
+
+    void update_cheat_page(const InputFrame &input, app::Feedback &feedback)
+    {
+        if (input.is_pressed(Action::back) || input.is_pressed(Action::jump_next))
+        {
+            cheat_page_title_.clear();
+            feedback.play(audio::Cue::back);
+            return;
+        }
+        if (input.nav == Direction::left || input.nav == Direction::right)
+        {
+            cheat_page_column_ = input.nav == Direction::right ? 1 : 0;
+            feedback.play(audio::Cue::focus);
+        }
+        const int side = cheat_page_column_;
+        int &cursor = cheat_page_cursor_[side];
+        const int extra = cheat_page_extra(side);
+        const int actions = extra ? 3 : 2;
+        if (input.nav == Direction::up || input.nav == Direction::down)
+        {
+            cursor = std::clamp(cursor + (input.nav == Direction::down ? 1 : -1), 0,
+                                actions + static_cast<int>(cheat_page_entries_[side].size()) - 1);
+            feedback.play(audio::Cue::focus);
+        }
+        if (!input.is_pressed(Action::confirm))
+            return;
+        if (cursor == 0 || (extra && cursor == 1))
+        {
+            const int tag = cursor == 1 ? extra
+                            : side == 1 ? kItemCheatRunnerDownloadPatches
+                                        : kItemCheatRunnerDownloadCheats;
+            const auto job = std::make_pair(cheat_page_title_, tag);
+            if ((!cheat_runner_request_ || cheat_runner_request_->title != job.first ||
+                 cheat_runner_request_->tag != job.second) &&
+                std::find(cheat_runner_queue_.begin(), cheat_runner_queue_.end(), job) ==
+                    cheat_runner_queue_.end())
+            {
+                cheat_runner_queue_.push_back(job);
+                feedback.play(audio::Cue::select);
+            }
+        }
+        else if (!cheat_runner_request_ && cheat_runner_queue_.empty())
+        {
+            if (cursor == actions - 1)
+                run_cheat_runner(
+                    cheat_page_title_,
+                    side == 1 ? kItemCheatRunnerAutoPatches : kItemCheatRunnerAutoCheats, feedback);
+            else
+                run_cheat_runner(cheat_page_title_, kItemCheatRunnerEntry + cursor - actions,
+                                 feedback, side == 1);
+        }
     }
 
     struct CheatRunnerRequest
@@ -2850,36 +2921,42 @@ class Library final : public app::Concept
         std::atomic<int> percent{-1};
         std::string title, error, message;
         std::vector<orion::cheatrunner::Entry> entries;
+        int tag = 0;
         bool list = false;
         bool patches = false;
     };
 
-    void run_cheat_runner(int tag, app::Feedback &feedback)
+    void run_cheat_runner(const std::string &id, int tag, app::Feedback &feedback,
+                          bool patch_entry = false)
     {
         namespace runner = orion::cheatrunner;
-        const Title *title = find_title(menu_title_);
+        const Title *title = find_title(id);
         if (!title || !runner::supports(*title))
             return;
         if (!sys::on_console() || cheat_runner_request_)
         {
-            show_note(false, cheat_runner_request_ ? "Waiting for CheatRunner"
-                                                   : "CheatRunner runs on the PS5");
+            const char *message =
+                cheat_runner_request_ ? "Waiting for CheatRunner" : "CheatRunner runs on the PS5";
+            if (cheat_page_title_ == id)
+                cheat_page_message_ = message;
+            show_note(false, message);
             return;
         }
         auto request = std::make_shared<CheatRunnerRequest>();
         request->title = title->id;
+        request->tag = tag;
         request->list = tag == kItemCheatRunnerCheats || tag == kItemCheatRunnerPatches ||
                         tag >= kItemCheatRunnerEntry;
         request->patches = tag == kItemCheatRunnerPatches || tag == kItemCheatRunnerAutoPatches ||
-                           (tag >= kItemCheatRunnerEntry && cheat_runner_list_patches_);
+                           (tag >= kItemCheatRunnerEntry && patch_entry);
         std::optional<runner::Entry> target;
         if (tag >= kItemCheatRunnerEntry)
         {
             const auto i = static_cast<std::size_t>(tag - kItemCheatRunnerEntry);
-            if (i >= cheat_runner_entries_.size() ||
-                (!cheat_runner_entries_[i].available && !cheat_runner_entries_[i].profile_editable))
+            const auto &entries = cheat_page_entries_[patch_entry ? 1 : 0];
+            if (i >= entries.size() || (!entries[i].available && !entries[i].profile_editable))
                 return;
-            target = cheat_runner_entries_[i];
+            target = entries[i];
         }
         const auto download = runner::download_path(
             tag == kItemCheatRunnerDownloadCheats    ? runner::Action::download_cheats
@@ -2974,8 +3051,7 @@ class Library final : public app::Concept
                             }
                             else if (++missed == 3)
                             {
-                                request->error =
-                                    "Lost the collection download status. Check Download Progress.";
+                                request->error = "Lost the collection download status. Try again.";
                                 break;
                             }
                             std::this_thread::sleep_for(std::chrono::seconds(2));
@@ -2987,12 +3063,8 @@ class Library final : public app::Concept
                     else
                         request->error = progress.state == "running"
                                              ? "CheatRunner is downloading another collection."
-                                             : "Could not start the collection download. Check "
-                                               "Download Progress.";
+                                             : "Could not start the collection download.";
                 }
-                else if (tag == kItemCheatRunnerSources)
-                    request->message =
-                        runner::download_status(get("/api/cheats/repo/download/status"));
                 else
                 {
                     const auto path = root + (request->patches ? "" : "/state") + query;
@@ -3075,47 +3147,44 @@ class Library final : public app::Concept
 
     void poll_cheat_runner(app::Feedback &feedback)
     {
-        if (!cheat_runner_request_ || !cheat_runner_request_->done.load())
-            return;
-        const auto request = std::exchange(cheat_runner_request_, nullptr);
-        cheat_runner_status_due_ = 0.0f;
-        if (!request->error.empty())
+        if (cheat_runner_request_ && cheat_runner_request_->done.load())
         {
-            show_note(false, request->error);
-            feedback.play(audio::Cue::error);
+            const auto request = std::exchange(cheat_runner_request_, nullptr);
+            cheat_runner_status_due_ = 0.0f;
+            const bool on_page = cheat_page_title_ == request->title;
+            if (on_page && request->list && (request->error.empty() || !request->entries.empty()))
+            {
+                const int side = request->patches ? 1 : 0;
+                auto &entries = cheat_page_entries_[side];
+                entries = std::move(request->entries);
+                cheat_page_cursor_[side] =
+                    std::min(cheat_page_cursor_[side],
+                             (cheat_page_extra(side) ? 2 : 1) + static_cast<int>(entries.size()));
+            }
+            if (!request->error.empty())
+            {
+                if (on_page)
+                    cheat_page_message_ = request->error;
+                show_note(false, request->error);
+                feedback.play(audio::Cue::error);
+            }
+            else if (!request->message.empty())
+            {
+                if (on_page)
+                    cheat_page_message_ = request->message;
+                show_note(true, request->message);
+                if (cheat_download_tag(request->tag))
+                    sys::notify(std::string(cheat_download_label(request->tag)) +
+                                " download complete. " + request->message);
+            }
         }
-        else if (!request->message.empty())
-            show_note(true, request->message);
-        const Title *title = hub_title();
-        if (!request->list || !title || title->id != request->title || menu_.is_open() ||
-            details_.is_open() || settings_.is_open() || dialog_.is_open() ||
-            !game_profile_id_.empty() || !hub_launch_id_.empty())
-            return;
-        cheat_runner_entries_ = request->entries;
-        cheat_runner_list_patches_ = request->patches;
-        std::vector<ui::MenuItem> items;
-        if (cheat_runner_entries_.empty())
+        if (!cheat_runner_request_ && !cheat_runner_queue_.empty())
         {
-            auto unavailable = menu_item(request->patches ? "No matching patches reported"
-                                                          : "No matching cheats reported");
-            unavailable.disabled = true;
-            items.push_back(std::move(unavailable));
+            auto [id, tag] = std::move(cheat_runner_queue_.front());
+            cheat_runner_queue_.pop_front();
+            if (cheat_download_tag(tag) || id == cheat_page_title_)
+                run_cheat_runner(id, tag, feedback);
         }
-        for (int i = 0; i < static_cast<int>(cheat_runner_entries_.size()); ++i)
-        {
-            const auto &entry = cheat_runner_entries_[i];
-            auto item = menu_item(entry.name.c_str());
-            item.tag = kItemCheatRunnerEntry + i;
-            item.disabled = !entry.available && !entry.profile_editable;
-            item.shortcut = entry.active             ? "Enabled"
-                            : entry.available        ? "Disabled"
-                            : entry.autoload         ? "Autoload on"
-                            : entry.profile_editable ? "Autoload off"
-                                                     : "Saved";
-            items.push_back(std::move(item));
-        }
-        menu_.set_items(std::move(items));
-        menu_.open(hub_action_button(kHubActionCount - 1), feedback);
     }
 
     struct CheatRunnerStatus
@@ -3777,6 +3846,144 @@ class Library final : public app::Concept
                  bar.x + bar.w - 16, bar.y + 35, 20, ink, gfx::Align::right);
     }
 
+    void draw_cheat_page(gfx::DrawList &list) const
+    {
+        const auto &fonts = context_.fonts;
+        const Color ink = Color::rgb(0xf2f6ff);
+        const Color muted = Color::rgb(0xa7bbd7);
+        const Color cyan = Color::rgb(0x39baff);
+        const Color violet = Color::rgb(0xa280ff);
+        const Color green = Color::rgb(0x53e9a0);
+        list.rounded_rect({0, 0, gfx::kVirtualWidth, gfx::kVirtualHeight}, 0,
+                          Color::rgb(0x040d23, 0.93f));
+        ui::text(list, fonts.display, "Cheats & Patches", 48, 69, 47, ink);
+        if (const Title *title = find_title(cheat_page_title_))
+        {
+            const std::string name = fonts.semibold.font->fit(title->name, 25, 950);
+            ui::text(list, fonts.semibold, name.c_str(), 52, 107, 25, muted);
+        }
+        constexpr int visible = 9;
+        for (int side = 0; side < 2; ++side)
+        {
+            const float x = 46.0f + side * 926.0f;
+            const Color accent = side == 0 ? cyan : violet;
+            hub_panel(list, {x, 133, 902, 672}, false, accent);
+            ui::text(list, fonts.display, side == 0 ? "Cheats" : "Patches", x + 22, 179, 33, ink);
+            const auto &entries = cheat_page_entries_[side];
+            const int extra = cheat_page_extra(side);
+            const int actions = extra ? 3 : 2;
+            const int cursor = cheat_page_cursor_[side];
+            const int start = std::max(0, cursor - actions - visible + 1);
+            for (int i = 0; i < actions; ++i)
+            {
+                const Rect r{x + 17, 200.0f + i * 44, 868, 40};
+                hub_panel(list, r, cheat_page_column_ == side && cursor == i, accent);
+                const char *label = i == 0 ? (side == 0 ? "Download Cheats" : "Download Patches")
+                                    : i == actions - 1 ? "Save Active Entries to Autoload"
+                                                       : cheat_download_label(extra);
+                ui::text(list, fonts.semibold, label, r.x + 14, r.y + 28, 22, ink);
+            }
+            if (entries.empty())
+            {
+                const bool loading =
+                    (cheat_runner_request_ && cheat_runner_request_->title == cheat_page_title_) ||
+                    !cheat_runner_queue_.empty();
+                ui::text(list, fonts.semibold,
+                         loading ? "Checking for entries…" : "No matching entries", x + 32, 377, 25,
+                         muted);
+            }
+            for (int i = start; i < static_cast<int>(entries.size()) && i < start + visible; ++i)
+            {
+                const auto &entry = entries[i];
+                const Rect r{x + 17, 337.0f + (i - start) * 49, 868, 45};
+                const bool focused = cheat_page_column_ == side && cursor == actions + i;
+                if (focused)
+                    hub_panel(list, r, true, accent);
+                else
+                    list.line(r.x + 4, r.y + r.h, r.x + r.w - 4, r.y + r.h, 1,
+                              accent.with_alpha(0.25f));
+                const auto name = fonts.semibold.font->fit(entry.name, 24, r.w - 172);
+                ui::text(list, fonts.semibold, name.c_str(), r.x + 14, r.y + 31, 24, ink);
+                const bool enabled = entry.active || entry.autoload;
+                const char *state = enabled                                     ? "On"
+                                    : entry.available || entry.profile_editable ? "Off"
+                                                                                : "Saved";
+                const Rect toggle{r.x + r.w - 118, r.y + 7, 101, 31};
+                list.bordered_rect(toggle, 15,
+                                   enabled ? green.with_alpha(0.19f) : muted.with_alpha(0.12f), 1,
+                                   enabled ? green : muted.with_alpha(0.5f));
+                ui::text(list, fonts.semibold, state, toggle.cx(), toggle.y + 23, 19,
+                         enabled ? green : muted, gfx::Align::center);
+            }
+            if (!entries.empty())
+            {
+                const std::string count =
+                    std::to_string(start + 1) + "–" +
+                    std::to_string(std::min(start + visible, static_cast<int>(entries.size()))) +
+                    " of " + std::to_string(entries.size());
+                ui::text(list, fonts.semibold, count.c_str(), x + 870, 793, 19, muted,
+                         gfx::Align::right);
+            }
+        }
+        hub_panel(list, {46, 823, 1828, 174}, false, cyan);
+        const auto *active = cheat_runner_request_.get();
+        const bool downloading = active && cheat_download_tag(active->tag);
+        std::string heading = "Download Queue";
+        std::string queued;
+        int waiting = 0;
+        for (const auto &[id, tag] : cheat_runner_queue_)
+        {
+            if (!cheat_download_tag(tag))
+                continue;
+            ++waiting;
+            if (!queued.empty())
+                queued += "  •  ";
+            queued += cheat_download_label(tag);
+            if (id != cheat_page_title_)
+                queued += " (" + id + ")";
+        }
+        if (waiting > 0)
+            heading += "  ·  " + std::to_string(waiting) + " waiting";
+        ui::text(list, fonts.display, heading.c_str(), 70, 862, 27, ink);
+        const int percent = downloading ? active->percent.load() : 0;
+        if (downloading)
+        {
+            std::string status =
+                std::string(cheat_download_label(active->tag)) + "  ·  " +
+                (percent < 0 ? "Preparing download…" : std::to_string(percent) + "%");
+            if (active->title != cheat_page_title_)
+                status += "  ·  " + active->title;
+            ui::text(list, fonts.semibold, status.c_str(), 70, 898, 23, ink);
+        }
+        else
+        {
+            const auto status = fonts.semibold.font->fit(
+                cheat_page_message_.empty() ? "No active download" : cheat_page_message_, 23, 1780);
+            ui::text(list, fonts.semibold, status.c_str(), 70, 898, 23, muted);
+        }
+        list.rounded_rect({70, 914, 1780, 10}, 5, cyan.with_alpha(0.23f));
+        if (percent > 0)
+            list.rounded_rect({70, 914, 1780 * std::min(percent, 100) / 100.0f, 10}, 5, cyan);
+        else if (downloading && percent < 0)
+        {
+            const float offset =
+                context_.settings.reduced_motion ? 0 : 1550 * std::abs(std::sin(clock_ * 1.8f));
+            list.rounded_rect({70 + offset, 914, 230, 10}, 5, cyan);
+        }
+        if (!queued.empty())
+        {
+            const auto label = fonts.semibold.font->fit("Waiting  ·  " + queued, 21, 1780);
+            ui::text(list, fonts.semibold, label.c_str(), 70, 962, 21, muted);
+        }
+        const bool swapped = context_.settings.swap_confirm;
+        const ui::Hint hints[] = {
+            {swapped ? ui::Button::circle : ui::Button::cross, "Select / Toggle"},
+            {swapped ? ui::Button::cross : ui::Button::circle, "Back"},
+        };
+        ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, std::size(hints), 1850, true,
+                       {.size = 30, .text_size = 20, .cy = 1032});
+    }
+
     void draw_hub(gfx::DrawList &list) const
     {
         const ui::Fonts &fonts = context_.fonts;
@@ -4165,7 +4372,10 @@ class Library final : public app::Concept
                                  : hub_can_play(*title)       ? "Launch Game"
                                                               : "Play Unavailable";
             const char *actions[] = {action, media ? "Options" : "Game Settings", "Manage DLC",
-                                     media ? "Files" : "Manage Patches",
+                                     media ? "Files"
+                                     : orion::cheatrunner::supports(*title)
+                                         ? "Cheats & Patches · R2"
+                                         : "Manage Patches",
                                      media ? "App Info" : "Game Info"};
             const bool dlc = shows_installed_content(*title);
             int slot = 0;
@@ -9244,12 +9454,6 @@ class Library final : public app::Concept
             }
             return;
         }
-        if ((tag >= kItemCheatRunnerCheats && tag <= kItemCheatRunnerExtraPatches) ||
-            tag >= kItemCheatRunnerEntry)
-        {
-            run_cheat_runner(tag, feedback);
-            return;
-        }
         if (install_item(tag, feedback) || found_item(tag, feedback))
             return;
         // Before the ranges below, which take any tag past theirs.
@@ -13540,8 +13744,12 @@ class Library final : public app::Concept
     std::string details_emulator_;
     std::string hub_mods_id_;
     std::shared_ptr<CheatRunnerRequest> cheat_runner_request_;
-    std::vector<orion::cheatrunner::Entry> cheat_runner_entries_;
-    bool cheat_runner_list_patches_ = false;
+    std::deque<std::pair<std::string, int>> cheat_runner_queue_;
+    std::vector<orion::cheatrunner::Entry> cheat_page_entries_[2];
+    std::string cheat_page_title_, cheat_page_message_;
+    int cheat_page_column_ = 0;
+    int cheat_page_cursor_[2]{};
+
     std::shared_ptr<CheatRunnerStatus> cheat_runner_status_request_;
     orion::cheatrunner::ModStatus hub_native_mods_;
     float cheat_runner_status_due_ = 0.0f;

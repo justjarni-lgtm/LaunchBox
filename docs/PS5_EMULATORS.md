@@ -189,13 +189,14 @@ application still needs a physical PS5 test.
 
 ## Native CheatRunner downloads
 
-R2 opens source downloads and the title’s saved cheats and patches. The
-download indicator follows CheatRunner’s repository status, using a progress
-bar while the backend reports percentages. The completion message reports
-saved, unchanged and failed files across the chosen collection, followed by
-the selected title’s entries where available. Saved entries are visible before a game is running. Select an entry to toggle
-autoload while the game is closed. Applying an entry immediately requires a
-compatible live game.
+R2 opens a full page for the selected PS4 or PS5 title. Cheats are on the
+left and patches on the right. Choose a collection download in either column
+to add it to the queue. Progress follows CheatRunner's repository status.
+A PS5 notification reports saved, unchanged and failed files when a
+collection completes successfully. Each collection refreshes the selected
+title's matching entries when available. Toggling an entry edits the
+autoload profile while the game is closed, or applies it immediately when
+CheatRunner reports a compatible live game.
 
 ## Standalone launch for PS5SX3 and PSP5
 

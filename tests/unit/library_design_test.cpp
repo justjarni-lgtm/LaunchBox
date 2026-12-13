@@ -117,17 +117,20 @@ TEST_F(LibraryDesign, PlatformTabExpandsAndCollapsesThePs5Library)
     EXPECT_TRUE(played(Cue::modal_open));
 }
 
-TEST_F(LibraryDesign, R2OpensCheatRunnerForANativeTitleOnly)
+TEST_F(LibraryDesign, R2OpensNativeCheatsPageAndBackRestoresTheGame)
 {
     auto design = with_fixture(false);
     send(*design, press(hui::Action::jump_next));
-    EXPECT_FALSE(played(Cue::modal_open));
+    EXPECT_FALSE(played(Cue::select));
     send(*design, press(hui::Action::confirm));
     send(*design, press(hui::Action::jump_next));
-    EXPECT_TRUE(played(Cue::modal_open));
+    EXPECT_TRUE(played(Cue::select));
+    EXPECT_FALSE(played(Cue::modal_open));
+    send(*design, nav(Direction::right));
+    EXPECT_TRUE(played(Cue::focus));
     expect_drawable(*design);
     send(*design, press(hui::Action::back));
-    EXPECT_TRUE(played(Cue::modal_close));
+    EXPECT_TRUE(played(Cue::back));
     send(*design, press(hui::Action::west));
     EXPECT_TRUE(played(Cue::modal_open));
 }

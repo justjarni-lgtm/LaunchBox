@@ -568,7 +568,8 @@ int main(int argc, char **argv)
                      renderer.last_instances(), renderer.last_draw_calls(), glGetError());
     };
 
-    if (std::getenv("HUI_ORION_PLATFORM_SWEEP") != nullptr)
+    const bool cheat_pages = std::getenv("HUI_ORION_CHEATS") != nullptr;
+    if (cheat_pages || std::getenv("HUI_ORION_PLATFORM_SWEEP") != nullptr)
     {
         shell.show(0, false);
         shell.hide_banner();
@@ -597,6 +598,21 @@ int main(int argc, char **argv)
         constexpr auto back = hui::action_bit(hui::Action::back);
         using hui::Direction;
         step(Direction::none, 0, 85);
+        if (cheat_pages)
+        {
+            const auto r2 = hui::action_bit(hui::Action::jump_next);
+            for (const char *platform : {"ps5", "ps4"})
+            {
+                step(Direction::none, cross);
+                step(Direction::none, r2);
+                step(Direction::right);
+                render(std::string("library-") + platform + "-cheats");
+                step(Direction::none, back);
+                step(Direction::none, back);
+                step(Direction::right);
+            }
+            return ok ? 0 : 1;
+        }
         render("home");
         step(Direction::up);
         step(Direction::right, 0, 68);

@@ -14,9 +14,14 @@ bug reports: the [ORION Discord](https://discord.gg/SS7N7ukzQv).
 
 Every platform uses the same library. Press Right from the game list to reach
 its actions. Square opens the selected game's in-ORION settings when supported.
-L1 cycles storage filters, R1 reverses the alphabetical sort, and R2 opens
-CheatRunner on supported native PS4 and PS5 titles. From **Manage Games → Browse games**,
-press L2 on a game to open its delete confirmation.
+L1 cycles storage filters and R1 reverses the alphabetical sort. On a native
+PS4 or PS5 game, R2 opens **Cheats & Patches**. Use Left and Right to switch
+between the two lists, and Cross to toggle an entry or queue its collection
+download. When the game is closed, toggles save its CheatRunner autoload
+profile. The queue shows progress and the PS5 displays a notification when
+a collection finishes successfully. Circle returns to the selected game.
+CheatRunner must be running on the console. From **Manage Games → Browse
+games**, press L2 on a game to open its delete confirmation.
 
 Gameplay clips play automatically when ORION finds a local file for the game.
 From the action row, press Up to focus the preview. Press Cross to play or pause,
