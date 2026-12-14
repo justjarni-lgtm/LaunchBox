@@ -200,6 +200,7 @@ class Shell
         // which shows (advanced by update()).
         std::vector<std::uint32_t> textures;
         library::AnimationClock clock;
+        std::uint32_t texture = 0;          // current animated preview texture
         std::string shown;                  // the request the texture holds
         std::vector<std::uint32_t> retired; // freed a frame later: lists may still use them
     };
@@ -212,6 +213,29 @@ class Shell
     // Uploads what was made; with let_go, frees the texture instead.
     void upload_picture(PictureLoad &load, gfx::Renderer &renderer, bool let_go,
                         std::uint32_t *texture, float *aspect);
+    struct VideoFrame
+    {
+        library::Image image;
+        float timestamp = 0.0f;
+        int delay_ms = 0;
+    };
+    struct VideoPlayback
+    {
+        std::thread worker;
+        std::atomic<bool> busy{false};
+        std::atomic<bool> cancel{false};
+        std::mutex mutex;
+        std::deque<VideoFrame> frames;
+        float duration = 0.0f; // protected by mutex
+        std::string path;
+        float position = 0.0f;
+        float presented_end = 0.0f;
+        bool restart = false;
+        std::uint32_t texture = 0;
+        std::uint32_t retired = 0;
+    };
+    void update_video_preview(const std::string &path, float dt, float seek);
+    void upload_video_preview(gfx::Renderer &renderer);
     void load_backdrop();
     void upload_backdrop(gfx::Renderer &renderer);
     void draw_chrome();
@@ -243,6 +267,7 @@ class Shell
     PictureLoad backdrop_;
     PictureLoad wallpaper_;
     PictureLoad gameplay_preview_;
+    VideoPlayback video_preview_;
 };
 
 } // namespace hui::app

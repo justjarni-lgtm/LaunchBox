@@ -287,7 +287,7 @@ struct VideoPreviewDecoder::State
     SwsContext *scale = nullptr;
     int stream = -1;
     int delay = 100;
-    int frames = 0;
+    float duration = 0.0f;
     bool draining = false;
     std::int64_t start_ms = AV_NOPTS_VALUE;
     std::int64_t next_ms = 0;
@@ -338,7 +338,8 @@ struct VideoPreviewDecoder::State
 VideoPreviewDecoder::VideoPreviewDecoder() = default;
 VideoPreviewDecoder::~VideoPreviewDecoder() = default;
 
-bool VideoPreviewDecoder::open(const std::string &path, const std::atomic<bool> &cancel)
+bool VideoPreviewDecoder::open(const std::string &path, const std::atomic<bool> &cancel,
+                               float start)
 {
     state_.reset();
 #if defined(HUI_FFMPEG_PREVIEWS)
@@ -391,22 +392,46 @@ bool VideoPreviewDecoder::open(const std::string &path, const std::atomic<bool> 
     if (rate.num > 0 && rate.den > 0)
         state->delay = static_cast<int>(
             std::clamp(av_rescale(rate.den, 1000, rate.num), std::int64_t{100}, std::int64_t{500}));
+    if (stream->duration > 0)
+        state->duration = static_cast<float>(stream->duration * av_q2d(stream->time_base));
+    else if (state->format->duration > 0)
+        state->duration = static_cast<float>(state->format->duration / double(AV_TIME_BASE));
+    if (stream->start_time != AV_NOPTS_VALUE)
+        state->start_ms = av_rescale_q(stream->start_time, stream->time_base, {1, 1000});
+    if (start > 0.0f)
+    {
+        state->next_ms = static_cast<std::int64_t>(start * 1000.0f);
+        const auto offset = av_rescale_q(state->next_ms, {1, 1000}, stream->time_base);
+        const auto origin = stream->start_time == AV_NOPTS_VALUE ? 0 : stream->start_time;
+        if (av_seek_frame(state->format, state->stream, origin + offset, AVSEEK_FLAG_BACKWARD) < 0)
+            return false;
+        if (state->start_ms == AV_NOPTS_VALUE)
+            state->start_ms = 0;
+    }
     state_ = std::move(state);
     return true;
 #else
     (void)path;
     (void)cancel;
+    (void)start;
     return false;
 #endif
 }
 
-bool VideoPreviewDecoder::next(Image *frame, int *delay_ms)
+float VideoPreviewDecoder::duration() const
 {
 #if defined(HUI_FFMPEG_PREVIEWS)
-    constexpr int clip_ms = 6000;
-    // A square clip is the worst case. Sixty 320px RGBA frames fit in 24 MiB.
+    return state_ ? state_->duration : 0.0f;
+#else
+    return 0.0f;
+#endif
+}
+
+bool VideoPreviewDecoder::next(Image *frame, int *delay_ms, float *timestamp)
+{
+#if defined(HUI_FFMPEG_PREVIEWS)
     constexpr int side = 320;
-    if (!state_ || state_->frames >= clip_ms / 100 || state_->next_ms >= clip_ms)
+    if (!state_)
         return false;
     auto &state = *state_;
     while (state.receive())
@@ -422,13 +447,13 @@ bool VideoPreviewDecoder::next(Image *frame, int *delay_ms)
                                          state.format->streams[state.stream]->time_base, {1, 1000});
             if (state.start_ms == AV_NOPTS_VALUE)
                 state.start_ms = ms;
-            // Check the window before subtracting timestamps from the file.
             if (ms < state.start_ms)
                 continue;
-            if (static_cast<std::uint64_t>(ms) - static_cast<std::uint64_t>(state.start_ms) >=
-                clip_ms)
+            const auto delta =
+                static_cast<std::uint64_t>(ms) - static_cast<std::uint64_t>(state.start_ms);
+            if (delta > static_cast<std::uint64_t>(INT32_MAX))
                 return false;
-            elapsed = ms - state.start_ms;
+            elapsed = static_cast<std::int64_t>(delta);
             if (elapsed + 12 < state.next_ms)
                 continue;
         }
@@ -456,12 +481,13 @@ bool VideoPreviewDecoder::next(Image *frame, int *delay_ms)
         frame->height = height;
         *delay_ms = state.delay;
         state.next_ms = elapsed + state.delay;
-        ++state.frames;
+        *timestamp = elapsed / 1000.0f;
         return true;
     }
 #else
     (void)frame;
     (void)delay_ms;
+    (void)timestamp;
 #endif
     return false;
 }

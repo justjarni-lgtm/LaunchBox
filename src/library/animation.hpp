@@ -85,7 +85,7 @@ class AnimationDecoder
     std::unique_ptr<State> state_;
 };
 
-// Short, muted excerpts from a player's local MP4. On platforms without the
+// Muted previews from a player's local MP4. On platforms without the
 // video dependencies open() fails and the library can show its usual artwork.
 class VideoPreviewDecoder
 {
@@ -94,8 +94,9 @@ class VideoPreviewDecoder
     ~VideoPreviewDecoder();
     VideoPreviewDecoder(const VideoPreviewDecoder &) = delete;
     VideoPreviewDecoder &operator=(const VideoPreviewDecoder &) = delete;
-    bool open(const std::string &path, const std::atomic<bool> &cancel);
-    bool next(Image *frame, int *delay_ms);
+    bool open(const std::string &path, const std::atomic<bool> &cancel, float start = 0.0f);
+    bool next(Image *frame, int *delay_ms, float *timestamp);
+    float duration() const;
 
   private:
     struct State;
