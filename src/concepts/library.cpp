@@ -1114,10 +1114,23 @@ class Library final : public app::Concept
                                         hub_mode_ != kHubHomebrew
                                     ? hub_title()
                                     : nullptr);
+        follow_folder_measurement();
         if (hub_mode_ >= 0 && hub_mode_ != kHubManage)
         {
             const Title *title = hub_title();
             hub_title_bytes_ = title != nullptr ? size_of(*title) : 0;
+            if (title && title->system == "Sony - PlayStation 3" && !folder_measurement_)
+            {
+                const int first =
+                    std::max(0, std::min(hub_row_ - kHubVisibleRows / 2,
+                                         static_cast<int>(hub_rows_.size()) - kHubVisibleRows));
+                for (int i = first;
+                     i < std::min(first + kHubVisibleRows, static_cast<int>(hub_rows_.size())) &&
+                     !folder_measurement_;
+                     ++i)
+                    if (const auto *game = find_title(hub_rows_[i]))
+                        size_of(*game);
+            }
             update_hub_mods(title);
         }
         if (hub_mode_ != -2 &&
@@ -1478,12 +1491,13 @@ class Library final : public app::Concept
         {"3DS", "Nintendo - Nintendo 3DS", true, "n3ds"},
         {"Wii", "Nintendo - Wii", true, "wii"},
         {"GameCube", "Nintendo - GameCube", true, "gc"},
-        {"Recomp Games", "", true, "recomp"},
-        {"SEGA Genesis", "Sega - Mega Drive - Genesis", true, "genesis"},
         {"Dreamcast", "Sega - Dreamcast", true, "dreamcast"},
-        {"UTOR Downloader", "", true, "utor"},
+        {"SEGA Genesis", "Sega - Mega Drive - Genesis", true, "genesis"},
+        {"Recomp Games", "", true, "recomp"},
+        {"TorBox Downloader", "", true, "utor"},
     }};
-    static constexpr int kHubRecomp = 14;
+    static constexpr int kHubRecomp = 16;
+    static constexpr const char *kTorBoxId = "PPSA97630";
     static constexpr int kHubUtor = 17;
     static constexpr int kHubSearch = static_cast<int>(kHubTiles.size());
     static constexpr int kHubFavourites = kHubSearch + 1;
@@ -1567,8 +1581,7 @@ class Library final : public app::Concept
         {
             if (recomp_ids_.contains(folded(title.id)))
                 return kHubRecomp;
-            const auto name = folded(title.name);
-            if (name == "utor" || name == "utor downloader")
+            if (title.id == kTorBoxId)
                 return kHubUtor;
             if (library::shelf_of(title) != library::Shelf::games)
                 return -1;
@@ -1667,7 +1680,7 @@ class Library final : public app::Concept
 
     void update_background_video(float dt)
     {
-        if (context_.settings.reduced_motion || !shown_.motion)
+        if (!prefs_.background_video || context_.settings.reduced_motion || !shown_.motion)
         {
             context_.background_video_path.clear();
             background_video_check_ = 0.0f;
@@ -1766,32 +1779,42 @@ class Library final : public app::Concept
             }
     }
 
+    std::unordered_set<std::string> load_hub_title_ids(const char *file, const char *heading)
+    {
+        std::unordered_set<std::string> ids;
+        if (context_.library.state_dir.empty())
+            return ids;
+        const std::string path = context_.library.state_dir + "/" + file;
+        if (!file_exists(path))
+            save::write_atomic(path, heading);
+        std::string text;
+        if (!save::read_file(path, &text, 64u << 10))
+            return ids;
+        std::string_view remaining(text);
+        if (remaining.starts_with("\xef\xbb\xbf"))
+            remaining.remove_prefix(3);
+        while (!remaining.empty())
+        {
+            const auto end = remaining.find('\n');
+            auto line = remaining.substr(0, end);
+            remaining.remove_prefix(end == std::string_view::npos ? remaining.size() : end + 1);
+            const auto first = line.find_first_not_of(" \t\r");
+            if (first == std::string_view::npos || line[first] == '#')
+                continue;
+            line = line.substr(first, line.find_last_not_of(" \t\r") - first + 1);
+            ids.insert(folded(line));
+        }
+        return ids;
+    }
+
     void rebuild_hub()
     {
-        recomp_ids_.clear();
-        if (!context_.library.state_dir.empty())
-        {
-            const std::string path = context_.library.state_dir + "/recomp-games.txt";
-            std::string ids;
-            if (!file_exists(path))
-                save::write_atomic(
-                    path, "# Limitless Recomp Games. Enter one installed title ID per line.\n");
-            if (save::read_file(path, &ids, 64u << 10))
-            {
-                for (std::size_t from = 0; from < ids.size();)
-                {
-                    const auto to = ids.find('\n', from);
-                    auto line = ids.substr(from, to == std::string::npos ? to : to - from);
-                    const auto first = line.find_first_not_of(" \t\r");
-                    if (first != std::string::npos && line[first] != '#')
-                        recomp_ids_.insert(
-                            folded(line.substr(first, line.find_last_not_of(" \t\r") - first + 1)));
-                    if (to == std::string::npos)
-                        break;
-                    from = to + 1;
-                }
-            }
-        }
+        recomp_ids_ = load_hub_title_ids(
+            "recomp-games.txt",
+            "# Limitless Recomp Games. Enter one installed title ID per line.\n");
+        const auto homebrew_ids = load_hub_title_ids(
+            "homebrew-apps.txt",
+            "# Limitless Homebrew. Enter one installed app title ID per line.\n");
         const std::string keep = hub_row_ >= 0 && hub_row_ < static_cast<int>(hub_rows_.size())
                                      ? hub_rows_[static_cast<std::size_t>(hub_row_)]
                                      : std::string();
@@ -1826,7 +1849,10 @@ class Library final : public app::Concept
                     ? title.category == library::Category::media &&
                           removed_ids_.count(title.id) == 0 && !prefs_.title_hidden(title.id)
                 : hub_mode_ == kHubHomebrew
-                    ? library::shelf_of(title) == library::Shelf::homebrew &&
+                    ? !title.is_rom() && title.source != library::Source::payload &&
+                          title.category != library::Category::media &&
+                          library::is_title_id(title.id) &&
+                          homebrew_ids.contains(folded(title.id)) &&
                           removed_ids_.count(title.id) == 0 && !prefs_.title_hidden(title.id)
                 : hub_mode_ == kHubRecent ? local_game && played(title).sessions > 0
                                           : false;
@@ -2539,6 +2565,16 @@ class Library final : public app::Concept
         {
             if (home_shortcuts_focused_)
                 open_home_shortcut(home_shortcut_, feedback);
+            else if (hub_platform_ == kHubUtor)
+            {
+                if (const auto *app = find_title(kTorBoxId); app && !removed_ids_.contains(app->id))
+                    queue_hub_launch(app->id, feedback);
+                else
+                {
+                    show_note(false, "TorBox Downloader (PPSA97630) is not installed.");
+                    feedback.play(audio::Cue::error);
+                }
+            }
             else
                 open_hub(hub_platform_, feedback);
         }
@@ -2771,9 +2807,10 @@ class Library final : public app::Concept
         }
         if ((psp || porpoise || swan) && disc.empty())
         {
-            show_note(
-                false,
-                "This emulator's disc ID is unavailable. Scan the disc in the emulator first.");
+            show_note(false, psp ? "PSP5 needs a readable disc ID. For CHD, include the PSP5 disc "
+                                   "ID in brackets in the filename."
+                                 : "This emulator's disc ID is unavailable. Scan the disc in the "
+                                   "emulator first.");
             feedback.play(audio::Cue::error);
             return true;
         }
@@ -3798,8 +3835,9 @@ class Library final : public app::Concept
         {
             const auto end = saved.find('\n', first + 1);
             const auto line = std::string_view(saved).substr(first + 1);
-            const bool current_order = line.starts_with("v3 ");
-            const bool versioned = current_order || line.starts_with("v2 ");
+            const bool current_order = line.starts_with("v4 ");
+            const bool versioned =
+                current_order || line.starts_with("v3 ") || line.starts_with("v2 ");
             int saved_mode = 0, saved_storage = 0, saved_reverse = 0;
             if (end != std::string::npos &&
                 std::sscanf(line.data() + (versioned ? 3 : 0), "%d %d %d", &saved_mode,
@@ -3810,7 +3848,7 @@ class Library final : public app::Concept
             {
                 // Dreamcast was inserted before Recomp Games in the v2 tab order.
                 mode = saved_mode + (!versioned && saved_mode >= 16 ? 1 : 0);
-                if (!current_order && (mode == kHubRecomp || mode == kHubUtor))
+                if (!current_order && (mode == 14 || mode == 16 || mode == kHubUtor))
                     mode = hub_category(*title);
                 storage = saved_storage;
                 reverse = saved_reverse != 0;
@@ -4139,7 +4177,11 @@ class Library final : public app::Concept
         for (int i = 0; i < static_cast<int>(kHomeShortcuts.size()); ++i)
         {
             constexpr std::uint32_t colours[] = {0x25dcad, 0x39a4ff, 0xb65bff, 0xffa143};
-            const Rect card{32.0f + 467.0f * i, 937, 453, 67};
+            constexpr float width = 453.0f, gap = 14.0f;
+            constexpr float total =
+                width * kHomeShortcuts.size() + gap * (kHomeShortcuts.size() - 1);
+            const Rect card{(gfx::kVirtualWidth - total) * 0.5f + (width + gap) * i, 937, width,
+                            67};
             const bool focused = home_shortcuts_focused_ && home_shortcut_ == i;
             const Color accent = Color::rgb(focused ? 0x42bfff : colours[i]);
             if (focused)
@@ -4147,7 +4189,11 @@ class Library final : public app::Concept
             hub_panel(list, card, focused, accent);
             if (focused)
                 draw_hub_electricity(list, card);
-            const float x = card.x + 100;
+            constexpr float icon_width = 46.0f, label_gap = 20.0f;
+            const auto label = kHomeShortcuts[i];
+            const float label_width = fonts.semibold.font->measure(label, 31);
+            const float left = card.cx() - (icon_width + label_gap + label_width) * 0.5f;
+            const float x = left + icon_width * 0.5f;
             const float y = card.cy();
             const Color icon = Color::rgb(colours[i]);
             list.glow({x - 20, y - 20, 40, 40}, 10, 16, icon.with_alpha(0.4f));
@@ -4181,7 +4227,8 @@ class Library final : public app::Concept
                         list.bordered_rect({x + col * 11 - 8.0f, y + row * 11 - 8.0f, 16, 16}, 4,
                                            icon.with_alpha(0.18f), 2, icon);
             }
-            ui::text(list, fonts.semibold, kHomeShortcuts[i], card.x + 155, card.y + 43, 31, ink);
+            ui::text(list, fonts.semibold, label, left + icon_width + label_gap, card.y + 43, 31,
+                     ink);
             if (focused)
                 list.pop_transform();
         }
@@ -4696,9 +4743,11 @@ class Library final : public app::Concept
             const std::string sub = fonts.regular.font->fit(identity, 20, 350);
             ui::text(list, fonts.regular, sub.c_str(), row.x + 146, row.y + 63, 20, muted);
             const auto known_size = sizes_.find(title->id);
-            const auto bytes = i == hub_row_                ? hub_title_bytes_
-                               : known_size != sizes_.end() ? known_size->second
-                                                            : 0;
+            const auto local_size = file_bytes_.find(title->path);
+            const auto bytes = i == hub_row_                     ? hub_title_bytes_
+                               : local_size != file_bytes_.end() ? local_size->second
+                               : known_size != sizes_.end()      ? known_size->second
+                                                                 : 0;
             if (bytes > 0)
                 ui::text(list, fonts.semibold, orion::format_bytes(bytes).c_str(),
                          row.x + row.w - 14, row.y + 37, 21, ink, gfx::Align::right);
@@ -4887,7 +4936,7 @@ class Library final : public app::Concept
         else
             ui::text(list, fonts.regular,
                      media      ? "Install streaming apps from the PS5 Media home"
-                     : homebrew ? "No homebrew apps or ELF files found"
+                     : homebrew ? "Add app title IDs to /data/orion/homebrew-apps.txt"
                      : payloads ? "Press Square to import ELF files from USB"
                                 : "No game selected",
                      kHubDetails.cx(), kHubDetails.cy(), 26, muted, gfx::Align::center);
@@ -7328,6 +7377,8 @@ class Library final : public app::Concept
     // index into them is rebuilt, quietly.
     void library_changed()
     {
+        folder_measurement_.reset();
+        file_bytes_.clear();
         rebuild_tabs(active_key());
         restyle();
         rebuild();
@@ -11287,7 +11338,7 @@ class Library final : public app::Concept
                 !dir.empty() && !self.empty() && (prefs_.return_on_close || prefs_.launcher_lock);
             if (returning)
             {
-                const std::string saved = title->id + "\nv3 " + std::to_string(hub_mode_) + " " +
+                const std::string saved = title->id + "\nv4 " + std::to_string(hub_mode_) + " " +
                                           std::to_string(hub_storage_) + " " +
                                           (hub_reverse_ ? "1" : "0") + "\n" + query_;
                 const std::string error = save::write_atomic(checkpoint, saved);
@@ -12776,6 +12827,21 @@ class Library final : public app::Concept
         return grid_focused();
     }
 
+    struct FolderMeasurement
+    {
+        std::string path;
+        std::uint64_t bytes = 0;
+        std::atomic<bool> done{false};
+    };
+
+    void follow_folder_measurement()
+    {
+        if (!folder_measurement_ || !folder_measurement_->done.load())
+            return;
+        file_bytes_[folder_measurement_->path] = folder_measurement_->bytes;
+        folder_measurement_.reset();
+    }
+
     // A title's size: a single file's own (a game for an emulator, an ELF
     // program, an image), else the system's figure for what it registered;
     // 0 when neither is known. An image's file comes first: the system's
@@ -12783,6 +12849,29 @@ class Library final : public app::Concept
     // Details shows the file (issue #26).
     std::uint64_t size_of(const Title &title)
     {
+        if (title.system == "Sony - PlayStation 3")
+        {
+            const auto folder = orion::ps3_game_directory(title.path);
+            if (!folder.empty())
+            {
+                if (const auto at = file_bytes_.find(title.path); at != file_bytes_.end())
+                    return at->second;
+                if (!folder_measurement_)
+                {
+                    auto request = std::make_shared<FolderMeasurement>();
+                    request->path = title.path;
+                    folder_measurement_ = request;
+                    std::thread(
+                        [request, folder]
+                        {
+                            request->bytes = orion::game_directory_bytes(folder);
+                            request->done.store(true);
+                        })
+                        .detach();
+                }
+                return 0;
+            }
+        }
         const bool one_file = title.is_rom() || title.source == library::Source::payload ||
                               title.source == library::Source::image;
         if (one_file && !title.path.empty())
@@ -14687,6 +14776,7 @@ class Library final : public app::Concept
     sys::NetworkStatus hub_network_ = sys::NetworkStatus::unknown;
     float next_network_check_ = 0.0f;
     std::uint64_t hub_title_bytes_ = 0;
+    std::shared_ptr<FolderMeasurement> folder_measurement_;
     std::unordered_set<std::string> recomp_ids_;
     std::array<int, kHubTiles.size()> hub_counts_{};
     std::vector<std::string> hub_rows_;

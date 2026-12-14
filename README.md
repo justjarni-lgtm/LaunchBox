@@ -36,7 +36,13 @@ or place the file at `/data/orion/background.mp4` and reopen ORION.
 Uppercase `.MP4` and the `/data/orion/videos` folder are also accepted. Use
 8-bit H.264 at up to 1920×1080. If a file cannot be decoded, Limitless shows
 a message and falls back to another background. Reduced Motion uses a still
-background. **Settings → Theme Options** controls colours and effects.
+background. **Settings → Theme Options** controls colours, effects and the
+**Background video** switch.
+
+PSP5 reads disc IDs directly from ISO, CSO and PBP metadata. If a CHD does
+not expose its metadata to Limitless, append the disc ID shown in PSP5 in
+square brackets, for example `Game [ULUS12345].chd`. Extracted PS3 game
+sizes count all regular files in the game directory.
 
 For PS5SX3 folder games, create the game's tile with **Add to Home Screen**
 in PS5SX3, then rescan in ORION. ORION uses the existing tile when its title ID,
@@ -45,11 +51,10 @@ references. Games without a matched tile still offer **Open Emulator**.
 
 The **Recomp Games** tab reads `/data/orion/recomp-games.txt`. Put one installed
 title ID on each line. Lines starting with `#` are comments. Reopen the tab to
-reload the list. The **UTOR Downloader** tile finds an installed app named
-`UTOR` or `UTOR Downloader`.
+reload the list. The **TorBox Downloader** tile launches installed title `PPSA97630`.
 The **Media** shortcut opens installed streaming apps. Install additional
-media apps through the PS5 Media home. **Homebrew** collects the apps and
-local ELF files ORION detects. In Media and Homebrew, use **Cross** to launch,
+media apps through the PS5 Media home. **Homebrew** reads `/data/orion/homebrew-apps.txt`. Enter one app title ID per
+line and reopen the tab to refresh it. ELF payloads appear in **Payloads**. In Media and Homebrew, use **Cross** to launch,
 **Square** for app info, and **Circle** to go back. The footer shows these
 controls and never takes focus. Use the **Settings** shortcut or **R3** to
 open Settings. From Home, press **Options** to open Manage Games.

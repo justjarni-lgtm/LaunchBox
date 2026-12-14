@@ -274,6 +274,7 @@ struct LibraryPrefs
     // The focused game's home-screen picture behind the library; for games
     // with none, their cover blurred (blurred_covers). Strength 0.2 to 1:
     // below 1 the sky and its clouds show through.
+    bool background_video = true;
     bool game_backgrounds = true;
     bool blurred_covers = false;
     float background_strength = 1.0f;

@@ -89,6 +89,7 @@ enum : int
     kPsp5FrameGeneration,
     kPsp5Reset,
     kRetroArchShortcuts,
+    kBackgroundVideo,
     kGameBackgrounds,
     kBlurredCovers,
     kBackgroundStrength,
@@ -1644,6 +1645,8 @@ void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs
         tr("The system's name on each cover, and the header across the top of a case");
     form_.add_toggle(kRim, tr("Cover rim"), look.chrome.cover_rim).description =
         tr("A hairline of light around each cover");
+    form_.add_toggle(kBackgroundVideo, "Background video", prefs.background_video).description =
+        "Play the looping background video behind the interface.";
     form_.add_toggle(kGameBackgrounds, tr("Game backgrounds"), prefs.game_backgrounds).description =
         tr("The focused game's home-screen picture fades in behind the library; off keeps the sky");
     form_.add_toggle(kBlurredCovers, tr("Blurred covers"), prefs.blurred_covers).description = tr(
@@ -2157,6 +2160,9 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
         return Change::prefs;
     case kBlurredCovers:
         prefs->blurred_covers = form_.toggle_value(kBlurredCovers);
+        return Change::prefs;
+    case kBackgroundVideo:
+        prefs->background_video = form_.toggle_value(kBackgroundVideo);
         return Change::prefs;
     case kBackgroundStrength:
         prefs->background_strength = form_.slider_value(kBackgroundStrength) / 100.0f;

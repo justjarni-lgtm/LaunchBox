@@ -627,6 +627,7 @@ int main(int argc, char **argv)
         }
         if (focus_motion)
         {
+            hui::save::write_atomic(data_root + "/homebrew-apps.txt", "PPSA90103\n");
             step(Direction::right, 0, 1);
             render("platform-focus-arrival");
             step(Direction::none, 0, 20);

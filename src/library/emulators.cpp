@@ -8,12 +8,15 @@
 #include "core/save_file.hpp"
 #include "library/art_match.hpp"
 #include "library/json.hpp"
+#include "third_party/stb/image.h"
 
 #include <algorithm>
 #include <memory>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
+#include <climits>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -1646,14 +1649,16 @@ bool read_psp_cheat_preferences(const std::string &root, const std::string &id, 
 
 constexpr long long kIsoSector = 2048;
 
-bool read_iso_entry(std::FILE *in, std::string_view entry, std::string *out,
+using IsoReader = std::function<bool(long long, std::size_t, std::string *)>;
+
+bool read_iso_entry(const IsoReader &read, std::string_view entry, std::string *out,
                     std::size_t limit = 64u << 10)
 {
     if (entry.size() < 34 || (entry[25] & 0x80) != 0)
         return false;
     const auto size = little32(entry, 10);
     return size > 0 && size <= limit &&
-           read_at(in, static_cast<long long>(little32(entry, 2)) * kIsoSector, size, out);
+           read(static_cast<long long>(little32(entry, 2)) * kIsoSector, size, out);
 }
 
 std::string_view find_iso_entry(std::string_view dir, std::string_view name, bool directory)
@@ -1680,25 +1685,113 @@ std::string_view find_iso_entry(std::string_view dir, std::string_view name, boo
     return {};
 }
 
-bool read_iso_root(std::FILE *in, std::string *root)
+bool read_iso_root(const IsoReader &read, std::string *root)
 {
     std::string volume;
-    return read_at(in, 16 * kIsoSector, kIsoSector, &volume) &&
+    return read(16 * kIsoSector, kIsoSector, &volume) &&
            volume.substr(0, 7) == std::string_view("\x01"
                                                    "CD001"
                                                    "\x01",
                                                    7) &&
-           read_iso_entry(in, std::string_view(volume).substr(156, 34), root);
+           read_iso_entry(read, std::string_view(volume).substr(156, 34), root);
 }
 
-std::string psp_iso_sfo(std::FILE *in)
+std::string psp_iso_sfo(const IsoReader &read)
 {
     std::string root, game, sfo;
-    if (!read_iso_root(in, &root) ||
-        !read_iso_entry(in, find_iso_entry(root, "PSP_GAME", true), &game) ||
-        !read_iso_entry(in, find_iso_entry(game, "PARAM.SFO", false), &sfo))
+    if (!read_iso_root(read, &root) ||
+        !read_iso_entry(read, find_iso_entry(root, "PSP_GAME", true), &game) ||
+        !read_iso_entry(read, find_iso_entry(game, "PARAM.SFO", false), &sfo))
         return {};
     return sfo;
+}
+
+IsoReader psp_cso_reader(std::FILE *in)
+{
+    std::string header;
+    if (!read_at(in, 0, 24, &header) || !header.starts_with("CISO") ||
+        static_cast<unsigned char>(header[20]) > 1)
+        return {};
+    const auto frame = little32(header, 16);
+    const auto shift = static_cast<unsigned char>(header[21]);
+    const auto bytes =
+        std::uint64_t(little32(header, 8)) | (std::uint64_t(little32(header, 12)) << 32);
+    if (frame < kIsoSector || frame > (128u << 10) || (frame & (frame - 1)) != 0 || shift > 16 ||
+        bytes < 17 * kIsoSector || bytes > (8ull << 30))
+        return {};
+    const auto frames = (bytes + frame - 1) / frame;
+    const auto table_end = 24 + (frames + 1) * 4;
+    return
+        [in, frame, shift, bytes, table_end](long long offset, std::size_t count, std::string *out)
+    {
+        if (offset < 0 || std::uint64_t(offset) > bytes || count > bytes - offset)
+            return false;
+        out->clear();
+        out->reserve(count);
+        std::string index, block, decoded(frame, '\0');
+        std::uint64_t position = offset;
+        while (count > 0)
+        {
+            const auto number = position / frame;
+            const auto within = position % frame;
+            const auto take = std::min<std::size_t>(count, frame - within);
+            if (!read_at(in, 24 + number * 4, 8, &index))
+                return false;
+            const auto first = little32(index, 0);
+            const auto begin = std::uint64_t(first & 0x7fffffffu) << shift;
+            const auto end = std::uint64_t(little32(index, 4) & 0x7fffffffu) << shift;
+            if (begin < table_end || end <= begin || end > LLONG_MAX)
+                return false;
+            if ((first & 0x80000000u) != 0)
+            {
+                if (end - begin < within + take || !read_at(in, begin + within, take, &block))
+                    return false;
+                out->append(block);
+            }
+            else
+            {
+                const auto packed = end - begin;
+                if (packed > frame + (1ull << shift) + 1024 ||
+                    !read_at(in, begin, static_cast<std::size_t>(packed), &block))
+                    return false;
+                const int written =
+                    stbi_zlib_decode_noheader_buffer(decoded.data(), static_cast<int>(frame),
+                                                     block.data(), static_cast<int>(block.size()));
+                if (written < 0 || std::uint64_t(written) < within + take)
+                    return false;
+                out->append(decoded, within, take);
+            }
+            position += take;
+            count -= take;
+        }
+        return true;
+    };
+}
+
+// Some ports can open CHDs without exposing their block decoder to Limitless.
+// An explicitly supplied ID in the filename is used only when media metadata
+// is unavailable and the filename contains one unambiguous PSP title ID.
+std::string psp_named_id(const std::string &path)
+{
+    const auto name = path.substr(path.rfind('/') + 1);
+    std::string selected;
+    for (std::size_t at = 0; (at = name.find('[', at)) != std::string::npos; ++at)
+    {
+        const auto close = name.find(']', at + 1);
+        if (close == std::string::npos)
+            break;
+        auto id = name.substr(at + 1, close - at - 1);
+        if (id.size() == 10 && id[4] == '-')
+            id.erase(4, 1);
+        for (char &ch : id)
+            ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        if (!valid_psp_disc_id(id) || (id.front() != 'U' && id.front() != 'N'))
+            continue;
+        if (!selected.empty() && selected != id)
+            return {};
+        selected = std::move(id);
+    }
+    return selected;
 }
 
 } // namespace
@@ -1709,9 +1802,11 @@ Ps2DiscIdentity ps2_iso_identity(const std::string &game)
         return {};
     std::unique_ptr<std::FILE, decltype(&std::fclose)> in(std::fopen(game.c_str(), "rb"),
                                                           &std::fclose);
+    const IsoReader read = [&](long long offset, std::size_t count, std::string *out)
+    { return read_at(in.get(), offset, count, out); };
     std::string root, config;
-    if (!in || !read_iso_root(in.get(), &root) ||
-        !read_iso_entry(in.get(), find_iso_entry(root, "SYSTEM.CNF", false), &config))
+    if (!in || !read_iso_root(read, &root) ||
+        !read_iso_entry(read, find_iso_entry(root, "SYSTEM.CNF", false), &config))
         return {};
     for (const auto &line : split(config, '\n', false))
     {
@@ -1732,7 +1827,7 @@ Ps2DiscIdentity ps2_iso_identity(const std::string &game)
         if (!is_title_id(serial))
             return {};
         std::string executable;
-        if (!read_iso_entry(in.get(), find_iso_entry(root, name, false), &executable, 16u << 20) ||
+        if (!read_iso_entry(read, find_iso_entry(root, name, false), &executable, 16u << 20) ||
             !executable.starts_with("\x7f"
                                     "ELF"))
             return {};
@@ -1751,15 +1846,21 @@ Ps2DiscIdentity ps2_iso_identity(const std::string &game)
 std::string psp5_disc_id(const std::string &game)
 {
     const std::string extension = extension_of(game);
-    if (extension != "pbp" && extension != "iso")
+    if (!psp_takes(extension))
         return {};
     std::FILE *in = std::fopen(game.c_str(), "rb");
     if (in == nullptr)
-        return {};
+        return psp_named_id(game);
     std::string header;
     std::string sfo;
     if (extension == "iso")
-        sfo = psp_iso_sfo(in);
+        sfo = psp_iso_sfo([in](long long offset, std::size_t count, std::string *out)
+                          { return read_at(in, offset, count, out); });
+    else if (extension == "cso")
+    {
+        if (const auto read = psp_cso_reader(in))
+            sfo = psp_iso_sfo(read);
+    }
     else if (read_at(in, 0, 40, &header) && header.substr(0, 4) == std::string_view("\0PBP", 4))
     {
         const auto begin = little32(header, 8);
@@ -1769,12 +1870,12 @@ std::string psp5_disc_id(const std::string &game)
     }
     std::fclose(in);
     if (sfo.size() < 20 || sfo.substr(0, 4) != std::string_view("\0PSF", 4))
-        return {};
+        return psp_named_id(game);
     const auto keys = little32(sfo, 8);
     const auto data = little32(sfo, 12);
     const auto count = little32(sfo, 16);
     if (count > 256 || 20u + count * 16u > sfo.size() || keys > sfo.size() || data > sfo.size())
-        return {};
+        return psp_named_id(game);
     for (std::uint32_t i = 0; i < count; ++i)
     {
         const auto at = 20u + i * 16u;
@@ -1785,13 +1886,13 @@ std::string psp5_disc_id(const std::string &game)
         const auto length = little32(sfo, at + 4);
         const std::size_t offset = static_cast<std::size_t>(data) + little32(sfo, at + 12);
         if (offset > sfo.size() || length > sfo.size() - offset)
-            return {};
+            return psp_named_id(game);
         const auto value = std::string_view(sfo).substr(offset, length);
         const std::string id(value.substr(0, value.find('\0')));
         if (valid_psp_disc_id(id))
             return id;
     }
-    return {};
+    return psp_named_id(game);
 }
 
 std::string psp5_cheat_disc_id(const std::string &game, const std::string &app_root)

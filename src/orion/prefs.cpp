@@ -847,6 +847,7 @@ LibraryPrefs load_prefs(const std::string &state_dir)
     prefs.retroarch_shortcuts = root["retroarch_shortcuts"].bool_or(prefs.retroarch_shortcuts);
     prefs.check_updates = root["check_updates"].bool_or(prefs.check_updates);
     prefs.auto_update = root["auto_update"].bool_or(prefs.auto_update);
+    prefs.background_video = root["background_video"].bool_or(prefs.background_video);
     prefs.game_backgrounds = root["game_backgrounds"].bool_or(prefs.game_backgrounds);
     prefs.blurred_covers = root["blurred_covers"].bool_or(prefs.blurred_covers);
     prefs.background_strength = std::clamp(
@@ -917,6 +918,8 @@ bool save_prefs(const std::string &state_dir, const LibraryPrefs &prefs)
             (prefs.retroarch_shortcuts ? "true" : "false") + ",\n";
     text += std::string("  \"check_updates\": ") + (prefs.check_updates ? "true" : "false") + ",\n";
     text += std::string("  \"auto_update\": ") + (prefs.auto_update ? "true" : "false") + ",\n";
+    text += std::string("  \"background_video\": ") + (prefs.background_video ? "true" : "false") +
+            ",\n";
     text += std::string("  \"game_backgrounds\": ") + (prefs.game_backgrounds ? "true" : "false") +
             ",\n";
     text +=

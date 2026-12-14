@@ -117,6 +117,12 @@ TEST_F(LibraryDesign, PlatformTabExpandsAndCollapsesThePs5Library)
 
 TEST_F(LibraryDesign, HomeShortcutsOpenMediaAndHomebrewLibraries)
 {
+    const auto path = std::filesystem::path(::testing::TempDir()) / "orion-homebrew-list";
+    std::filesystem::create_directories(path);
+    library_.state_dir = path.string();
+    ASSERT_TRUE(hui::save::write_atomic((path / "homebrew-apps.txt").string(),
+                                        "# A curated collection\r\n  ppsa90103  \r\n")
+                    .empty());
     auto design = with_fixture(false);
     for (const int shortcut : {1, 3})
     {

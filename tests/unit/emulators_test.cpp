@@ -1344,6 +1344,30 @@ TEST(Emulators, KeepsPsp5CheatsScopedToTheGameDiscId)
     const auto image = root / "game.iso";
     write_file(image, iso);
     EXPECT_EQ(library::psp5_cheat_disc_id(image.string(), root.string()), "ULUS12345");
+    // CISO v1 with stored directory blocks and a raw-deflated PARAM.SFO block.
+    std::string cso(24 + 21 * 4, '\0');
+    cso.replace(0, 4, "CISO");
+    put_little(cso, 4, 24, 4);
+    put_little(cso, 8, static_cast<std::uint32_t>(iso.size()), 4);
+    put_little(cso, 16, sector, 4);
+    cso[20] = 1;
+    for (std::size_t i = 0; i < 19; ++i)
+    {
+        put_little(cso, 24 + i * 4, 0x80000000u | static_cast<std::uint32_t>(cso.size()), 4);
+        cso.append(iso, i * sector, sector);
+    }
+    put_little(cso, 24 + 19 * 4, static_cast<std::uint32_t>(cso.size()), 4);
+    constexpr char packed[] =
+        "\x63\x08\x08\x76\x63\x00\x02\x15\x20\xd6\x01\x62\x46\x10\x87\x81\x85\x89\x8b\x01\x01\x5c"
+        "\x3c\x83\x9d\xe3\x3d\x5d\x18\x42\x7d\x42\x83\x0d\x8d\x8c\x4d\x4c\x19\x46\xc1\x28\x18\x05"
+        "\xa3\x60\x14\x8c\x82\x51\x30\x94\x01\x00";
+    cso.append(packed, sizeof(packed) - 1);
+    put_little(cso, 24 + 20 * 4, static_cast<std::uint32_t>(cso.size()), 4);
+    const auto compressed = root / "game.cso";
+    write_file(compressed, cso);
+    EXPECT_EQ(library::psp5_disc_id(compressed.string()), "ULUS12345");
+    EXPECT_EQ(library::psp5_disc_id((root / "Game [ulus-12345].chd").string()), "ULUS12345");
+    EXPECT_TRUE(library::psp5_disc_id((root / "Game [ULUS12345][ULUS12346].chd").string()).empty());
     EXPECT_FALSE(library::psp5_cheats_enabled(root.string(), "ULUS12345"));
     ASSERT_TRUE(library::set_psp5_cheats(root.string(), "ULUS12345", true));
     EXPECT_TRUE(library::psp5_cheats_enabled(root.string(), "ULUS12345"));

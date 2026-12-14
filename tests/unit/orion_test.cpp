@@ -521,6 +521,8 @@ TEST(OrionPs5X360, OpensAllControlsOfflineAndAppliesPendingValuesWhenAvailable)
     const auto state = fresh_dir("orion-ps5x360-pending");
     const auto data = state + "/native";
     const std::string id = "545407F2";
+    ASSERT_TRUE(save::remove_tree(data));
+    std::remove((state + "/pending-ps5x360/" + id + ".txt").c_str());
     orion::GameProfile profile;
     ASSERT_TRUE(profile.open_ps5x360(data, id, state));
     EXPECT_TRUE(profile.settings_pending());

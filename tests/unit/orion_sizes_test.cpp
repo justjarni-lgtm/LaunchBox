@@ -6,6 +6,9 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
+
 namespace
 {
 
@@ -28,3 +31,24 @@ TEST(OrionSizes, ReadsALineATitle)
 }
 
 } // namespace
+
+TEST(OrionSizes, CountsTheWholePs3DiscFolderWithoutFollowingLinks)
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::path(::testing::TempDir()) / "limitless-ps3-size";
+    fs::remove_all(root);
+    const auto boot = root / "Game/PS3_GAME/USRDIR/EBOOT.BIN";
+    ASSERT_TRUE(fs::create_directories(boot.parent_path()));
+    std::ofstream(boot) << "boot";
+    std::ofstream(boot.parent_path() / "assets.dat") << "assets";
+    std::ofstream(root / "Game/PS3_DISC.SFB") << "disc";
+    std::ofstream(root / "Outside.dat") << "outside";
+    fs::create_symlink(root / "Outside.dat", boot.parent_path() / "link.dat");
+    const auto directory = hui::orion::ps3_game_directory(boot.string());
+    EXPECT_EQ(directory, (root / "Game").string());
+    EXPECT_EQ(hui::orion::game_directory_bytes(directory), 14u);
+    fs::remove(root / "Game/PS3_DISC.SFB");
+    EXPECT_EQ(hui::orion::ps3_game_directory(boot.string()), (root / "Game/PS3_GAME").string());
+    EXPECT_TRUE(hui::orion::ps3_game_directory((root / "Game.iso").string()).empty());
+    fs::remove_all(root);
+}
