@@ -200,7 +200,7 @@ ThemeFile from_kit(const ui::Theme &theme)
     file.name = theme.name;
     file.family = theme.family != nullptr ? theme.family : "";
     file.description = theme.summary != nullptr ? theme.summary : "";
-    file.author = "ORION";
+    file.author = "Limitless";
     file.theme = theme;
     if (file.id == "orion")
         file.chrome = orion_chrome();
@@ -227,7 +227,7 @@ bool parse_theme(std::string_view text, const ThemeResolver &resolve, ThemeFile 
     if (format != "orion-theme")
         return fail("format is \"" + format + "\", not \"orion-theme\"");
     if (root["version"].number_or(1.0) > 1.0)
-        return fail("made for a newer ORION (version " +
+        return fail("made for a newer Limitless (version " +
                     std::to_string(static_cast<int>(root["version"].number_or(0.0))) + ")");
     const std::string id = root["id"].string_or("");
     if (!valid_id(id))
@@ -666,7 +666,7 @@ void ThemeLibrary::read_dir(const std::string &dir, bool user)
         const std::string path = dir + "/" + name;
         if (themes_.size() >= kMaxThemes)
         {
-            problems_.push_back(path + ": skipped, ORION keeps at most 128 themes");
+            problems_.push_back(path + ": skipped, Limitless keeps at most 128 themes");
             continue;
         }
         std::string text;

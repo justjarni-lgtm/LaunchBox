@@ -120,7 +120,7 @@ SetupPanel::SetupPanel()
     sheet_.style.scrim = 0.35f;
     sheet_.style.title_size = 40.0f;
     sheet_.style.handle = false;
-    sheet_.set_title(tr("Set up ORION"));
+    sheet_.set_title(tr("Set up Limitless"));
     sheet_.content = [this](ui::Canvas &canvas, const gfx::Rect &, float opacity)
     { draw_content(canvas, opacity); };
 
@@ -227,7 +227,7 @@ void SetupPanel::layout()
 void SetupPanel::build(const Look &look, const LibraryPrefs &prefs)
 {
     // In the language chosen now: the title and the steps' names too.
-    sheet_.set_title(tr("Set up ORION"));
+    sheet_.set_title(tr("Set up Limitless"));
     on_word_ = tr("On");
     off_word_ = tr("Off");
     form_.style.on_text = on_word_.c_str();
@@ -249,7 +249,7 @@ void SetupPanel::build(const Look &look, const LibraryPrefs &prefs)
     {
     case Step::welcome:
     {
-        form_.add_header(tr("Welcome to ORION Media Center"));
+        form_.add_header(tr("Welcome to Limitless"));
         // The language first: everything after it reads in it.
         if (!languages_.empty())
         {
@@ -279,7 +279,7 @@ void SetupPanel::build(const Look &look, const LibraryPrefs &prefs)
                             ? tr("None yet")
                             : emulators + "  ·  " + i18n::plural(games, "{0} game", "{0} games"));
         form_.add_action(kSkip, tr("Skip setup")).description =
-            tr("Use ORION as it is; Settings (R3) has everything");
+            tr("Use Limitless as it is; Settings (R3) has everything");
         break;
     }
     case Step::look:
@@ -294,9 +294,9 @@ void SetupPanel::build(const Look &look, const LibraryPrefs &prefs)
                 base = static_cast<int>(i);
         }
         if (names.empty())
-            names.emplace_back("ORION"); // a name
+            names.emplace_back("Limitless"); // a name
         form_.add_choice(kBase, tr("Theme"), std::move(names), base).description =
-            tr("ORION's galaxy glass, or another; the screen changes as you choose");
+            tr("Limitless's galaxy glass, or another; the screen changes as you choose");
         form_.add_toggle(kGameBackgrounds, tr("Game backgrounds"), prefs.game_backgrounds)
             .description =
             tr("The focused game's picture behind the covers, as the home screen shows it");
@@ -331,7 +331,7 @@ void SetupPanel::build(const Look &look, const LibraryPrefs &prefs)
                            library::supports_emulator_scan(app.key)
                                ? i18n::plural(app.games, "{0} game", "{0} games")
                                : tr("Installed"))
-                .description = app.starts_games ? tr("ORION starts its games")
+                .description = app.starts_games ? tr("Limitless starts its games")
                                : library::supports_emulator_scan(app.key)
                                    ? app.name
                                    : tr("Game scanning unavailable");
@@ -486,7 +486,7 @@ void SetupPanel::build(const Look &look, const LibraryPrefs &prefs)
     {
         form_.add_header(tr("Box art"));
         form_.add_toggle(kArtAuto, tr("Find box art by itself"), prefs.auto_art).description =
-            tr("Games without a cover get one from the internet while ORION runs");
+            tr("Games without a cover get one from the internet while Limitless runs");
         const int place = art_place(prefs.art_dir);
         std::vector<std::string> places =
             i18n::tr_range(kArtPlaceNames, kArtPlaceNames + kArtPlaceCount);
@@ -500,10 +500,10 @@ void SetupPanel::build(const Look &look, const LibraryPrefs &prefs)
     case Step::library:
     {
         form_.add_header(tr("Library"));
-        form_.add_toggle(kReturn, tr("Return to ORION after a game"), prefs.return_on_close)
-            .description = tr("Close a game from the PS button menu and ORION opens again");
+        form_.add_toggle(kReturn, tr("Return to Limitless after a game"), prefs.return_on_close)
+            .description = tr("Close a game from the PS button menu and Limitless opens again");
         form_.add_toggle(kReopen, tr("Reopen on last tab"), prefs.reopen_last_tab).description =
-            tr("ORION starts on the tab you left it on");
+            tr("Limitless starts on the tab you left it on");
         form_
             .add_choice(kSort, tr("Sort by"), i18n::tr_range(kSortNames, kSortNames + kSortCount),
                         sort_index(prefs.sort))
@@ -516,9 +516,10 @@ void SetupPanel::build(const Look &look, const LibraryPrefs &prefs)
         form_.add_header(tr("Autoboot"));
         // A row that only shows a value never shows its description: what to
         // do goes on the toggle, the file's place on a row of its own.
-        form_.add_toggle(kAutostart, tr("Autoboot ORION after the jailbreak"), prefs.autostart)
-            .description = tr("ORION opens on its own after each jailbreak, once the payload below "
-                              "is in your autoloader");
+        form_.add_toggle(kAutostart, tr("Autoboot Limitless after the jailbreak"), prefs.autostart)
+            .description =
+            tr("Limitless opens on its own after each jailbreak, once the payload below "
+               "is in your autoloader");
         const std::size_t slash = payload_.rfind('/');
         form_.add_value(kPayload, tr("Autoboot payload"), payload_.substr(slash + 1));
         form_.add_value(kPayloadFolder, tr("In the folder"), payload_.substr(0, slash));
@@ -529,7 +530,7 @@ void SetupPanel::build(const Look &look, const LibraryPrefs &prefs)
     case Step::done:
     {
         form_.add_header(tr("You're set"));
-        next(tr("Start using ORION"), tr("Settings changes any of this later"));
+        next(tr("Start using Limitless"), tr("Settings changes any of this later"));
         form_.add_value(kTip, tr("Settings"), tr("R3")).description =
             tr("Or Options on an empty tab");
         form_.add_value(kTip + 1, tr("Search"), tr("Triangle")).description =

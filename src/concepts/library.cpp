@@ -318,8 +318,8 @@ constexpr const char *kTechniques[] = {
     "Custom tabs and placements, the last tab and the sort kept in library.json",
     "A look edited live in Settings and kept in theme.json, over any base theme",
     "Live search from the on-screen keyboard; the grid filters as you type",
-    "Launches through a helper payload, since a title cannot start while ORION is in front",
-    "Logs every launch step, ORION's and the helper's, to launch.txt",
+    "Launches through a helper payload, since a title cannot start while Limitless is in front",
+    "Logs every launch step, Limitless's and the helper's, to launch.txt",
 };
 
 constexpr app::TourStep kTour[] = {
@@ -717,7 +717,7 @@ class Library final : public app::Concept
         data_missing_ = sys::on_console() && (context_.library.state_dir.empty() ||
                                               !save::ensure_directory(context_.library.state_dir));
         if (data_missing_)
-            sys::notify(tr("ORION cannot reach /data: update ShadowMountPlus, keep its "
+            sys::notify(tr("Limitless cannot reach /data: update ShadowMountPlus, keep its "
                            "backport_fakelib on and turn BackPork off"));
         setup_pending_ = context_.library.offer_setup && !prefs_.setup_done && !data_missing_;
         restyle();
@@ -768,7 +768,7 @@ class Library final : public app::Concept
         // New games for an emulator look for their box art in the background.
         if (prefs_.auto_art && sys::on_console())
         {
-            sys::art_trace("ORION started; looking for box art", true);
+            sys::art_trace("Limitless started; looking for box art", true);
             start_art(false);
         }
         // Requests are read once, by a helper that cannot remove them: any
@@ -786,11 +786,13 @@ class Library final : public app::Concept
             const auto slash = themes.rfind('/');
             const std::string bundled =
                 slash == std::string::npos ? "" : themes.substr(0, slash) + "/splash.mp4";
-            for (const auto &path : {state.empty() ? "" : state + "/splash.mp4", bundled})
+            for (const auto &path : {state.empty() ? "" : state + "/LIMITLESS-Breakout.mp4",
+                                     state.empty() ? "" : state + "/splash.mp4", bundled})
                 if (!path.empty() && file_exists(path))
                 {
                     context_.background_video_path = path;
                     context_.background_video_once = true;
+                    context_.background_video_speed = 2.0f;
                     context_.background_video_finished = false;
                     break;
                 }
@@ -992,6 +994,7 @@ class Library final : public app::Concept
                  (age_ >= 4.0f && context_.background_video_texture == 0)))
             {
                 context_.background_video_once = false;
+                context_.background_video_speed = 1.0f;
                 context_.background_video_path.clear();
                 if (!context_.background_video_failed)
                     age_ = kStartupSeconds;
@@ -1072,14 +1075,20 @@ class Library final : public app::Concept
             if (input.is_pressed(Action::back))
             {
                 hub_launch_id_.clear();
+                stop_hub_launch_video();
                 feedback.play(audio::Cue::back);
             }
             else
             {
                 hub_launch_time_ -= dt;
-                if (hub_launch_time_ <= 0.0f)
+                const bool video_done =
+                    hub_launch_video_ &&
+                    (context_.background_video_finished || context_.background_video_failed ||
+                     (hub_launch_time_ < 27.0f && context_.background_video_texture == 0));
+                if (video_done || hub_launch_time_ <= 0.0f)
                 {
                     const std::string id = std::exchange(hub_launch_id_, std::string());
+                    stop_hub_launch_video();
                     launch(id, feedback);
                 }
             }
@@ -1548,27 +1557,25 @@ class Library final : public app::Concept
     static constexpr int kHubPayloads = kHubSearch + 4;
     static constexpr int kHubRecent = kHubSearch + 5;
     static constexpr int kHubHomebrew = kHubSearch + 6;
-    static constexpr std::array<const char *, 10> kManageActions = {"Browse games",
-                                                                    "Rescan library",
-                                                                    "Download artwork",
-                                                                    "Emulator Settings",
-                                                                    "Install from network storage",
-                                                                    "Storage and file locations",
-                                                                    "Favourites",
-                                                                    "Media",
-                                                                    "File Manager",
-                                                                    "Install local PKG"};
+    static constexpr std::array<const char *, 7> kManageActions = {"All Games",
+                                                                   "Rescan library",
+                                                                   "Download artwork",
+                                                                   "Emulator Settings",
+                                                                   "Install from network storage",
+                                                                   "File Manager",
+                                                                   "Install local PKG"};
     static constexpr int kHubActionCount = 5;
 
     static constexpr float kStartupSeconds = 1.05f;
-    static constexpr int kPlatformColumns = 9;
+    static constexpr int kPlatformColumns = 7;
+    static constexpr int kPlatformPageSize = kPlatformColumns * 4;
     static constexpr std::array<const char *, 4> kHomeShortcuts = {"Settings", "Media", "Payloads",
                                                                    "Homebrew"};
 
     bool starting_up() const
     {
         return hub_mode_ != -2 && !context_.settings.reduced_motion &&
-               (context_.background_video_once || age_ < kStartupSeconds);
+               ((context_.background_video_once && !hub_launch_video_) || age_ < kStartupSeconds);
     }
 
     enum class HubPane
@@ -1618,14 +1625,17 @@ class Library final : public app::Concept
 
     int hub_category(const Title &title) const
     {
-        if (removed_ids_.count(title.id) != 0 || prefs_.title_hidden(title.id))
+        if (removed_ids_.count(title.id) != 0)
+            return -1;
+        if (!title.is_rom() && title.source != library::Source::payload &&
+            recomp_ids_.contains(folded(title.id)))
+            return kHubRecomp;
+        if (prefs_.title_hidden(title.id))
             return -1;
         if (!title.remote.empty() && !file_exists(title.path))
             return -1;
         if (!title.is_rom())
         {
-            if (recomp_ids_.contains(folded(title.id)))
-                return kHubRecomp;
             if (title.id == kTorBoxId)
                 return kHubUtor;
             if (library::shelf_of(title) != library::Shelf::games)
@@ -1730,6 +1740,8 @@ class Library final : public app::Concept
 
     void update_background_video(float dt)
     {
+        if (hub_launch_video_)
+            return;
         if (!prefs_.background_video || context_.settings.reduced_motion || !shown_.motion)
         {
             context_.background_video_path.clear();
@@ -1851,8 +1863,15 @@ class Library final : public app::Concept
             const auto first = line.find_first_not_of(" \t\r");
             if (first == std::string_view::npos || line[first] == '#')
                 continue;
-            line = line.substr(first, line.find_last_not_of(" \t\r") - first + 1);
-            ids.insert(folded(line));
+            line.remove_prefix(first);
+            line = line.substr(0, line.find_first_of(" \t\r#"));
+            if (line.size() == 13 && line.ends_with("_000"))
+                line.remove_suffix(4);
+            std::string id(line);
+            for (char &ch : id)
+                ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            if (library::is_title_id(id))
+                ids.insert(folded(id));
         }
         return ids;
     }
@@ -1889,26 +1908,24 @@ class Library final : public app::Concept
                                     !prefs_.title_hidden(title.id) &&
                                     (title.remote.empty() || file_exists(title.path)) &&
                                     (title.is_rom() || category >= 0);
-            const bool in =
-                hub_mode_ >= 0 && hub_mode_ < kHubSearch
-                    ? category == (hub_mode_ == kHub2ds ? 11 : hub_mode_)
-                : hub_mode_ == kHubSearch ? local_game
-                : hub_mode_ == kHubPayloads
-                    ? title.source == library::Source::payload &&
-                          removed_ids_.count(title.id) == 0 && !prefs_.title_hidden(title.id) &&
-                          (!payload_favourites_only_ || favourite_of(title.id))
-                : hub_mode_ == kHubFavourites ? local_game && favourite_of(title.id)
-                : hub_mode_ == kHubMedia
-                    ? title.category == library::Category::media &&
-                          removed_ids_.count(title.id) == 0 && !prefs_.title_hidden(title.id)
-                : hub_mode_ == kHubHomebrew
-                    ? !title.is_rom() && title.source != library::Source::payload &&
-                          title.category != library::Category::media &&
-                          library::is_title_id(title.id) &&
-                          homebrew_ids.contains(folded(title.id)) &&
-                          removed_ids_.count(title.id) == 0 && !prefs_.title_hidden(title.id)
-                : hub_mode_ == kHubRecent ? local_game && played(title).sessions > 0
-                                          : false;
+            const bool in = hub_mode_ >= 0 && hub_mode_ < kHubSearch
+                                ? category == (hub_mode_ == kHub2ds ? 11 : hub_mode_)
+                            : hub_mode_ == kHubSearch ? local_game
+                            : hub_mode_ == kHubPayloads
+                                ? title.source == library::Source::payload &&
+                                      removed_ids_.count(title.id) == 0 &&
+                                      !prefs_.title_hidden(title.id) &&
+                                      (!payload_favourites_only_ || favourite_of(title.id))
+                            : hub_mode_ == kHubFavourites ? local_game && favourite_of(title.id)
+                            : hub_mode_ == kHubMedia ? title.category == library::Category::media &&
+                                                           removed_ids_.count(title.id) == 0 &&
+                                                           !prefs_.title_hidden(title.id)
+                            : hub_mode_ == kHubHomebrew
+                                ? !title.is_rom() && title.source != library::Source::payload &&
+                                      homebrew_ids.contains(folded(title.id)) &&
+                                      removed_ids_.count(title.id) == 0
+                            : hub_mode_ == kHubRecent ? local_game && played(title).sessions > 0
+                                                      : false;
             if (!in || (hub_storage_ != 0 && hub_storage_ != hub_storage_of(title)))
                 continue;
             auto name = folded(title.name);
@@ -2434,7 +2451,7 @@ class Library final : public app::Concept
     {
         if (payload_import_ || !managed_payload(title))
         {
-            show_note(false, "Only payloads in ORION's local folder can be updated here.");
+            show_note(false, "Only payloads in Limitless's local folder can be updated here.");
             feedback.play(audio::Cue::error);
             return;
         }
@@ -2607,6 +2624,19 @@ class Library final : public app::Concept
         const int count = static_cast<int>(platforms.size());
         if (count == 0)
             home_shortcuts_focused_ = true;
+        if (count > kPlatformPageSize &&
+            (input.is_pressed(Action::page_next) || input.is_pressed(Action::page_prev)))
+        {
+            const int pages = (count + kPlatformPageSize - 1) / kPlatformPageSize;
+            const int page = slot / kPlatformPageSize;
+            const int next =
+                (page + pages + (input.is_pressed(Action::page_next) ? 1 : -1)) % pages;
+            hub_platform_ =
+                platforms[std::min(next * kPlatformPageSize + slot % kPlatformPageSize, count - 1)];
+            home_shortcuts_focused_ = false;
+            feedback.play(audio::Cue::tab);
+            return;
+        }
         if (home_shortcuts_focused_)
         {
             if (vertical < 0 && count > 0)
@@ -2625,7 +2655,7 @@ class Library final : public app::Concept
                                 count - 1);
             else if (vertical < 0 && row > 0)
                 slot -= kPlatformColumns;
-            else if (vertical > 0 && (row + 1) * kPlatformColumns < count)
+            else if (vertical > 0 && row % 4 != 3 && (row + 1) * kPlatformColumns < count)
                 slot = std::min(slot + kPlatformColumns, count - 1);
             else if (vertical > 0)
                 home_shortcuts_focused_ = true;
@@ -2686,18 +2716,9 @@ class Library final : public app::Concept
                 open_settings(feedback, orion::SettingsPanel::Section::network);
                 break;
             case 5:
-                open_settings(feedback, orion::SettingsPanel::Section::storage);
-                break;
-            case 6:
-                open_hub(kHubFavourites, feedback);
-                break;
-            case 7:
-                open_hub(kHubMedia, feedback);
-                break;
-            case 8:
                 open_local_files(feedback);
                 break;
-            case 9:
+            case 6:
                 open_local_files(feedback, true);
                 break;
             }
@@ -3258,7 +3279,7 @@ class Library final : public app::Concept
             break;
         case 4:
             game_profile_message_ = game_profile_.export_config();
-            success = "Exported the saved profile to ORION's data folder.";
+            success = "Exported the saved profile to the Limitless data folder.";
             break;
         case 5:
             game_profile_message_ = game_profile_.backup();
@@ -3410,8 +3431,9 @@ class Library final : public app::Concept
         {
             const auto &option = game_profile_.settings()[rows[game_profile_row_]];
             ui::paragraph(list, fonts.regular,
-                          option.locked ? "This configuration entry cannot be edited safely."
-                                        : option.description,
+                          option.locked        ? "This configuration entry cannot be edited safely."
+                          : option.description ? option.description
+                                               : "",
                           630, 334.0f + std::min(visible, count) * 52.0f, 23, 1050, 27, muted, 2);
         }
         const Rect save{610, 806, 1110, 64};
@@ -3985,7 +4007,7 @@ class Library final : public app::Concept
             if (const auto *app = game_emulator(*title))
                 return app;
         if (system == "Microsoft - Xbox 360")
-            return context_.library.emulator.app("ps5x360");
+            return context_.library.emulator.app("trinity360");
         for (const auto &app : context_.library.emulator.apps)
             if (std::find(app.systems.begin(), app.systems.end(), system) != app.systems.end())
                 return &app;
@@ -4026,6 +4048,15 @@ class Library final : public app::Concept
     }
 
     // The animation finishes before the launch helper is sent.
+    void stop_hub_launch_video()
+    {
+        if (!std::exchange(hub_launch_video_, false))
+            return;
+        context_.background_video_once = false;
+        context_.background_video_path.clear();
+        background_video_check_ = 0.0f;
+    }
+
     void queue_hub_launch(const std::string &id, app::Feedback &feedback)
     {
         if (launch_pending_ > 0.0f || !hub_launch_id_.empty())
@@ -4037,13 +4068,34 @@ class Library final : public app::Concept
                              : title->system == "Sony - PlayStation Portable"
                                  ? "This PSP5 build has no standalone game handoff"
                              : title->system == "Microsoft - Xbox 360"
-                                 ? "Xbox 360 direct play requires PS5X360 and a compatible game"
+                                 ? "Install Trinity 360 (PPSA83600) to open this Xbox 360 game"
                                  : "Direct game launch unavailable");
             feedback.play(audio::Cue::error);
             return;
         }
         hub_launch_id_ = id;
         hub_launch_time_ = context_.settings.reduced_motion ? 0.15f : 0.8f;
+        if (!context_.settings.reduced_motion)
+        {
+            const auto &state = context_.library.state_dir;
+            const auto &themes = context_.library.themes_dir;
+            const auto slash = themes.rfind('/');
+            const std::string bundled =
+                slash == std::string::npos ? "" : themes.substr(0, slash) + "/boot.mp4";
+            for (const auto &path : {state.empty() ? "" : state + "/LIMITLESS-Boot.mp4",
+                                     state.empty() ? "" : state + "/boot.mp4", bundled})
+                if (!path.empty() && file_exists(path))
+                {
+                    hub_launch_video_ = true;
+                    hub_launch_time_ = 30.0f;
+                    context_.background_video_path = path;
+                    context_.background_video_once = true;
+                    context_.background_video_speed = 1.0f;
+                    context_.background_video_finished = false;
+                    context_.background_video_failed = false;
+                    break;
+                }
+        }
         feedback.play(audio::Cue::select);
     }
 
@@ -4051,6 +4103,13 @@ class Library final : public app::Concept
     {
         if (hub_launch_id_.empty())
             return;
+        if (hub_launch_video_ && context_.background_video_texture != 0)
+        {
+            const Rect screen{0, 0, gfx::kVirtualWidth, gfx::kVirtualHeight};
+            list.image(context_.background_video_texture, screen,
+                       fill_uv(context_.background_video_aspect), Color::rgb(0xffffff));
+            return;
+        }
         const Title *title = find_title(hub_launch_id_);
         const ui::Fonts &fonts = context_.fonts;
         const Color blue = Color::rgb(0x35baff);
@@ -4063,7 +4122,7 @@ class Library final : public app::Concept
         list.glow(ring, radius, 40, blue.with_alpha(0.48f));
         list.ring(960, 460, radius, 3, blue.with_alpha(0.25f));
         list.arc(960, 460, radius, 6, -1.5707963f, -1.5707963f + 6.2831853f * progress, blue);
-        ui::text(list, fonts.display, "ORION", 960, 480, 72, Color::rgb(0xf2f6ff),
+        ui::text(list, fonts.display, "LIMITLESS", 960, 480, 72, Color::rgb(0xf2f6ff),
                  gfx::Align::center, 7);
         const std::string name = fonts.semibold.font->fit(
             title != nullptr ? title->name : std::string("Game"), 32, 1500);
@@ -4220,11 +4279,22 @@ class Library final : public app::Concept
         const Color muted = Color::rgb(0xb5c8df);
         const Color cyan = theme_.accent;
         const auto platforms = visible_home_platforms();
-        for (int slot = 0; slot < static_cast<int>(platforms.size()); ++slot)
+        const auto focus = std::find(platforms.begin(), platforms.end(), hub_platform_);
+        const int page = static_cast<int>(focus - platforms.begin()) / kPlatformPageSize;
+        const int start = focus == platforms.end() ? 0 : page * kPlatformPageSize;
+        const int count = static_cast<int>(platforms.size());
+        if (count > kPlatformPageSize)
         {
-            const int i = platforms[slot];
-            const Rect card{38.0f + 206.0f * (slot % kPlatformColumns),
-                            574.0f + 81.0f * (slot / kPlatformColumns), 198, 74};
+            const auto indicator =
+                "L1 / R1    " + std::to_string(page + 1) + " / " +
+                std::to_string((count + kPlatformPageSize - 1) / kPlatformPageSize);
+            ui::text(list, fonts.semibold, indicator, 1882, 555, 23, muted, gfx::Align::right);
+        }
+        for (int slot = 0; slot < std::min(count - start, kPlatformPageSize); ++slot)
+        {
+            const int i = platforms[start + slot];
+            const Rect card{38.0f + 265.0f * (slot % kPlatformColumns),
+                            574.0f + 81.0f * (slot / kPlatformColumns), 256, 74};
             const HubTile &tile = kHubTiles[i];
             const bool focused =
                 hub_pane_ == HubPane::platforms && !home_shortcuts_focused_ && hub_platform_ == i;
@@ -4264,6 +4334,23 @@ class Library final : public app::Concept
             if (hardware)
                 draw_platform_image(list, *hardware, {card.x + 12, card.y + 27, card.w - 24, 44},
                                     Color::rgb(0xffffff));
+            else if (i != kHubUtor)
+            {
+                const std::string_view key(tile.logo);
+                const bool handheld = key == "gb" || key == "gbc" || key == "gba" || key == "ngp" ||
+                                      key == "gamegear";
+                const float x = card.x + 40, y = card.cy();
+                const Rect shell{x - (handheld ? 13.0f : 22.0f), y - 16, handheld ? 26.0f : 44.0f,
+                                 32};
+                list.bordered_rect(shell, 5, accent.with_alpha(0.3f), 2, accent);
+                if (handheld)
+                    list.rounded_rect({x - 8, y - 11, 16, 12}, 2, ink);
+                else
+                    list.line(x - 10, y - 7, x + 11, y - 7, 2, muted);
+                list.line(x - 8, y + 8, x - 2, y + 8, 2, ink);
+                list.line(x - 5, y + 5, x - 5, y + 11, 2, ink);
+                list.circle(x + 6, y + 8, 2, ink);
+            }
             const std::string count =
                 tile.integrated || hub_counts_[i] > 0 ? std::to_string(hub_counts_[i]) : "—";
             ui::text(list, fonts.semibold, count.c_str(), card.x + card.w - 12, card.y + 63, 16,
@@ -4820,7 +4907,7 @@ class Library final : public app::Concept
         const std::string heading = hub_mode_ == 2 ? "PlayStation 3 Games"
                                     : hub_mode_ < kHubSearch
                                         ? std::string(kHubTiles[hub_mode_].label) + " Games"
-                                    : hub_mode_ == kHubSearch     ? "Search all games"
+                                    : hub_mode_ == kHubSearch     ? "All Games"
                                     : hub_mode_ == kHubFavourites ? "Favourites"
                                     : payloads                    ? "Payloads"
                                     : homebrew                    ? "Homebrew"
@@ -4880,9 +4967,8 @@ class Library final : public app::Concept
             const auto icon = title->texture != 0 ? title->texture : title->sharp_texture;
             if (icon != 0)
             {
-                const float aspect = icon_aspect(*title, title->texture == 0);
                 list.rounded_rect(thumbnail, 7, Color::rgb(0x101f39));
-                list.image(icon, thumbnail, fill_uv(aspect, thumbnail.w / thumbnail.h), ink, 7);
+                list.image(icon, thumbnail, gfx::kFullUv, ink, 7);
             }
             else
             {
@@ -4985,8 +5071,7 @@ class Library final : public app::Concept
             }
             else if (!apps && !payloads && title->wide_texture && title->wide_height > 0)
             {
-                const auto aspect = static_cast<float>(title->wide_width) / title->wide_height;
-                list.image(title->wide_texture, art, fill_uv(aspect, art.w / art.h), ink, 12);
+                list.image(title->wide_texture, art, gfx::kFullUv, ink, 12);
                 list.rounded_rect({art.x, art.y + art.h - 38, art.w, 38}, 8,
                                   Color::rgb(0x030818, 0.82f));
                 ui::text(list, fonts.semibold,
@@ -5008,7 +5093,7 @@ class Library final : public app::Concept
             {
                 frame(cover);
                 if (artwork)
-                    list.image(artwork, cover, fill_uv(artwork_aspect, cover.w / cover.h), ink, 10);
+                    list.image(artwork, cover, gfx::kFullUv, ink, 10);
             }
             const float title_x = apps || payloads ? 771.0f : 1043.0f;
             const float text_width = 1866.0f - title_x;
@@ -5468,11 +5553,11 @@ class Library final : public app::Concept
         if (prefs_.autostart)
             std::remove(off.c_str());
         else
-            save::write_atomic(off, "ORION's autostart is off (Settings, System)\n");
+            save::write_atomic(off, "Limitless's autostart is off (Settings, System)\n");
         // The rest-mode watcher the same way: the file says "on".
         const std::string on = state + "/reopen-after-rest";
         if (prefs_.reopen_after_rest)
-            save::write_atomic(on, "ORION opens after rest mode (Settings, System)\n");
+            save::write_atomic(on, "Limitless opens after rest mode (Settings, System)\n");
         else
             std::remove(on.c_str());
     }
@@ -5574,7 +5659,7 @@ class Library final : public app::Concept
         {
             const orion::Release release = installer_.release();
             if (installer_.state() == orion::UpdateInstaller::State::unpacking)
-                add(trf("Checking and unpacking ORION {0}…", {release.version}));
+                add(trf("Checking and unpacking Limitless {0}…", {release.version}));
             else
             {
                 // The file as it grows, against the size GitHub lists.
@@ -5583,9 +5668,10 @@ class Library final : public app::Concept
                                              ? static_cast<std::size_t>(part.st_size)
                                              : 0;
                 add(release.zip_size > 0
-                        ? trf("Downloading ORION {0}  ·  {1} of {2}",
+                        ? trf("Downloading Limitless {0}  ·  {1} of {2}",
                               {release.version, megabytes(done), megabytes(release.zip_size)})
-                        : trf("Downloading ORION {0}  ·  {1}", {release.version, megabytes(done)}),
+                        : trf("Downloading Limitless {0}  ·  {1}",
+                              {release.version, megabytes(done)}),
                     release.zip_size > 0
                         ? static_cast<float>(done) / static_cast<float>(release.zip_size)
                         : -1.0f);
@@ -6502,6 +6588,7 @@ class Library final : public app::Concept
         sys::SmbEntry entry;
         orion::PackageId id;
         orion::PackageOpener local;
+        bool use_etahen = false;
     };
 
     enum LocalAction : int
@@ -6518,6 +6605,7 @@ class Library final : public app::Concept
         local_delete,
         local_confirm_delete,
         local_install,
+        local_install_etahen,
         local_extract,
         local_background,
         local_return,
@@ -6716,7 +6804,7 @@ class Library final : public app::Concept
             show_local_files(feedback);
             return;
         }
-        if (action == local_install && result->error.empty())
+        if ((action == local_install || action == local_install_etahen) && result->error.empty())
         {
             local_open_ = false;
             menu_.close(feedback);
@@ -6729,7 +6817,7 @@ class Library final : public app::Concept
             show_note(false, tr(result->error));
             feedback.play(audio::Cue::error);
         }
-        if (action == local_browse || action == local_install)
+        if (action == local_browse || action == local_install || action == local_install_etahen)
         {
             show_local_files(feedback);
             return;
@@ -6769,7 +6857,10 @@ class Library final : public app::Concept
         for (char &ch : extension)
             ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         if (extension == ".pkg" && !entry.directory)
+        {
             items.push_back(local_item(tr("Install package"), local_install));
+            items.push_back(local_item("Install with etaHEN", local_install_etahen));
+        }
         const auto name = folded(entry.name);
         if (!entry.directory &&
             (extension == ".zip" || extension == ".rar" || extension == ".tar" ||
@@ -6931,11 +7022,14 @@ class Library final : public app::Concept
                 feedback);
             return;
         case local_install:
+        case local_install_etahen:
             start_local_work(
-                local_install, tr("Reading package…"),
-                [root = local_root(local_target_), path = local_target_](LocalResult &result)
+                tag, tr("Reading package…"),
+                [root = local_root(local_target_), path = local_target_,
+                 use_etahen = tag == local_install_etahen](LocalResult &result)
                 {
                     auto &job = result.package;
+                    job.use_etahen = use_etahen;
                     job.path = path;
                     job.entry.path = path.substr(path.rfind('/') + 1);
                     if (orion::local_path(root, path))
@@ -6944,7 +7038,7 @@ class Library final : public app::Concept
                     {
                         auto file = job.local(nullptr);
                         std::string head(orion::kPackageHead, '\0');
-                        const auto bytes = file->read(0, head.data(), head.size());
+                        const auto bytes = file ? file->read(0, head.data(), head.size()) : -1;
                         if (bytes > 0)
                         {
                             head.resize(static_cast<std::size_t>(bytes));
@@ -7057,7 +7151,7 @@ class Library final : public app::Concept
         case orion::PackageState::unknown:
             break;
         }
-        return trf("Not a package ORION can read  ·  {0}", {size_text(entry.size)});
+        return trf("Not a package Limitless can read  ·  {0}", {size_text(entry.size)});
     }
 
     // A package for the installer: now when nothing else is going to it,
@@ -7073,7 +7167,7 @@ class Library final : public app::Concept
         };
         const std::string name = job.entry.path;
         if (job.id.kind == orion::PackageKind::none)
-            return refuse(trf("{0} is not a PS4 or PS5 package ORION can read", {name}));
+            return refuse(trf("{0} is not a PS4 or PS5 package Limitless can read", {name}));
         if (orion::package_state(job.id, installed_content_) == orion::PackageState::installed)
             return refuse(trf("{0} is already installed", {name}));
         if (package_busy(job))
@@ -7106,7 +7200,8 @@ class Library final : public app::Concept
         };
         const sys::SmbEntry &entry = job.entry;
         std::string elf;
-        if (!sys::on_console() || !save::read_file(kPkgInstallPath, &elf, 8u << 20) || elf.empty())
+        if (!sys::on_console() ||
+            (!job.use_etahen && (!save::read_file(kPkgInstallPath, &elf, 8u << 20) || elf.empty())))
             return refuse(tr("Packages are installed on the console"));
         auto source = job.local;
         if (!source)
@@ -7124,6 +7219,20 @@ class Library final : public app::Concept
         package_name_ = entry.path;
         package_asked_ = clock_;
         package_answered_ = false;
+        if (job.use_etahen)
+        {
+            package_etahen_ = std::make_shared<EtaHenPackage>();
+            std::thread(
+                [result = package_etahen_, url = package_server_.url()]
+                {
+                    result->error = orion::submit_etahen_package(url);
+                    result->done.store(true);
+                })
+                .detach();
+            show_note(true, "Sending " + package_name_ + " to etaHEN…");
+            feedback.play(audio::Cue::select);
+            return true;
+        }
         const std::string &state = context_.library.state_dir;
         std::remove((state + "/pkg-install-result.txt").c_str());
         std::string name = entry.path;
@@ -7248,6 +7357,23 @@ class Library final : public app::Concept
             feedback.play(ok ? audio::Cue::saved : audio::Cue::error);
             next_package(feedback);
         };
+        if (package_etahen_ && !package_answered_)
+        {
+            if (package_etahen_->done.load())
+            {
+                auto result = std::exchange(package_etahen_, {});
+                if (!result->error.empty())
+                    return finish(false, result->error);
+                package_answered_ = true;
+                show_note(true, package_name_ + " was accepted by etaHEN. Check Downloads.");
+            }
+            else if (clock_ - package_asked_ > 30.0f)
+            {
+                package_etahen_.reset();
+                return finish(false, "etaHEN did not answer in time.");
+            }
+            return;
+        }
         if (!package_answered_)
         {
             std::string text;
@@ -7351,6 +7477,7 @@ class Library final : public app::Concept
     {
         settings_.set_hub_navigation(hub_mode_ != -2 &&
                                      section != orion::SettingsPanel::Section::network);
+        settings_.set_theme(theme_, reduced_);
         std::vector<orion::TabEntry> platforms;
         for (const auto &tile : kHubTiles)
             platforms.push_back({std::string("hub:") + tile.logo, tile.label});
@@ -9473,7 +9600,7 @@ class Library final : public app::Concept
     }
 
     // A copy, so the picture stays when its drive is taken out; it must be
-    // a picture ORION can read, or the sky would vanish for nothing.
+    // a picture Limitless can read, or the sky would vanish for nothing.
     // The picture browser, for a background: over Settings' place, or over
     // the setup, which stays open under it.
     void pick_background(app::Feedback &feedback)
@@ -9961,7 +10088,7 @@ class Library final : public app::Concept
         if (kind == kItemRemoveRom && title->path.ends_with("/USRDIR/EBOOT.BIN") &&
             remove_folder_.empty())
         {
-            show_note(false, "ORION could not verify a dedicated folder for this game.");
+            show_note(false, "Limitless could not verify a dedicated folder for this game.");
             feedback.play(audio::Cue::error);
             return;
         }
@@ -9972,7 +10099,7 @@ class Library final : public app::Concept
             content.icon = ui::StatusKind::warning;
             content.title = trf("Remove {0} from the home screen?", {title->name});
             content.body =
-                trf("Its files stay where they are:\n{0}\nORION moves it to the Hidden tab.",
+                trf("Its files stay where they are:\n{0}\nLimitless moves it to the Hidden tab.",
                     {title->path});
             content.buttons = {{tr("Cancel")}, {tr("Remove"), ui::ButtonKind::primary, false}};
         }
@@ -10110,10 +10237,16 @@ class Library final : public app::Concept
             // A game's file: ORION erases it itself, then looks again.
             struct stat info = {};
             if (::lstat(title->path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) ||
-                std::remove(title->path.c_str()) != 0)
+                ::unlink(title->path.c_str()) != 0)
             {
-                show_note(false,
-                          trf("Could not delete {0} ({1})", {title->path, std::strerror(errno)}));
+                const int error = errno;
+                if (title->source == library::Source::payload &&
+                    (error == EPERM || error == EACCES || error == EROFS))
+                    show_note(false, "The console denied deletion on this drive. The payload file "
+                                     "is still there.");
+                else
+                    show_note(false, trf("Could not delete {0} ({1})",
+                                         {title->path, std::strerror(error)}));
                 feedback.play(audio::Cue::error);
                 return;
             }
@@ -10138,7 +10271,7 @@ class Library final : public app::Concept
         if (!sys::on_console())
             why = tr("not on a console");
         else if (self.empty() || self_path.empty())
-            why = tr("ORION does not know its own folder");
+            why = tr("Limitless could not identify its own folder");
         else
         {
             const std::string request = self + "\n@remove " +
@@ -10159,9 +10292,9 @@ class Library final : public app::Concept
         launch_ok_ = true;
         launch_message_ =
             remove_kind_ == kItemRemoveHome
-                ? trf("Removing {0}: ORION closes now and opens again when it is done",
+                ? trf("Removing {0}: Limitless closes now and opens again when it is done",
                       {title->name})
-                : trf("Deleting {0}: ORION closes now and opens again when it is done",
+                : trf("Deleting {0}: Limitless closes now and opens again when it is done",
                       {title->name});
         launch_shown_ = 6.0f;
         launch_exit_ = 1.6f; // a moment longer: there is more to read
@@ -10768,9 +10901,10 @@ class Library final : public app::Concept
             menu_.set_items(std::move(items));
             menu_.open(hub_mode_ == -2 ? grid_.cell_rect(grid_.focus()) : Rect{728, 876, 300, 64},
                        feedback);
-            show_note(true,
-                      trf("Which emulator for {0}? ORION remembers; Options, Play with… changes it",
-                          {title->name}));
+            show_note(
+                true,
+                trf("Which emulator for {0}? Limitless remembers; Options, Play with… changes it",
+                    {title->name}));
             return;
         }
         // The default, as it would be without a choice.
@@ -11304,7 +11438,7 @@ class Library final : public app::Concept
                         "\x7f"
                         "ELF") != 0)
         {
-            show_note(false, trf("{0} is not an ELF program ORION can read", {title.name}));
+            show_note(false, trf("{0} is not an ELF program Limitless can read", {title.name}));
             feedback.play(audio::Cue::error);
             return;
         }
@@ -11473,7 +11607,7 @@ class Library final : public app::Concept
         const std::string self = own_title_id();
         if ((prefs_.return_on_close || prefs_.launcher_lock) && !self.empty())
             request += "@return " + self + "\n@notify Close " + one_line(title->name) +
-                       " from the PS button menu to return to ORION\n";
+                       " from the PS button menu to return to Limitless\n";
         // How long it is played goes in ORION's own folder, which the helper
         // can write to (orion/playtime.hpp).
         const std::string &self_path = context_.library.self_path;
@@ -11532,7 +11666,7 @@ class Library final : public app::Concept
         if (launch_ok_)
         {
             log_launch(*title, "sent the helper to 127.0.0.1:" + std::to_string(kLoaderPort) +
-                                   "; closing ORION");
+                                   "; closing Limitless");
             launch_message_ = standalone_shelf
                                   ? "Opening " + app->name + ". Choose " + title->name + " there."
                                   : trf("Starting {0}…", {title->name});
@@ -11560,7 +11694,7 @@ class Library final : public app::Concept
         const std::string &dir = context_.library.state_dir;
         std::string elf;
         if (data_missing_)
-            return tr("ORION cannot reach /data (see ShadowMountPlus)");
+            return tr("Limitless cannot reach /data (see ShadowMountPlus)");
         if (dir.empty() || !save::write_atomic(dir + "/launch-request.txt", request).empty())
             return tr("could not write the launch request");
         if (!save::read_file(kLauncherPath, &elf, 4u << 20) || elf.empty())
@@ -11814,7 +11948,7 @@ class Library final : public app::Concept
         const int moved = orion::copy_tree(art_folder_was_, now);
         art_folder_was_ = now;
         if (moved > 0)
-            sys::log("[ORION] box art: %d pictures copied to %s", moved, now.c_str());
+            sys::log("[Limitless] box art: %d pictures copied to %s", moved, now.c_str());
         save_prefs();
         if (settings_.is_open())
             settings_.refresh(look_, prefs_);
@@ -11927,7 +12061,7 @@ class Library final : public app::Concept
         if (context_.version.empty() || !sys::on_console())
         {
             settings_.set_update_status(
-                trf("ORION {0}: checking works on the console only",
+                trf("Limitless {0}: checking works on the console only",
                     {context_.version.empty() ? tr("(no version)") : context_.version}));
             settings_.refresh(look_, prefs_);
             return;
@@ -11938,7 +12072,7 @@ class Library final : public app::Concept
             const int waited = static_cast<int>(clock_ - check_started_);
             if (waited < 20)
             {
-                settings_.set_update_status(trf("ORION {0}: still checking ({1} s)",
+                settings_.set_update_status(trf("Limitless {0}: still checking ({1} s)",
                                                 {context_.version, std::to_string(waited)}));
                 settings_.refresh(look_, prefs_);
                 return;
@@ -11956,7 +12090,7 @@ class Library final : public app::Concept
             return;
         check_started_ = clock_;
         manual_update_check_ = asked;
-        settings_.set_update_status(trf("ORION {0}: checking…", {context_.version}));
+        settings_.set_update_status(trf("Limitless {0}: checking…", {context_.version}));
         settings_.refresh(look_, prefs_);
     }
 
@@ -11974,7 +12108,7 @@ class Library final : public app::Concept
         switch (updates_->state())
         {
         case orion::UpdateCheck::State::available:
-            status = trf("ORION {0}. ORION {1} is out", {context_.version, latest.version});
+            status = trf("Limitless {0}. Limitless {1} is out", {context_.version, latest.version});
             if (!manual_update_check_ && failed_update().first == latest.version)
             {
                 status += trf(". It could not be installed ({0}): Check now tries again",
@@ -11989,16 +12123,17 @@ class Library final : public app::Concept
                 status += tr(": downloading it…");
             }
             else
-                show_note(true,
-                          trf("ORION {0} is out: Settings, About, Check now", {latest.version}));
+                show_note(true, trf("Limitless {0} is out: Settings, About, Check now",
+                                    {latest.version}));
             break;
         case orion::UpdateCheck::State::up_to_date:
-            status = trf("ORION {0} is the newest", {context_.version});
+            status = trf("Limitless {0} is the newest", {context_.version});
             if (manual_update_check_)
                 show_note(true, status);
             break;
         default:
-            status = trf("ORION {0}. Could not check: {1}", {context_.version, updates_->error()});
+            status =
+                trf("Limitless {0}. Could not check: {1}", {context_.version, updates_->error()});
             if (manual_update_check_)
                 show_note(false, trf("Could not check for updates: {0}", {updates_->error()}));
             break;
@@ -12027,10 +12162,10 @@ class Library final : public app::Concept
         // notification too, which shows over Settings and anything else.
         const std::string note =
             release.zip_size > 0
-                ? trf("Downloading ORION {0} ({1}). Keep ORION open; it asks before it "
+                ? trf("Downloading Limitless {0} ({1}). Keep Limitless open; it asks before it "
                       "installs.",
                       {release.version, megabytes(release.zip_size)})
-                : trf("Downloading ORION {0}. Keep ORION open; it asks before it installs.",
+                : trf("Downloading Limitless {0}. Keep Limitless open; it asks before it installs.",
                       {release.version});
         show_note(true, note);
         sys::notify(note);
@@ -12044,17 +12179,17 @@ class Library final : public app::Concept
         if (installer_.state() == orion::UpdateInstaller::State::ready)
         {
             settings_.set_update_ready(release.version);
-            settings_.set_update_status(trf("ORION {0}. ORION {1} is ready to install",
+            settings_.set_update_status(trf("Limitless {0}. Limitless {1} is ready to install",
                                             {context_.version, release.version}));
             settings_.refresh(look_, prefs_);
             update_waiting_ = true; // asked as soon as nothing else is open
-            sys::notify(trf("ORION {0} is ready to install", {release.version}));
+            sys::notify(trf("Limitless {0} is ready to install", {release.version}));
             return;
         }
-        settings_.set_update_status(trf("ORION {0}. The update could not be made ready: {1}",
+        settings_.set_update_status(trf("Limitless {0}. The update could not be made ready: {1}",
                                         {context_.version, installer_.error()}));
         settings_.refresh(look_, prefs_);
-        show_note(false, trf("ORION {0} could not be downloaded: {1}",
+        show_note(false, trf("Limitless {0} could not be downloaded: {1}",
                              {release.version, installer_.error()}));
     }
 
@@ -12065,8 +12200,8 @@ class Library final : public app::Concept
         const orion::Release release = installer_.release();
         ui::DialogContent content;
         content.icon = ui::StatusKind::info;
-        content.title = trf("ORION {0} is ready", {release.version});
-        content.body = trf("You have ORION {0}. ORION closes, updates itself and opens "
+        content.title = trf("Limitless {0} is ready", {release.version});
+        content.body = trf("You have Limitless {0}. Limitless closes, updates itself and opens "
                            "again;\nyour settings, favourites and box art stay.",
                            {context_.version});
         content.buttons = {{tr("Later")}, {tr("Update now"), ui::ButtonKind::primary, false}};
@@ -12136,9 +12271,9 @@ class Library final : public app::Concept
                 !old_path.empty() && save::read_file(old_path + "/play-log.txt", &log, 8u << 20))
                 save::write_atomic(self_path + "/play-log.txt", log);
             std::remove((state + "/move-pending.txt").c_str());
-            info_title_ = tr("This is the new ORION");
+            info_title_ = tr("This is the new Limitless");
             info_body_ = trf(
-                "Delete the old ORION ({0}) from the home screen: Options on its tile, "
+                "Delete the old Limitless ({0}) from the home screen: Options on its tile, "
                 "Delete.\n"
                 "Your settings, favourites, tabs, themes and box art are all here.\n"
                 "Autoboot: point your autoloader at {1}",
@@ -12149,10 +12284,10 @@ class Library final : public app::Concept
         {
             // This ORION installed the new one, and opened again because the
             // system had not listed it yet.
-            info_title_ = tr("The new ORION is installed");
+            info_title_ = tr("The new Limitless is installed");
             info_body_ = tr("It appears on the home screen in a moment, with its new icon.\n"
-                            "Close this ORION, delete its tile (Options on it, Delete),\n"
-                            "then open the new ORION. Everything comes along.");
+                            "Close this Limitless, delete its tile (Options on it, Delete),\n"
+                            "then open the new Limitless. Everything comes along.");
             return;
         }
         // Before the move: said once.
@@ -12162,8 +12297,8 @@ class Library final : public app::Concept
             save::write_atomic(state + "/new-title-id.txt", std::string(kNextTitleId) + "\n");
             info_title_ = tr("A heads-up about the next update");
             info_body_ =
-                trf("ORION's next update installs it as a new tile ({0}), with a slightly\n"
-                    "different icon. When it appears, delete the old ORION and open the new\n"
+                trf("Limitless's next update installs it as a new tile ({0}), with a slightly\n"
+                    "different icon. When it appears, delete the old Limitless and open the new\n"
                     "one: your settings, favourites, tabs, themes and box art come along.",
                     {kNextTitleId});
         }
@@ -12184,12 +12319,12 @@ class Library final : public app::Concept
         else if (installer_.state() != orion::UpdateInstaller::State::ready)
             why = tr("no update is ready");
         else if (self.empty() || self_path.empty())
-            why = tr("ORION does not know its own folder");
+            why = tr("Limitless could not identify its own folder");
         else
         {
             std::remove((self_path + "/update-result.txt").c_str());
             // The helper keeps the old files here; it may not make folders in
-            // ORION's data folder, so the folder is made for it, open to it.
+            // the Limitless data folder, so the folder is made for it, open to it.
             save::ensure_directory(update + "/previous");
             save::set_mode(update + "/previous", 0777, true);
             // What is staged says what it is: its own param.json. A release
@@ -12214,12 +12349,12 @@ class Library final : public app::Concept
         {
             show_note(false, why == tr("not on a console")
                                  ? tr("Updating works on the console only")
-                                 : trf("Could not update ORION: {0}", {why}));
+                                 : trf("Could not update Limitless: {0}", {why}));
             feedback.play(audio::Cue::error);
             return;
         }
         launch_ok_ = true;
-        launch_message_ = trf("Updating to ORION {0}: ORION opens again when done",
+        launch_message_ = trf("Updating to Limitless {0}: Limitless opens again when done",
                               {installer_.release().version});
         launch_shown_ = 6.0f;
         launch_exit_ = 1.6f;
@@ -12252,12 +12387,12 @@ class Library final : public app::Concept
                              : "helper: could not install " + version + ": " + why);
         if (ok)
         {
-            show_note(true, trf("ORION is updated to {0}", {version}));
+            show_note(true, trf("Limitless is updated to {0}", {version}));
             std::remove((update + "/failed.txt").c_str());
             tidy_update_folder();
             return;
         }
-        show_note(false, trf("ORION could not update to {0}: {1}", {version, why}));
+        show_note(false, trf("Limitless could not update to {0}: {1}", {version, why}));
         // Not fetched again by itself, or it would ask on every start: Check
         // now (Settings, About) tries again.
         save::write_atomic(update + "/failed.txt", version + "\t" + why + "\n");
@@ -12661,6 +12796,12 @@ class Library final : public app::Concept
     // with…), else the emulator that found it, RetroArch with the system's core.
     library::Player player_of(const Title &title) const
     {
+        if (title.system == "Microsoft - Xbox 360")
+        {
+            const auto *app = context_.library.emulator.app("trinity360");
+            return app ? library::Player{"trinity360", app->name, app, {}, title.path}
+                       : library::Player{};
+        }
         const std::string chosen = prefs_.game_player(title.id);
         if (!chosen.empty())
         {
@@ -12669,13 +12810,6 @@ class Library final : public app::Concept
                 if (player.key == chosen)
                     return player;
             }
-        }
-        if (title.system == "Microsoft - Xbox 360")
-        {
-            for (auto &candidate : library::players_for(context_.library.emulator, title))
-                if (candidate.key == "ps5x360")
-                    return std::move(candidate);
-            return {};
         }
         library::Player player;
         player.app = context_.library.emulator.app_of(title);
@@ -12740,8 +12874,8 @@ class Library final : public app::Concept
         file.id = id;
         file.name = name;
         file.author = "";
-        file.description = file.family.empty() ? tr("Made in ORION from a theme")
-                                               : trf("Made in ORION from {0}", {file.family});
+        file.description = file.family.empty() ? tr("Made in Limitless from a theme")
+                                               : trf("Made in Limitless from {0}", {file.family});
         std::string error;
         if (themes_.save_user_theme(std::move(file), &error))
         {
@@ -13017,6 +13151,7 @@ class Library final : public app::Concept
         if (!folder_measurement_ || !folder_measurement_->done.load())
             return;
         file_bytes_[folder_measurement_->path] = folder_measurement_->bytes;
+        sized_id_.clear();
         folder_measurement_.reset();
     }
 
@@ -13029,7 +13164,8 @@ class Library final : public app::Concept
     {
         if (title.system == "Sony - PlayStation 3")
         {
-            const auto folder = orion::ps3_game_directory(title.path);
+            const auto folder = title.content_folder.empty() ? orion::ps3_game_directory(title.path)
+                                                             : title.content_folder;
             if (!folder.empty())
             {
                 if (const auto at = file_bytes_.find(title.path); at != file_bytes_.end())
@@ -13676,7 +13812,7 @@ class Library final : public app::Concept
         list.ring(kMargin + 11.0f, 99.0f, 11.0f, 2.0f, theme_.accent.with_alpha(0.85f));
         list.circle(kMargin + 11.0f + std::cos(orbit) * 11.0f, 99.0f + std::sin(orbit) * 11.0f,
                     3.5f, Color::rgb(0xffffff));
-        ui::text(list, fonts.semibold, tr("ORION MEDIA CENTER").c_str(), kMargin + 36.0f, 105, 17,
+        ui::text(list, fonts.semibold, tr("Limitless").c_str(), kMargin + 36.0f, 105, 17,
                  theme_.accent, gfx::Align::left, 4.0f);
         ui::text(list, fonts.display, tr("Library").c_str(), kMargin, 172, 62, paint.page_text());
         // The count, then the sort picker (drawn with the components).
@@ -14648,7 +14784,8 @@ class Library final : public app::Concept
         const float cx = gfx::kVirtualWidth * 0.5f;
         const std::string key = active_key();
         std::string title = tr("No titles yet");
-        std::string first = tr("ORION shows what ShadowMountPlus can mount from /data/homebrew,");
+        std::string first =
+            tr("Limitless shows what ShadowMountPlus can mount from /data/homebrew,");
         std::string second = tr("/mnt/ext0/homebrew and USB drives.");
         if (!titles().empty() && !query_.empty())
         {
@@ -14753,7 +14890,7 @@ class Library final : public app::Concept
         const float progress =
             std::clamp((hold_back_ - kShowAfter) / (kHoldToExit - kShowAfter), 0.0f, 1.0f);
         const ui::Fonts &fonts = context_.fonts;
-        const std::string words = tr("Keep holding to close ORION");
+        const std::string words = tr("Keep holding to close Limitless");
         const char *label = words.c_str();
         const float width = fonts.semibold.font->measure(label, 22.0f) + 110.0f;
         const Rect r{gfx::kVirtualWidth - kMargin - width, 72.0f, width, 64.0f};
@@ -14887,8 +15024,9 @@ class Library final : public app::Concept
             : typing_ == Typing::art_name     ? tr("The name to look for on SteamGridDB")
             : typing_ == Typing::romm_url  ? tr("Its address with the port, like 192.168.1.20:8080")
             : typing_ == Typing::romm_code ? tr("The pairing code RomM shows")
-            : typing_ == Typing::romm_search  ? tr("A game's name, or part of it")
-            : typing_ == Typing::rename_label ? tr("The label's text; empty gives it ORION's back")
+            : typing_ == Typing::romm_search ? tr("A game's name, or part of it")
+            : typing_ == Typing::rename_label
+                ? tr("The label's text; empty gives it Limitless's back")
             : typing_ == Typing::share_address
                 ? tr("The share's address, like \\\\192.168.1.20\\games\\roms")
             : typing_ == Typing::share_user       ? tr("Its user name; empty signs in as a guest")
@@ -14926,6 +15064,7 @@ class Library final : public app::Concept
     bool payload_autoload_checked_ = false;
     bool payload_favourites_only_ = false;
     std::string hub_launch_id_;
+    bool hub_launch_video_ = false;
     float hub_launch_time_ = 0.0f;
     int hub_mode_ = -1; // home; -2 is the existing management library
     bool home_shortcuts_focused_ = false;
@@ -15218,6 +15357,12 @@ class Library final : public app::Concept
     std::string uninstall_id_;
     std::string uninstall_name_;
     float uninstall_asked_ = 0.0f;
+    struct EtaHenPackage
+    {
+        std::atomic<bool> done{false};
+        std::string error;
+    };
+    std::shared_ptr<EtaHenPackage> package_etahen_;
     bool package_answered_ = false;
     orion::Installed installed_content_;           // what the console has, for the browser
     PackageJob package_job_;                       // the one going to the installer now

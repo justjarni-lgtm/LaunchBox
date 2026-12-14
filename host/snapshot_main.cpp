@@ -611,7 +611,7 @@ int main(int argc, char **argv)
             hui::save::ensure_directory(data_root + "/Packages");
             hui::save::write_atomic(data_root + "/Packages/Example.pkg", "fixture");
             step(Direction::none, hui::action_bit(hui::Action::menu));
-            for (int row = 0; row < 8; ++row)
+            for (int row = 0; row < 5; ++row)
                 step(Direction::down);
             render("manage-games");
             step(Direction::none, cross);

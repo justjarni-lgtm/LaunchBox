@@ -1423,6 +1423,7 @@ int add_ps3_folder(Emulator &emulator, std::size_t app_index, const std::string 
         title.serial = title.id;
         title.system = ps3;
         title.path = folder + "/USRDIR/EBOOT.BIN";
+        title.content_folder = path;
         title.rom = seen_by(app, title.path);
         title.id = rom_id(title.rom);
         title.launcher = app.title_id;
@@ -2628,8 +2629,7 @@ std::vector<Player> players_for(const Emulator &emulator, const Title &game)
     const EmulatorApp *found_by = emulator.app_of(game);
     // Games discovered for these standalone ports keep their emulator association.
     if (found_by != nullptr &&
-        (found_by->key == "ps5sx3" || found_by->key == "psp5" ||
-         (found_by->key == "trinity360" && emulator.app("ps5x360") == nullptr)))
+        (found_by->key == "ps5sx3" || found_by->key == "psp5" || found_by->key == "trinity360"))
         return players;
     // The file as another emulator sees it: its own folder is /app0 to it.
     const auto file_for = [&](const EmulatorApp &app)
@@ -2703,8 +2703,8 @@ std::vector<Player> players_for(const Emulator &emulator, const Title &game)
 int scan_game_folder(Emulator &emulator, const GameFolder &folder, std::vector<Title> *roms)
 {
     const std::string key = folder.emulator.empty() ? "retroarch"
-                            : folder.emulator == "trinity360" && emulator.app("ps5x360") != nullptr
-                                ? "ps5x360"
+                            : folder.emulator == "ps5x360" && emulator.app("trinity360") != nullptr
+                                ? "trinity360"
                                 : folder.emulator;
     for (std::size_t i = 0; i < emulator.apps.size(); ++i)
     {

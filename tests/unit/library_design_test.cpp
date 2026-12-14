@@ -181,8 +181,7 @@ TEST_F(LibraryDesign, L2DeletesOnlyTheVerifiedExtractedGameFolder)
     library_.titles.push_back(rom);
     auto design = hui::concepts::make_library(context_);
     send(*design, idle(), 1.1f);
-    for (int i = 0; i < 7; ++i)
-        send(*design, nav(Direction::right));
+    send(*design, nav(Direction::down));
     send(*design, press(hui::Action::confirm));
     send(*design, press(hui::Action::jump_prev));
     ASSERT_TRUE(played(Cue::modal_open));

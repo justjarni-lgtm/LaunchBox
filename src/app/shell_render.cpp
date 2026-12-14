@@ -120,7 +120,8 @@ void Shell::upload_video_preview(gfx::Renderer &renderer, bool background)
         video.presented_end = frame.timestamp + frame.delay_ms / 1000.0f;
         aspect = static_cast<float>(frame.image.width) / frame.image.height;
     }
-    if (!background && (video.presented_end == 0.0f || video.restart))
+    if ((!background || context_.background_video_once) &&
+        (video.presented_end == 0.0f || video.restart))
         video.retired = std::exchange(video.texture, 0);
     texture = video.texture;
     if (!background)

@@ -70,7 +70,8 @@ installed emulators or RetroArch cores. **Manage Games** has direct entries
 for the local File Manager and a filtered local PKG browser.
 
 To use a startup video, put an H.264 MP4 at `/data/orion/splash.mp4`. It plays
-once at double speed. Press Cross or Circle to skip it. Select **Theme Options
+once at double speed. Press Cross or Circle to skip it. Put an H.264 clip at
+`/data/orion/boot.mp4` to play it once before opening a game or app through the hub. Select **Theme Options
 → Background picture** to choose a custom still or animated image.
 
 
@@ -85,12 +86,10 @@ catalog download to queue it once for the next app launch. Press L1 again to
 remove it from that queue. Replacing a queued file invalidates its saved
 checksum, so the replacement must be queued again.
 
-**Xbox 360** uses **PS5X360** (`PPSA50011`). Existing Trinity 360 ROM folder
-entries are scanned for PS5X360 when it is installed. Launch sends the game
-path through PS5X360's existing direct-launch interface. Press **Square** on
-a game with a readable Xbox 360 title ID to see the 34 per-game options.
-If the emulator's storage is unavailable, Limitless saves changes locally
-and tries to apply them when that storage becomes accessible.
+**Xbox 360** uses **Trinity 360** (`PPSA83600`). Existing Xbox 360 folders
+configured for PS5X360 are scanned with Trinity 360 when Trinity 360 is
+installed. Selecting a game opens Trinity 360's library until its direct
+launch interface can be verified.
 
 **EglantinePS5** per-game performance overrides use its own
 `config/eglantineps5.json`. Include the game's 16-digit title ID in square
@@ -468,7 +467,7 @@ went wrong. The PC can be named by its name or by its IP address.
 ### Managing local files and installing packages
 
 Open **Manage Games → File Manager** and select internal storage, extended
-storage, or a mounted USB drive. **Settings → Storage** also links to it. **Cross** opens a folder or the
+storage, or a mounted USB drive. **Cross** opens a folder or the
 selected file's actions. **Square** opens a folder's actions. Use **Select for
 copy** or **Select for move**, go to the destination, then choose **Paste here**
 or **Move here**. The file manager also supports creating folders, renaming
@@ -483,6 +482,10 @@ a single-file PS4 or PS5 `.pkg` and choose **Install package**. ORION
 streams it directly from its drive to the console's installer. Keep the drive
 connected and the existing ORION installer service available throughout the
 transfer. **L3 Activity** shows installation progress and queued packages.
+Choose **Install with etaHEN** to send the local PKG to etaHEN's Direct PKG
+Installer instead. Enable the service on port 9090 in etaHEN first. Limitless
+serves the selected package over loopback and reports whether etaHEN accepted it.
+
 
 ### Installing PS5 games from a network drive
 

@@ -115,7 +115,7 @@ std::string page(const Shown &now, std::string_view note, bool good, std::string
     std::string html =
         "<!doctype html><html><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-        "<title>ORION</title><style>"
+        "<title>Limitless</title><style>"
         "body{font-family:system-ui,sans-serif;background:#0b1020;color:#e8ecf6;margin:0;"
         "display:flex;min-height:100vh;align-items:flex-start;justify-content:center}"
         "main{width:min(30rem,calc(100% - 2rem));padding:2rem 0}"
@@ -133,14 +133,14 @@ std::string page(const Shown &now, std::string_view note, bool good, std::string
         "</style><noscript><style>section{display:block;margin-bottom:2rem}nav{display:none}"
         "</style></noscript></head><body data-tab=\"" +
         std::string(tab) +
-        "\"><main><h1>ORION Media Center</h1><nav><a href=\"#art\">Box art</a>"
+        "\"><main><h1>Limitless</h1><nav><a href=\"#art\">Box art</a>"
         "<a href=\"#romm\">RomM</a><a href=\"#smb\">Network drive</a><a href=\"#logs\">Logs</a>"
         "</nav>";
     if (!note.empty())
         html += std::string("<div class=\"note ") + (good ? "good" : "bad") + "\">" +
                 escaped(std::string(note)) + "</div>";
     html += std::string("<section id=\"art\"><h2>SteamGridDB key</h2><p>Free at steamgriddb.com: "
-                        "your profile, Preferences, API. ORION uses it for covers no other "
+                        "your profile, Preferences, API. Limitless uses it for covers no other "
                         "source has, and for Find other art.</p><p>Now: ") +
             (now.grid_key ? "a key is set." : "no key yet.") +
             "</p><form method=\"post\" action=\"/key\"><input name=\"steamgriddb\" "
@@ -165,7 +165,7 @@ std::string page(const Shown &now, std::string_view note, bool good, std::string
     html +=
         "<section id=\"smb\"><h2>Network drive</h2><p>A shared folder on a Windows PC or a "
         "NAS (SMB) with your games in folders named for their systems (gba, snes, psx...). "
-        "ORION lists them and copies one to the console the first time you play it, and "
+        "Limitless lists them and copies one to the console the first time you play it, and "
         "installs PS5 games from it (Settings, Network drives).</p><p>Now: " +
         (drives.empty() ? std::string("none.") : drives + ".") +
         "</p><form method=\"post\" action=\"/smb\"><input name=\"smb_address\" "
@@ -179,10 +179,10 @@ std::string page(const Shown &now, std::string_view note, bool good, std::string
         "Its user must have a password: Windows lets no one in over the network without "
         "one. A Microsoft account signs in with its email address and its password.</p>"
         "</section>"
-        "<section id=\"logs\"><h2>Logs</h2><p>Something not working? Download ORION's logs and "
+        "<section id=\"logs\"><h2>Logs</h2><p>Something not working? Download Limitless's logs and "
         "attach the file to your report on GitHub. They hold no keys or tokens; they do show "
         "your console's and your servers' local addresses.</p>"
-        "<p><a style=\"color:#9db4ff\" href=\"/logs\">Download ORION's logs</a></p></section>"
+        "<p><a style=\"color:#9db4ff\" href=\"/logs\">Download Limitless's logs</a></p></section>"
         "<script>function show(){var t=location.hash.slice(1)||document.body.dataset.tab;"
         "if(!document.getElementById(t))t='art';"
         "document.querySelectorAll('section').forEach(function(s){s.className=s.id==t?'on':''});"
@@ -343,7 +343,7 @@ std::string answer_key_request(std::string_view request, const std::string &stat
         if (shares != nullptr)
             *shares = true;
         return response("200 OK", page(shown(state_dir),
-                                       "It opened, and it is added. ORION is looking for its "
+                                       "It opened, and it is added. Limitless is looking for its "
                                        "games now: watch the console.",
                                        true, "smb"));
     }
@@ -378,7 +378,8 @@ std::string answer_key_request(std::string_view request, const std::string &stat
         return response(
             "200 OK",
             page(shown(state_dir),
-                 has_code ? "Saved. ORION is pairing now: watch the console." : "Saved.", true));
+                 has_code ? "Saved. Limitless is pairing now: watch the console." : "Saved.",
+                 true));
     }
     std::string key;
     if (!form_value(body, "steamgriddb", &key))
@@ -389,10 +390,10 @@ std::string answer_key_request(std::string_view request, const std::string &stat
                         page(shown(state_dir), "Could not save the key: " + failed, false));
     *saved = true;
     const Shown now = shown(state_dir);
-    return response("200 OK",
-                    page(now,
-                         now.grid_key ? "Saved. ORION uses it from now on." : "The key is removed.",
-                         true));
+    return response(
+        "200 OK",
+        page(now, now.grid_key ? "Saved. Limitless uses it from now on." : "The key is removed.",
+             true));
 }
 
 std::string local_address()

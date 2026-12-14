@@ -1,6 +1,5 @@
-// ORION Media Center - ORION's Settings: a full screen of sections, with a page for every tab.
-// Copyright (C) 2026 BlackBearReloaded
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Limitless Media Center - Limitless's Settings: a full screen of sections, with a page for every
+// tab. Copyright (C) 2026 BlackBearReloaded SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "orion/settings_panel.hpp"
 
@@ -385,6 +384,11 @@ void SettingsPanel::set_theme(const ui::Theme &theme, bool reduced_motion)
     if (denser.style == ui::SurfaceStyle::glass)
         denser.surface = gfx::mix(denser.page, denser.surface, 0.35f)
                              .with_alpha(std::max(0.82f, denser.surface.a));
+    if (hub_navigation_)
+    {
+        denser.surface = gfx::mix(gfx::Color::rgb(0x050812), denser.accent, 0.13f);
+        denser.page = gfx::Color::rgb(0x050812);
+    }
     sheet_.style.theme = form_.style.theme = nav_.style.theme = denser;
     sheet_.style.reduced_motion = form_.style.reduced_motion = nav_.style.reduced_motion =
         reduced_motion;
@@ -466,7 +470,6 @@ void SettingsPanel::build_nav()
         sections_ = {Section::library, Section::emulators};
     if (emulator_ != nullptr && !emulator_->systems.empty())
         sections_.push_back(Section::art);
-    sections_.push_back(Section::storage);
     sections_.push_back(Section::appearance);
     if (app_settings_ != nullptr)
         sections_.push_back(Section::sound);
@@ -703,7 +706,7 @@ void SettingsPanel::build_network()
         : console_share_.on && !console_address_.empty()
             ? trf("On a PC, type \\\\{0} in File Explorer's address bar", {console_address_})
             : tr("Its storage and USB drives as network drives on a PC: copy games and files "
-                 "both ways. It keeps going after ORION closes");
+                 "both ways. It keeps going after Limitless closes");
     ui::FormRow &user = form_.add_action(kConsoleShareUser, tr("User name"));
     user.chevron = true;
     user.text = console_share_.user;
@@ -777,14 +780,14 @@ void SettingsPanel::build_library(const LibraryPrefs &prefs)
     form_.add_toggle(kCasePictures, tr("Case pictures"), prefs.case_pictures).description =
         tr("Cases view puts each cover in a picture of its console's case; off draws a plain one");
     form_.add_toggle(kReopen, tr("Reopen on last tab"), prefs.reopen_last_tab).description =
-        tr("ORION starts on the tab you left it on");
+        tr("Limitless starts on the tab you left it on");
     form_.add_toggle(kContinueRow, tr("Continue playing"), prefs.continue_row).description =
         tr("A row of what you played last over the All tab's covers");
     form_.add_toggle(kLeaveShelf, tr("Moved titles leave shelf"), prefs.moved_leave_shelf)
         .description = tr("A title moved to your own tab leaves Games, Homebrew or Media");
 }
 
-// What is about the console and ORION as an app, not the library: its
+// What is about the console and Limitless as an app, not the library: its
 // language, when it opens by itself, what it sends.
 void SettingsPanel::build_system(const LibraryPrefs &prefs)
 {
@@ -804,19 +807,22 @@ void SettingsPanel::build_system(const LibraryPrefs &prefs)
             tr("Automatic follows the console's language");
     }
     form_.add_toggle(kLauncherLock, "Launcher Lock Mode", prefs.launcher_lock).description =
-        "Keeps ORION open and returns after supported games. Hold L1 + R1 and confirm to unlock.";
-    form_.add_toggle(kReturn, tr("Return to ORION after a game"), prefs.return_on_close)
-        .description = tr("Close a game from the PS button menu and ORION opens again");
+        "Keeps Limitless open and returns after supported games. Hold L1 + R1 and confirm to "
+        "unlock.";
+    form_.add_toggle(kReturn, tr("Return to Limitless after a game"), prefs.return_on_close)
+        .description = tr("Close a game from the PS button menu and Limitless opens again");
     form_
         .add_toggle(kRetroArchShortcuts, tr("RetroArch controller shortcuts"),
                     prefs.retroarch_shortcuts)
         .description = tr("L3 + R3 opens the menu. L1 + R1 + Start + Select quits.");
-    form_.add_toggle(kReopenAfterRest, tr("Open ORION after rest mode"), prefs.reopen_after_rest)
-        .description = tr("When the console wakes on the home screen, ORION opens; a game left "
+    form_
+        .add_toggle(kReopenAfterRest, tr("Open Limitless after rest mode"), prefs.reopen_after_rest)
+        .description = tr("When the console wakes on the home screen, Limitless opens; a game left "
                           "running stays in front");
-    form_.add_toggle(kAutostart, tr("Autoboot ORION after the jailbreak"), prefs.autostart)
-        .description = tr("ORION opens on its own after each jailbreak, once the payload below is "
-                          "in your autoloader");
+    form_.add_toggle(kAutostart, tr("Autoboot Limitless after the jailbreak"), prefs.autostart)
+        .description =
+        tr("Limitless opens on its own after each jailbreak, once the payload below is "
+           "in your autoloader");
     const std::size_t slash = payload_.rfind('/');
     form_.add_value(kPayloadInfo, tr("Autoboot payload"), payload_.substr(slash + 1));
     form_.add_value(kPayloadFolder, tr("In the folder"), payload_.substr(0, slash));
@@ -827,7 +833,7 @@ void SettingsPanel::build_system(const LibraryPrefs &prefs)
 
 void SettingsPanel::build_about(const LibraryPrefs &prefs)
 {
-    form_.add_header(tr("ORION Media Center"));
+    form_.add_header(tr("Limitless Media Center"));
     form_.add_value(kAboutVersion, tr("Version"), version_.empty() ? tr("Unknown") : version_);
     ui::FormRow &news = form_.add_action(kWhatsNew, tr("What's new"));
     news.chevron = true;
@@ -840,14 +846,15 @@ void SettingsPanel::build_about(const LibraryPrefs &prefs)
                "PC, and attach the file to your report");
     form_.add_header(tr("Updates"));
     if (!update_ready_.empty())
-        form_.add_action(kInstallUpdate, trf("Install ORION {0}", {update_ready_})).description =
-            tr("ORION closes, updates itself and opens again");
+        form_.add_action(kInstallUpdate, trf("Install Limitless {0}", {update_ready_}))
+            .description = tr("Limitless closes, updates itself and opens again");
     form_.add_action(kUpdateNow, tr("Check now")).description = update_status_;
     form_.add_toggle(kCheckUpdates, tr("Check for updates"), prefs.check_updates).description =
-        tr("Each time ORION opens, it asks GitHub whether a newer ORION is out");
+        tr("Each time Limitless opens, it asks GitHub whether a newer Limitless is out");
     form_.add_toggle(kAutoUpdate, tr("Download updates by themselves"), prefs.auto_update)
-        .description = tr("A newer ORION is made ready in the background; ORION asks before it "
-                          "installs it");
+        .description =
+        tr("A newer Limitless is made ready in the background; Limitless asks before it "
+           "installs it");
     form_.add_value(kAboutLog, tr("Update log"), "/data/orion/update/log.txt");
 }
 
@@ -943,7 +950,7 @@ void SettingsPanel::build_tab_page(const LibraryPrefs &prefs)
                     view.empty() ? 0 : view_index(view) + 1)
         .description = tr("Grid, Cases or List on this tab");
     // Default label: what its titles wear unless given one of their own,
-    // ORION's labels and the player's alike.
+    // Limitless's labels and the player's alike.
     {
         std::vector<std::string> choices = {tr("Each its own")};
         tab_label_ids_ = {""};
@@ -1087,7 +1094,7 @@ void SettingsPanel::build_labels(const LibraryPrefs &prefs)
         ui::FormRow &row = form_.add_action(row_id, entry != nullptr ? entry->name : look.text);
         row.chevron = true;
         row.own_control = true;
-        row.description = entry != nullptr ? tr("ORION's label: its text and colours")
+        row.description = entry != nullptr ? tr("Limitless's label: its text and colours")
                                            : tr("Your label: its text and colours");
         pills_.emplace_back(row_id, look);
     }
@@ -1108,9 +1115,9 @@ void SettingsPanel::build_label_page(const LibraryPrefs &prefs)
     ui::FormRow &text = form_.add_action(kLabelText, tr("Text"));
     text.chevron = true;
     text.text = look.text;
-    text.description =
-        custom ? tr("What the label says") : tr("What the label says; empty gives it ORION's back");
-    // A colour row: the palette, ORION's own first for a built-in label, and
+    text.description = custom ? tr("What the label says")
+                              : tr("What the label says; empty gives it Limitless's back");
+    // A colour row: the palette, Limitless's own first for a built-in label, and
     // "Custom" for a colour set by hand in library.json.
     const std::span<const Swatch> colours = label_colours();
     const auto add_colour =
@@ -1118,7 +1125,7 @@ void SettingsPanel::build_label_page(const LibraryPrefs &prefs)
     {
         std::vector<std::string> names;
         if (!custom)
-            names.push_back(tr("ORION's"));
+            names.push_back(tr("Limitless's"));
         int index = -1;
         for (std::size_t i = 0; i < colours.size(); ++i)
         {
@@ -1143,10 +1150,10 @@ void SettingsPanel::build_label_page(const LibraryPrefs &prefs)
     {
         ui::FormRow &remove = form_.add_action(kLabelDelete, tr("Delete label"));
         remove.danger = true;
-        remove.description = tr("Games wearing it go back to ORION's label");
+        remove.description = tr("Games wearing it go back to Limitless's label");
     }
     else if (own != nullptr)
-        form_.add_action(kLabelReset, tr("Back to ORION's")).description =
+        form_.add_action(kLabelReset, tr("Back to Limitless's")).description =
             tr("Its own text and colours again");
 }
 
@@ -1165,7 +1172,7 @@ SettingsPanel::Change SettingsPanel::edit_label_page(int id, LibraryPrefs *prefs
     case kLabelFill:
     case kLabelInk:
     {
-        // ORION's own is the first choice of a built-in label's; "Custom"
+        // Limitless's own is the first choice of a built-in label's; "Custom"
         // (past the palette) leaves the colour as it was.
         const std::span<const Swatch> colours = label_colours();
         const int index = form_.choice_index(id) - (custom ? 0 : 1);
@@ -1221,7 +1228,8 @@ void SettingsPanel::build_emulators(const LibraryPrefs &prefs)
             if (app.key == known.key)
                 plays = tr(known.plays);
         }
-        row.description = app.starts_games ? trf("{0}. ORION starts its games", {plays}) : plays;
+        row.description =
+            app.starts_games ? trf("{0}. Limitless starts its games", {plays}) : plays;
     }
     int missing = 0;
     for (const library::KnownEmulator &known : library::known_emulators())
@@ -1238,45 +1246,13 @@ void SettingsPanel::build_emulators(const LibraryPrefs &prefs)
     form_.add_toggle(kEveryVersion, tr("Every version of a game"), prefs.every_version)
         .description = tr("Bad dumps, hacks, translations and other regions as covers of their "
                           "own; off shows the best one");
-    if (emulator_ == nullptr || emulator_->systems.empty())
-        return;
-    form_.add_header(tr("Systems"));
-    for (std::size_t i = 0; i < emulator_->systems.size(); ++i)
-    {
-        const library::System &system = emulator_->systems[i];
-        const std::string games = i18n::plural(system.games, "{0} game", "{0} games");
-        form_
-            .add_toggle(kSystemRow + static_cast<int>(i), system.short_name + "  (" + games + ")",
-                        prefs.system_enabled(system.name))
-            .description = trf("{0}: on shows its tab", {system.name});
-        if (system.cores.size() < 2)
-            continue;
-        std::vector<std::string> names;
-        int chosen = 0;
-        for (std::size_t c = 0; c < system.cores.size(); ++c)
-        {
-            std::string name = system.cores[c];
-            for (const library::Core &core : emulator_->cores)
-            {
-                if (core.file == system.cores[c])
-                    name = core.name;
-            }
-            names.push_back(std::move(name));
-            if (system.cores[c] == prefs.system_core(system.name))
-                chosen = static_cast<int>(c);
-        }
-        form_
-            .add_choice(kCoreRow + static_cast<int>(i), trf("{0} core", {system.short_name}),
-                        std::move(names), chosen)
-            .description = trf("The RetroArch core {0} games start with", {system.short_name});
-    }
 }
 
 void SettingsPanel::build_art(const LibraryPrefs &prefs)
 {
     form_.add_header(tr("Box art"));
     form_.add_toggle(kArtAuto, tr("Find box art by itself"), prefs.auto_art).description =
-        tr("When ORION starts, new games get covers from the internet");
+        tr("When Limitless starts, new games get covers from the internet");
     form_.add_action(kArtNow, tr("Find box art now")).description = art_status_;
     if (!key_page_.empty())
         form_.add_value(kArtKeyPage, tr("Enter the key on a phone or PC"), key_page_).description =
@@ -1348,9 +1324,10 @@ void SettingsPanel::build_emulator_page(const library::EmulatorApp &app, const L
         form_.add_value(kOwnFolderRow + static_cast<int>(i), app.folders[i], tr("Built in"))
             .description =
             app.key == "retroarch"
-                ? tr("RetroArch's content, or a folder its playlists list games from: ORION lists "
+                ? tr("RetroArch's content, or a folder its playlists list games from: Limitless "
+                     "lists "
                      "them too")
-                : trf("Where {0} looks by itself; ORION looks there too", {app.name});
+                : trf("Where {0} looks by itself; Limitless looks there too", {app.name});
 }
 
 void SettingsPanel::browse(std::string path, const Look &look, const LibraryPrefs &prefs)
@@ -1452,7 +1429,7 @@ void SettingsPanel::build_sound(const LibraryPrefs &prefs)
     form_
         .add_choice(kMusicVolume, tr("Music"), levels,
                     std::clamp(app_settings_->music_volume, 0, 10))
-        .description = tr("The songs behind ORION; Off stops them");
+        .description = tr("The songs behind Limitless; Off stops them");
     form_
         .add_choice(kSfxVolume, tr("Sound effects"), levels,
                     std::clamp(app_settings_->sfx_volume, 0, 10))
@@ -1474,7 +1451,7 @@ void SettingsPanel::build_sound(const LibraryPrefs &prefs)
         .description = tr("How loud a focused game's own music plays, apart from the Music "
                           "volume");
     form_.add_action(kNextSong, tr("Next song")).description =
-        tr("Your own songs join when ORION starts: .ogg files, 48 kHz, in the folder below");
+        tr("Your own songs join when Limitless starts: .ogg files, 48 kHz, in the folder below");
     form_.add_value(kMusicFolder, tr("Your music"), "/data/orion/music");
 }
 
@@ -1543,7 +1520,7 @@ void SettingsPanel::build_folder_page(const LibraryPrefs &prefs)
         tr("Auto reads gba, nds, ps2... from the folder's name, or from the folders inside it");
     ui::FormRow &remove = form_.add_action(kFolderRemove, tr("Remove this folder"));
     remove.danger = true;
-    remove.description = tr("ORION stops listing its games; nothing on the drive is touched");
+    remove.description = tr("Limitless stops listing its games; nothing on the drive is touched");
 }
 
 SettingsPanel::Change SettingsPanel::edit_folder_page(int id, LibraryPrefs *prefs)
@@ -1594,7 +1571,7 @@ void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs
             base = static_cast<int>(i);
     }
     if (style_names.empty())
-        style_names.emplace_back("ORION");
+        style_names.emplace_back("Limitless");
     // The tab behind Settings can wear a theme of its own: chosen here, where
     // the preview shows it, as well as on its page under Tabs.
     if (const TabEntry *tab = tab_entry(current_tab_))
@@ -1686,8 +1663,8 @@ void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs
     save.description =
         tr("Keeps this look as a theme file in /data/orion/themes, to reuse or share");
     save.chevron = true;
-    form_.add_action(kRestore, tr("Restore the ORION look")).description =
-        tr("Back to the galaxy glass ORION starts with, without your picture");
+    form_.add_action(kRestore, tr("Restore the Limitless look")).description =
+        tr("Back to the galaxy glass Limitless starts with, without your picture");
 }
 
 void SettingsPanel::set_art_status(std::string status)
@@ -2495,7 +2472,7 @@ void SettingsPanel::draw_key_code(ui::Canvas &canvas) const
     const ui::Theme &theme = form_.style.theme;
     ui::Painter paint(canvas.list, canvas.fonts, theme, canvas.glass);
     const float left = card.x + card.w + 36.0f;
-    const std::string heading = logs      ? tr("Scan to download ORION's logs")
+    const std::string heading = logs      ? tr("Scan to download Limitless's logs")
                                 : art     ? tr("Scan to enter your SteamGridDB key")
                                 : network ? tr("Scan to add a network drive")
                                           : tr("Scan to enter RomM's address and pairing code");

@@ -1163,9 +1163,13 @@ TEST(Emulators, DiscoversPs3AndTrinityWithoutAddingUnverifiedPlayers)
         { return title.launcher == "PPSA83600" && title.path.ends_with("/Orbital/Orbital.iso"); }));
     for (const auto &game : games)
         EXPECT_TRUE(library::players_for(emulator, game).empty());
-    EXPECT_TRUE(
-        std::any_of(games.begin(), games.end(), [](const library::Title &title)
-                    { return title.serial == "BLUS12345" && title.icon.ends_with("/ICON0.PNG"); }));
+    EXPECT_TRUE(std::any_of(games.begin(), games.end(),
+                            [&](const library::Title &title)
+                            {
+                                return title.serial == "BLUS12345" &&
+                                       title.icon.ends_with("/ICON0.PNG") &&
+                                       title.content_folder == (root / "ps3/Harbor").string();
+                            }));
     fs::remove_all(root);
 }
 

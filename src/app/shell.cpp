@@ -465,8 +465,8 @@ void Shell::update(const InputFrame &input, float dt)
     const bool mp4 = context_.gameplay_preview_path.ends_with(".mp4") ||
                      context_.gameplay_preview_path.ends_with(".MP4");
     update_video_preview(mp4 ? context_.gameplay_preview_path : std::string(), dt, seek);
-    update_video_preview(context_.background_video_path,
-                         dt * (context_.background_video_once ? 2.0f : 1.0f), 0.0f, true);
+    update_video_preview(context_.background_video_path, dt * context_.background_video_speed, 0.0f,
+                         true);
     if (mp4)
         load_picture(gameplay_preview_, {}, 0, 640, true, true);
     else
@@ -641,7 +641,7 @@ void Shell::draw_chrome()
                        false, layout);
         if (!version_.empty())
         {
-            std::snprintf(text, sizeof(text), "ORION Media Center %s", version_.c_str());
+            std::snprintf(text, sizeof(text), "Limitless %s", version_.c_str());
             ui::text(chrome_, fonts_.regular, text, left, 952, 18, white.with_alpha(0.4f));
         }
         chrome_.pop_opacity();

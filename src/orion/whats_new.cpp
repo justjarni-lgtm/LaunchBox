@@ -134,7 +134,7 @@ void WhatsNew::set_theme(const ui::Theme &theme, bool reduced_motion)
 
 void WhatsNew::open(const WhatsNewNotes &notes, ui::Feedback &feedback)
 {
-    sheet_.set_title(i18n::trf("What's new in ORION {0}", {notes.version}));
+    sheet_.set_title(i18n::trf("What's new in Limitless {0}", {notes.version}));
     rows_.set_items(notes.items);
     rows_.set_active(true);
     rows_.set_bounds(notes_rect(sheet_.content_rect()));

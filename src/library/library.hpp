@@ -56,8 +56,9 @@ struct Title
     // Homebrew is what declares no DRM ("applicationDrmType": "free");
     // retail titles say "standard" or "upgradable", and images are dumps.
     bool homebrew = false;
-    std::string path; // the folder or image file it was found at
-    std::string icon; // a PNG to show for it; empty when there is none
+    std::string path;           // the folder or image file it was found at
+    std::string content_folder; // root of an extracted game when its launch path is an executable
+    std::string icon;           // a PNG to show for it; empty when there is none
     // The picture it came with while one of the player's shows instead
     // (apply_custom_art); else empty.
     std::string own_icon;

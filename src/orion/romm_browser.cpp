@@ -343,14 +343,14 @@ void RommBrowser::draw_content(ui::Canvas &canvas, const gfx::Rect &area, float)
     paint.body(line, area.x, area.y + kFilterTop + 20.0f, 22.0f, theme.text_muted);
     tabs_.draw(canvas);
     if (view_.empty())
-        paint.body(systems_.empty() ? tr("Refresh RomM's game list in Settings, RomM first")
-                   : !query_.empty()
-                       ? tr("No game here has that in its name: Options searches again")
-                   : saves && !saves_read_
-                       ? tr("ORION has not read your saves from RomM yet: Settings, RomM shows why")
-                   : saves ? tr("No saves on RomM for these games yet")
-                           : tr("No games here with this filter: Triangle changes it"),
-                   area.x, area.y + kListTop + 60.0f, 24.0f, theme.text_muted);
+        paint.body(
+            systems_.empty()  ? tr("Refresh RomM's game list in Settings, RomM first")
+            : !query_.empty() ? tr("No game here has that in its name: Options searches again")
+            : saves && !saves_read_
+                ? tr("Limitless has not read your saves from RomM yet: Settings, RomM shows why")
+            : saves ? tr("No saves on RomM for these games yet")
+                    : tr("No games here with this filter: Triangle changes it"),
+            area.x, area.y + kListTop + 60.0f, 24.0f, theme.text_muted);
     else
         list_.draw(canvas);
     const std::string hints =

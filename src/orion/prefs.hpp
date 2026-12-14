@@ -417,7 +417,8 @@ bool valid_art_dir(std::string_view path);
 // The places box art can live, as Settings and the setup offer them: ORION's
 // folder (art_dir empty), a USB drive, the extended storage.
 constexpr int kArtPlaceCount = 3;
-constexpr const char *kArtPlaceNames[] = {i18n::marked("ORION's folder"), i18n::marked("USB drive"),
+constexpr const char *kArtPlaceNames[] = {i18n::marked("Limitless's folder"),
+                                          i18n::marked("USB drive"),
                                           i18n::marked("Extended storage")};
 constexpr const char *kArtPlacePaths[] = {"", "/mnt/usb0/ORION/art", "/mnt/ext0/ORION/art"};
 // Which of them art_dir is, or kArtPlaceCount for a folder of the player's.

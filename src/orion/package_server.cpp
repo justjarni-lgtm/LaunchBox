@@ -4,6 +4,8 @@
 
 #include "orion/package_server.hpp"
 
+#include "library/json.hpp"
+
 #include <algorithm>
 #include <arpa/inet.h>
 #include <cctype>
@@ -151,6 +153,55 @@ std::string http_date(std::time_t when)
 constexpr std::time_t kFixedModified = 1735689600; // 2025-01-01
 
 } // namespace
+
+std::string submit_etahen_package(const std::string &url)
+{
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+        return "Could not open the etaHEN installer connection.";
+
+    sockaddr_in address = {};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(9090);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const auto submit = [&]() -> std::string
+    {
+        if (::connect(fd, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) != 0)
+            return "etaHEN's Direct PKG Installer is unavailable on port 9090.";
+        const std::string request = "{\"url\":" + json::quote(url) + "}";
+        if (!send_all(fd, request.data(), request.size()))
+            return "Could not send the package to etaHEN.";
+
+        std::string response;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (response.size() < 4096)
+        {
+            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                       deadline - std::chrono::steady_clock::now())
+                                       .count();
+            pollfd readable{fd, POLLIN, 0};
+            if (remaining <= 0 || ::poll(&readable, 1, static_cast<int>(remaining)) <= 0)
+                return "etaHEN did not answer.";
+            char buffer[256];
+            const auto size = ::recv(fd, buffer, sizeof(buffer), 0);
+            if (size <= 0)
+                break;
+            response.append(buffer, static_cast<std::size_t>(size));
+            json::Value result;
+            if (json::parse(response, &result) && result.is_object())
+            {
+                if (result["res"].string_or("") == "0" || result["res"].number_or(-1) == 0)
+                    return {};
+                return "etaHEN refused the package.";
+            }
+        }
+        return "etaHEN returned an invalid installer response.";
+    };
+
+    auto result = submit();
+    ::close(fd);
+    return result;
+}
 
 std::string request_path(const std::string &line)
 {

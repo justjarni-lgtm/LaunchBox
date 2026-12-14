@@ -32,6 +32,9 @@ using PackageOpener = std::function<std::unique_ptr<PackageSource>(std::string *
 // use positional reads, so an open file's name can change without switching data.
 PackageOpener local_package(const std::string &path, std::uint64_t *size);
 
+// Submit the local package server URL to etaHEN's optional Direct PKG Installer.
+std::string submit_etahen_package(const std::string &url);
+
 // The console's installer reads a package from a URL, in ranges, on more
 // than one connection at once. This answers GET and HEAD for one file at
 // http://127.0.0.1:<port>/<token>/package.pkg, with Range, on 127.0.0.1
