@@ -867,7 +867,7 @@ LibraryPrefs load_prefs(const std::string &state_dir)
         // Host libraries can live outside the console's storage mounts.
         if (!valid_path && folder.path.starts_with('/') && valid_art_dir("/data" + folder.path))
         {
-            struct stat info{};
+            struct stat info = {};
             valid_path = ::stat(folder.path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
         }
 #endif
