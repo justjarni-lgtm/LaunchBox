@@ -610,9 +610,10 @@ int main(int argc, char **argv)
             hui::save::ensure_directory(data_root + "/Games");
             hui::save::ensure_directory(data_root + "/Packages");
             hui::save::write_atomic(data_root + "/Packages/Example.pkg", "fixture");
-            step(Direction::none, hui::action_bit(hui::Action::r3));
-            step(Direction::down);
-            step(Direction::right);
+            step(Direction::none, hui::action_bit(hui::Action::menu));
+            for (int row = 0; row < 8; ++row)
+                step(Direction::down);
+            render("manage-games");
             step(Direction::none, cross);
             render("file-manager-drives");
             step(Direction::none, cross, 45);
@@ -639,14 +640,14 @@ int main(int argc, char **argv)
             step(Direction::none, 0, 20);
             render("game-focus-settled");
             step(Direction::none, back);
-            step(Direction::down);
-            step(Direction::down);
+            for (int row = 0; row < 4; ++row)
+                step(Direction::down);
             step(Direction::right);
             step(Direction::none, cross);
             render("media-shortcut");
             step(Direction::none, back);
-            step(Direction::down);
-            step(Direction::down);
+            for (int row = 0; row < 4; ++row)
+                step(Direction::down);
             step(Direction::right);
             step(Direction::right);
             step(Direction::none, cross);
@@ -663,14 +664,16 @@ int main(int argc, char **argv)
         }
         if (payload_page)
         {
-            step(Direction::down);
-            step(Direction::down);
+            for (int row = 0; row < 4; ++row)
+                step(Direction::down);
             step(Direction::right);
             step(Direction::right);
             step(Direction::none, cross);
             step(Direction::none, hui::action_bit(hui::Action::jump_next));
             render("payload-favourites");
-            step(Direction::none, hui::action_bit(hui::Action::north));
+            step(Direction::right);
+            for (int i = 0; i < 10; ++i)
+                step(Direction::down);
             render("payload-downloads");
             return ok ? 0 : 1;
         }

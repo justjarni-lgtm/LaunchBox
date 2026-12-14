@@ -439,7 +439,7 @@ TEST(OrionPsp5, SavesOnlyTheSelectedDiscsVerifiedSettings)
     EXPECT_FALSE(profile.open_psp5(root, "../escape", root));
 }
 
-TEST(OrionEglantine, SavesOnlyTheSelectedTitlesPerformanceOverrides)
+TEST(OrionEglantine, SavesRootAndNestedOverridesForTheSelectedTitle)
 {
     const auto root = fresh_dir("orion-eglantine-profile");
     ASSERT_TRUE(save::ensure_directory(root + "/config"));
@@ -458,9 +458,16 @@ TEST(OrionEglantine, SavesOnlyTheSelectedTitlesPerformanceOverrides)
     ASSERT_TRUE(profile.open_eglantine(root, title));
     EXPECT_EQ(profile.settings()[2].value, "@global");
     ASSERT_TRUE(profile.change(2, 1));
+    const auto renderer =
+        std::find_if(profile.settings().begin(), profile.settings().end(),
+                     [](const auto &setting) { return setting.label == "Renderer"; });
+    ASSERT_NE(renderer, profile.settings().end());
+    const auto renderer_index = renderer - profile.settings().begin();
+    ASSERT_TRUE(profile.change(renderer_index, 1));
     EXPECT_TRUE(profile.save().empty());
     std::string text;
     ASSERT_TRUE(save::read_file(path, &text));
+    EXPECT_NE(text.find(R"("renderer":"opengl")"), std::string::npos);
     EXPECT_NE(text.find(R"("big":18446744073709551615)"), std::string::npos);
     EXPECT_NE(text.find(R"("performance":{"other":24,"fast_gpu":false})"), std::string::npos);
     EXPECT_NE(text.find(R"("0100000000020000":{"performance":{"fast_gpu":true}})"),

@@ -287,7 +287,6 @@ enum : int
     kItemFoundServer = 11000, // + an index in found_servers_
     kItemFoundShare = 11500,  // + an index in found_shares_
     kItemTabPlace = 12000, // where a new tab goes: 0 the tab bar, else 1 + an index in place_keys_
-    kItemPayloadDownload = 14000,
     kItemCheatRunnerEntry = 15000,
     kItemCopyGameSettings = 16000,
     kItemPs2ModGroup = 17000,
@@ -781,6 +780,21 @@ class Library final : public app::Concept
         }
         if (prefs_.game_backgrounds && sys::on_console())
             request_backdrops();
+        if (hub_mode_ != -2 && !context_.settings.reduced_motion)
+        {
+            const auto &themes = context_.library.themes_dir;
+            const auto slash = themes.rfind('/');
+            const std::string bundled =
+                slash == std::string::npos ? "" : themes.substr(0, slash) + "/splash.mp4";
+            for (const auto &path : {state.empty() ? "" : state + "/splash.mp4", bundled})
+                if (!path.empty() && file_exists(path))
+                {
+                    context_.background_video_path = path;
+                    context_.background_video_once = true;
+                    context_.background_video_finished = false;
+                    break;
+                }
+        }
         context_.wallpaper_path = background_file();
         if (sys::on_console())
             request_icons();
@@ -972,7 +986,19 @@ class Library final : public app::Concept
         clock_ += dt;
         if (was_starting)
         {
-            if (input.is_pressed(Action::confirm) || input.is_pressed(Action::back))
+            const bool skip = input.is_pressed(Action::confirm) || input.is_pressed(Action::back);
+            if (context_.background_video_once &&
+                (skip || context_.background_video_finished || context_.background_video_failed ||
+                 (age_ >= 4.0f && context_.background_video_texture == 0)))
+            {
+                context_.background_video_once = false;
+                context_.background_video_path.clear();
+                if (!context_.background_video_failed)
+                    age_ = kStartupSeconds;
+                else
+                    age_ = 0.0f;
+            }
+            if (skip)
                 age_ = kStartupSeconds;
             return;
         }
@@ -1000,7 +1026,7 @@ class Library final : public app::Concept
         follow_share_check(feedback);
         follow_finder(feedback);
         follow_package(feedback);
-        follow_payload_catalog(feedback);
+        follow_payload_catalog();
         start_payload_autoload();
         follow_local_files(feedback);
         follow_uninstall(feedback);
@@ -1294,9 +1320,10 @@ class Library final : public app::Concept
         }
         if (video_background)
         {
-            const Rect screen{0, 0, 1920, 1080};
+            const Rect screen = hub_mode_ == -1 ? Rect{0, 85, 1920, 482} : Rect{0, 0, 1920, 1080};
             frame.scene.image(context_.background_video_texture, screen,
-                              fill_uv(context_.background_video_aspect), Color::rgb(0xffffff));
+                              fill_uv(context_.background_video_aspect, screen.w / screen.h),
+                              Color::rgb(0xffffff));
             frame.scene.gradient_rect(screen, 0, Color::rgb(0x030b20, 0.23f),
                                       Color::rgb(0x030b20, 0.89f));
         }
@@ -1353,7 +1380,7 @@ class Library final : public app::Concept
                             Color::rgb(0x995cf0, 0.37f));
         }
 
-        weather_.draw(frame.scene);
+        weather_.draw(frame.overlay);
         gfx::DrawList &list = frame.overlay;
         const std::uint32_t glass = frame.glass ? frame.glass_texture : 0;
         ui::Canvas canvas{list, context_.fonts, glass, clock_};
@@ -1476,7 +1503,7 @@ class Library final : public app::Concept
         bool integrated;
         const char *logo;
     };
-    static constexpr std::array<HubTile, 18> kHubTiles{{
+    static constexpr std::array<HubTile, 32> kHubTiles{{
         {"PS5", "", true, "ps5"},
         {"PS4", "", true, "ps4"},
         {"PS3", "Sony - PlayStation 3", true, "ps3"},
@@ -1495,10 +1522,25 @@ class Library final : public app::Concept
         {"SEGA Genesis", "Sega - Mega Drive - Genesis", true, "genesis"},
         {"Recomp Games", "", true, "recomp"},
         {"TorBox Downloader", "", true, "utor"},
+        {"2DS", "Nintendo - Nintendo 3DS", true, "2ds"},
+        {"Game Boy Color", "Nintendo - Game Boy Color", true, "gbc"},
+        {"Game Boy", "Nintendo - Game Boy", true, "gb"},
+        {"Game Boy Advance", "Nintendo - Game Boy Advance", true, "gba"},
+        {"NES", "Nintendo - Nintendo Entertainment System", true, "nes"},
+        {"Super Nintendo", "Nintendo - Super Nintendo Entertainment System", true, "snes"},
+        {"Nintendo 64", "Nintendo - Nintendo 64", true, "n64"},
+        {"Neo Geo", "FBNeo - Arcade Games", true, "fbneo"},
+        {"Neo Geo Pocket", "SNK - Neo Geo Pocket", true, "ngp"},
+        {"SEGA Saturn", "Sega - Saturn", true, "saturn"},
+        {"Game Gear", "Sega - Game Gear", true, "gamegear"},
+        {"Master System", "Sega - Master System - Mark III", true, "mastersystem"},
+        {"PC Engine", "NEC - PC Engine - TurboGrafx 16", true, "pcengine"},
+        {"MAME", "MAME", true, "mame"},
     }};
     static constexpr int kHubRecomp = 16;
     static constexpr const char *kTorBoxId = "PPSA97630";
     static constexpr int kHubUtor = 17;
+    static constexpr int kHub2ds = 18;
     static constexpr int kHubSearch = static_cast<int>(kHubTiles.size());
     static constexpr int kHubFavourites = kHubSearch + 1;
     static constexpr int kHubMedia = kHubSearch + 2;
@@ -1506,14 +1548,16 @@ class Library final : public app::Concept
     static constexpr int kHubPayloads = kHubSearch + 4;
     static constexpr int kHubRecent = kHubSearch + 5;
     static constexpr int kHubHomebrew = kHubSearch + 6;
-    static constexpr std::array<const char *, 8> kManageActions = {"Browse games",
-                                                                   "Rescan library",
-                                                                   "Download artwork",
-                                                                   "Emulator Settings",
-                                                                   "Install from network storage",
-                                                                   "Storage and file locations",
-                                                                   "Favourites",
-                                                                   "Media"};
+    static constexpr std::array<const char *, 10> kManageActions = {"Browse games",
+                                                                    "Rescan library",
+                                                                    "Download artwork",
+                                                                    "Emulator Settings",
+                                                                    "Install from network storage",
+                                                                    "Storage and file locations",
+                                                                    "Favourites",
+                                                                    "Media",
+                                                                    "File Manager",
+                                                                    "Install local PKG"};
     static constexpr int kHubActionCount = 5;
 
     static constexpr float kStartupSeconds = 1.05f;
@@ -1523,7 +1567,8 @@ class Library final : public app::Concept
 
     bool starting_up() const
     {
-        return hub_mode_ != -2 && !context_.settings.reduced_motion && age_ < kStartupSeconds;
+        return hub_mode_ != -2 && !context_.settings.reduced_motion &&
+               (context_.background_video_once || age_ < kStartupSeconds);
     }
 
     enum class HubPane
@@ -1592,6 +1637,11 @@ class Library final : public app::Concept
         for (int i = 2; i < kHubSearch; ++i)
         {
             const HubTile &tile = kHubTiles[static_cast<std::size_t>(i)];
+            if ((i == kHubSearch - 1 &&
+                 (title.system.starts_with("MAME ") || title.system.starts_with("MAME -"))) ||
+                (std::string_view(tile.logo) == "ngp" &&
+                 title.system == "SNK - Neo Geo Pocket Color"))
+                return i;
             if (tile.system[0] != '\0' && title.system == tile.system)
                 return i;
         }
@@ -1833,13 +1883,16 @@ class Library final : public app::Concept
             const int category = hub_category(title);
             if (category >= 0)
                 ++hub_counts_[static_cast<std::size_t>(category)];
+            if (category == 11)
+                ++hub_counts_[kHub2ds];
             const bool local_game = removed_ids_.count(title.id) == 0 &&
                                     !prefs_.title_hidden(title.id) &&
                                     (title.remote.empty() || file_exists(title.path)) &&
                                     (title.is_rom() || category >= 0);
             const bool in =
-                hub_mode_ >= 0 && hub_mode_ < kHubSearch ? category == hub_mode_
-                : hub_mode_ == kHubSearch                ? local_game
+                hub_mode_ >= 0 && hub_mode_ < kHubSearch
+                    ? category == (hub_mode_ == kHub2ds ? 11 : hub_mode_)
+                : hub_mode_ == kHubSearch ? local_game
                 : hub_mode_ == kHubPayloads
                     ? title.source == library::Source::payload &&
                           removed_ids_.count(title.id) == 0 && !prefs_.title_hidden(title.id) &&
@@ -1900,7 +1953,14 @@ class Library final : public app::Concept
         query_.clear();
         rebuild_hub();
         if (mode == kHubPayloads)
+        {
             load_payload_catalog();
+            payload_catalog_focused_ = false;
+            payload_catalog_row_ = 0;
+            payload_autoload_list_.clear();
+            save::read_file(context_.library.state_dir + "/payload-autoload.txt",
+                            &payload_autoload_list_, 32u << 10);
+        }
         if (mode >= 0)
             hub_installed_ = orion::read_installed(context_.library.state_dir);
         feedback.play(audio::Cue::select);
@@ -1946,6 +2006,33 @@ class Library final : public app::Concept
                 hub_pane_ = HubPane::games;
             return;
         }
+        if (hub_mode_ == kHubPayloads && input.nav == Direction::right)
+        {
+            payload_catalog_focused_ = true;
+            feedback.play(audio::Cue::focus);
+            return;
+        }
+        if (hub_mode_ == kHubPayloads && payload_catalog_focused_)
+        {
+            if (input.nav == Direction::left || input.is_pressed(Action::back))
+            {
+                payload_catalog_focused_ = false;
+                feedback.play(audio::Cue::focus);
+            }
+            else if (!payload_catalog_.empty() &&
+                     (input.nav == Direction::up || input.nav == Direction::down))
+            {
+                payload_catalog_row_ =
+                    std::clamp(payload_catalog_row_ + (input.nav == Direction::down ? 1 : -1), 0,
+                               static_cast<int>(payload_catalog_.size()) - 1);
+                feedback.play(audio::Cue::focus);
+            }
+            else if (input.is_pressed(Action::confirm) && !payload_catalog_.empty())
+                download_payload(payload_catalog_[payload_catalog_row_], feedback);
+            else if (input.is_pressed(Action::r3))
+                refresh_payload_catalog(feedback);
+            return;
+        }
         if (hub_mode_ == kHubPayloads && input.is_pressed(Action::menu))
         {
             payload_favourites_only_ = !payload_favourites_only_;
@@ -1972,7 +2059,7 @@ class Library final : public app::Concept
         }
         if (hub_mode_ == kHubPayloads && input.is_pressed(Action::north))
         {
-            open_payload_downloads(feedback);
+            payload_catalog_focused_ = true;
             return;
         }
         if (hub_mode_ == kHubPayloads && input.is_pressed(Action::r3))
@@ -2099,16 +2186,11 @@ class Library final : public app::Concept
 
     struct PayloadRelease
     {
-        std::string name, version, filename, url, sha256;
+        std::string name, version, filename, url, sha256, description;
     };
 
     static constexpr std::string_view kPayloadCatalogUrl =
         "https://itsplk.github.io/ps5-payloads-mirror/payloads_v2.json";
-    static constexpr int kCatalogPageSize = 9;
-    static constexpr int kCatalogPrevious = kItemPayloadDownload + 200;
-    static constexpr int kCatalogNext = kCatalogPrevious + 1;
-    static constexpr int kCatalogRefresh = kCatalogPrevious + 2;
-
     static bool payload_filename(std::string_view name)
     {
         return name.size() > 4 && name.size() <= 100 && name.front() != '.' &&
@@ -2147,11 +2229,12 @@ class Library final : public app::Concept
         std::unordered_set<std::string> filenames;
         for (const auto &entry : root["payloads"].elements())
         {
-            PayloadRelease release{entry["name"].string_or(""), entry["version"].string_or(""),
-                                   entry["filename"].string_or(""), entry["url"].string_or(""),
-                                   folded(entry["checksum"].string_or(""))};
-            if (releases.size() >= 125)
-                break;
+            PayloadRelease release{entry["name"].string_or(""),
+                                   entry["version"].string_or(""),
+                                   entry["filename"].string_or(""),
+                                   entry["url"].string_or(""),
+                                   folded(entry["checksum"].string_or("")),
+                                   entry["description"].string_or("")};
             if (release.name.empty() || release.name.size() > 110 || release.version.size() > 50 ||
                 !payload_filename(release.filename) || !release.url.starts_with("https://") ||
                 release.sha256.size() != 64 ||
@@ -2167,6 +2250,8 @@ class Library final : public app::Concept
             if (filenames.insert(folded(release.filename)).second)
                 releases.push_back(std::move(release));
         }
+        std::sort(releases.begin(), releases.end(),
+                  [](const auto &a, const auto &b) { return folded(a.name) < folded(b.name); });
         return releases;
     }
 
@@ -2199,7 +2284,7 @@ class Library final : public app::Concept
             .detach();
     }
 
-    void follow_payload_catalog(app::Feedback &feedback)
+    void follow_payload_catalog()
     {
         if (!payload_catalog_refresh_ || !payload_catalog_refresh_->done.load())
             return;
@@ -2210,33 +2295,8 @@ class Library final : public app::Concept
             return;
         }
         payload_catalog_ = std::move(result->releases);
-        payload_catalog_page_ = 0;
+        payload_catalog_row_ = 0;
         show_note(true, "Payload Manager catalog updated.");
-        if (hub_mode_ == kHubPayloads && menu_.is_open())
-            open_payload_downloads(feedback);
-    }
-
-    void open_payload_downloads(app::Feedback &feedback)
-    {
-        load_payload_catalog();
-        std::vector<ui::MenuItem> items;
-        if (payload_catalog_page_ > 0)
-            items.push_back(local_item("Previous page", kCatalogPrevious));
-        const int first = payload_catalog_page_ * kCatalogPageSize;
-        const int total = static_cast<int>(payload_catalog_.size());
-        for (int i = first; i < std::min(first + kCatalogPageSize, total); ++i)
-        {
-            const auto &release = payload_catalog_[i];
-            const std::string path = context_.library.state_dir + "/payloads/" + release.filename;
-            const std::string name = std::string(file_exists(path) ? "Update " : "Download ") +
-                                     release.name + " " + release.version;
-            items.push_back(local_item(name, kItemPayloadDownload + i));
-        }
-        if (first + kCatalogPageSize < total)
-            items.push_back(local_item("Next page", kCatalogNext));
-        items.push_back(local_item("Refresh online catalog", kCatalogRefresh));
-        menu_.set_items(std::move(items));
-        menu_.open({1350, 350, 300, 50}, feedback);
     }
 
     void toggle_payload_autoload(const Title &title, app::Feedback &feedback)
@@ -2274,6 +2334,8 @@ class Library final : public app::Concept
         if (!removed)
             pending += name + "\t" + release->sha256 + "\n";
         const bool saved = save::write_atomic(file, pending).empty();
+        if (saved)
+            payload_autoload_list_ = pending;
         show_note(saved, !saved    ? "Could not save startup queue."
                          : removed ? "Removed from startup queue."
                                    : "Queued to run once on the next launch.");
@@ -2524,39 +2586,52 @@ class Library final : public app::Concept
             open_hub(collections[shortcut], feedback);
     }
 
+    std::vector<int> visible_home_platforms() const
+    {
+        std::vector<int> visible;
+        visible.reserve(kHubTiles.size());
+        for (int i = 0; i < kHubSearch; ++i)
+            if (!prefs_.tab_hidden(std::string("hub:") + kHubTiles[i].logo))
+                visible.push_back(i);
+        return visible;
+    }
+
     void update_home(const InputFrame &input, app::Feedback &feedback)
     {
         const Direction nav = input.nav;
         const int horizontal = nav == Direction::left ? -1 : nav == Direction::right ? 1 : 0;
         const int vertical = nav == Direction::up ? -1 : nav == Direction::down ? 1 : 0;
-        const int column = hub_platform_ % kPlatformColumns;
-        const int row = hub_platform_ / kPlatformColumns;
+        const auto platforms = visible_home_platforms();
+        const auto focused = std::find(platforms.begin(), platforms.end(), hub_platform_);
+        int slot = focused == platforms.end() ? 0 : static_cast<int>(focused - platforms.begin());
+        const int count = static_cast<int>(platforms.size());
+        if (count == 0)
+            home_shortcuts_focused_ = true;
         if (home_shortcuts_focused_)
         {
-            if (vertical < 0)
+            if (vertical < 0 && count > 0)
                 home_shortcuts_focused_ = false;
             else
                 home_shortcut_ = std::clamp(home_shortcut_ + horizontal, 0,
                                             static_cast<int>(kHomeShortcuts.size()) - 1);
         }
-        else if (horizontal != 0)
+        else
         {
-            const int next =
-                row * kPlatformColumns + std::clamp(column + horizontal, 0, kPlatformColumns - 1);
-            hub_platform_ = std::min(next, kHubSearch - 1);
-        }
-        else if (vertical < 0)
-        {
-            if (row > 0)
-                hub_platform_ -= kPlatformColumns;
-        }
-        else if (vertical > 0)
-        {
-            if (hub_platform_ + kPlatformColumns < kHubSearch)
-                hub_platform_ += kPlatformColumns;
-            else
+            const int row = slot / kPlatformColumns;
+            const int column = slot % kPlatformColumns;
+            if (horizontal != 0)
+                slot = std::min(row * kPlatformColumns +
+                                    std::clamp(column + horizontal, 0, kPlatformColumns - 1),
+                                count - 1);
+            else if (vertical < 0 && row > 0)
+                slot -= kPlatformColumns;
+            else if (vertical > 0 && (row + 1) * kPlatformColumns < count)
+                slot = std::min(slot + kPlatformColumns, count - 1);
+            else if (vertical > 0)
                 home_shortcuts_focused_ = true;
         }
+        if (count > 0)
+            hub_platform_ = platforms[slot];
         if (nav != Direction::none)
             feedback.play(audio::Cue::focus);
         if (input.is_pressed(Action::menu))
@@ -2618,6 +2693,12 @@ class Library final : public app::Concept
                 break;
             case 7:
                 open_hub(kHubMedia, feedback);
+                break;
+            case 8:
+                open_local_files(feedback);
+                break;
+            case 9:
+                open_local_files(feedback, true);
                 break;
             }
         }
@@ -2703,12 +2784,17 @@ class Library final : public app::Concept
     std::span<const GameSettingsSection> game_settings_sections() const
     {
         static constexpr GameSettingsSection eglantine[] = {
+            {SettingsCategory::graphics, "Graphics"},
             {SettingsCategory::performance, "Performance"},
+            {SettingsCategory::audio, "Audio"},
+            {SettingsCategory::controller, "Controller"},
+            {SettingsCategory::system, "System"},
             {SettingsCategory::advanced, "Advanced Settings"}};
         static constexpr GameSettingsSection ecam[] = {
             {SettingsCategory::graphics, "Graphics"},
             {SettingsCategory::performance, "Performance"},
             {SettingsCategory::audio, "Audio"},
+            {SettingsCategory::system, "System"},
             {SettingsCategory::advanced, "Advanced Settings"}};
         if (game_profile_.engine() == orion::ProfileEngine::ecam_wiiu ||
             game_profile_.engine() == orion::ProfileEngine::ecam_3ds)
@@ -3835,19 +3921,22 @@ class Library final : public app::Concept
         {
             const auto end = saved.find('\n', first + 1);
             const auto line = std::string_view(saved).substr(first + 1);
-            const bool current_order = line.starts_with("v4 ");
+            const bool expanded_order = line.starts_with("v5 ");
+            const bool current_order = expanded_order || line.starts_with("v4 ");
             const bool versioned =
                 current_order || line.starts_with("v3 ") || line.starts_with("v2 ");
             int saved_mode = 0, saved_storage = 0, saved_reverse = 0;
             if (end != std::string::npos &&
                 std::sscanf(line.data() + (versioned ? 3 : 0), "%d %d %d", &saved_mode,
                             &saved_storage, &saved_reverse) == 3 &&
-                saved_mode >= -1 && saved_mode <= kHubHomebrew && saved_mode != kHubManage &&
+                saved_mode >= -1 && saved_mode <= (expanded_order ? kHubHomebrew : 24) &&
                 saved_storage >= 0 && saved_storage < static_cast<int>(kHubStorage.size()) &&
                 (saved_mode != kHubMedia || title->category == library::Category::media))
             {
                 // Dreamcast was inserted before Recomp Games in the v2 tab order.
                 mode = saved_mode + (!versioned && saved_mode >= 16 ? 1 : 0);
+                if (!expanded_order && mode >= 18)
+                    mode += kHubSearch - 18;
                 if (!current_order && (mode == 14 || mode == 16 || mode == kHubUtor))
                     mode = hub_category(*title);
                 storage = saved_storage;
@@ -3878,7 +3967,8 @@ class Library final : public app::Concept
         if (!title.is_rom())
             return nullptr;
         const auto *found_by = context_.library.emulator.app_of(title);
-        if (found_by != nullptr && (found_by->key == "ps5sx3" || found_by->key == "psp5"))
+        if (found_by != nullptr && (found_by->key == "ps5sx3" || found_by->key == "psp5" ||
+                                    found_by->key == "eglantineps5" || found_by->key == "ecam"))
             return found_by;
         const auto player = player_of(title);
         return player.app != nullptr ? player.app : found_by;
@@ -4046,14 +4136,6 @@ class Library final : public app::Concept
         }
     }
 
-    static Rect fit_artwork(Rect bounds, float aspect)
-    {
-        aspect = std::max(aspect, 0.05f);
-        const float width = std::min(bounds.w, bounds.h * aspect);
-        const float height = width / aspect;
-        return {bounds.cx() - width / 2, bounds.cy() - height / 2, width, height};
-    }
-
     static float icon_aspect(const Title &title, bool sharp)
     {
         const int width = sharp ? title.sharp_width : title.icon_width;
@@ -4108,6 +4190,15 @@ class Library final : public app::Concept
 
     void draw_startup(gfx::DrawList &list) const
     {
+        if (context_.background_video_once)
+        {
+            const Rect screen{0, 0, 1920, 1080};
+            list.rounded_rect(screen, 0, Color::rgb(0x02050b));
+            if (context_.background_video_texture != 0)
+                list.image(context_.background_video_texture, screen,
+                           fill_uv(context_.background_video_aspect), Color::rgb(0xffffff));
+            return;
+        }
         const float t = age_ / kStartupSeconds;
         const float alpha = 1.0f - tween::cubic_in_out((t - 0.61f) / 0.39f);
         const float reveal = tween::cubic_out(t / 0.48f);
@@ -4128,18 +4219,21 @@ class Library final : public app::Concept
         const Color ink = Color::rgb(0xf0f5ff);
         const Color muted = Color::rgb(0xb5c8df);
         const Color cyan = theme_.accent;
-        for (int i = 0; i < kHubSearch; ++i)
+        const auto platforms = visible_home_platforms();
+        for (int slot = 0; slot < static_cast<int>(platforms.size()); ++slot)
         {
-            const Rect card{38.0f + 206.0f * (i % kPlatformColumns),
-                            652.0f + 133.0f * (i / kPlatformColumns), 198, 123};
+            const int i = platforms[slot];
+            const Rect card{38.0f + 206.0f * (slot % kPlatformColumns),
+                            574.0f + 81.0f * (slot / kPlatformColumns), 198, 74};
             const HubTile &tile = kHubTiles[i];
             const bool focused =
                 hub_pane_ == HubPane::platforms && !home_shortcuts_focused_ && hub_platform_ == i;
-            constexpr std::array<std::uint32_t, kHubTiles.size()> accents{
+            constexpr std::array<std::uint32_t, 18> accents{
                 0x39baff, 0x486cff, 0x9559e8, 0x657aff, 0x41acdd, 0x9261e9,
                 0x62bd67, 0x91c254, 0xe66379, 0xe66379, 0x40a5e6, 0xde727f,
                 0x5bafe1, 0x9674ff, 0x43bb9e, 0x738fea, 0xf39051, 0xb45bef};
-            const Color accent = focused || i == hub_mode_ ? cyan : Color::rgb(accents[i]);
+            const Color accent =
+                focused || i == hub_mode_ ? cyan : Color::rgb(accents[i % accents.size()]);
             if (focused)
             {
                 push_hub_focus(list, card);
@@ -4152,18 +4246,27 @@ class Library final : public app::Concept
                                accent.with_alpha(focused ? 1.0f : 0.65f));
             if (focused)
                 draw_hub_electricity(list, card);
-            const auto *hardware = platform_image(std::string("hardware-") + tile.logo);
-            const Rect logo{card.x + 10, card.y + (hardware ? 9.0f : 16.0f), card.w - 20,
-                            hardware ? 29.0f : 37.0f};
-            if (!draw_platform_logo(list, tile, logo, ink))
-                ui::text(list, fonts.semibold, tile.label, card.cx(), card.y + 61, 20, ink,
+            const auto *hardware =
+                platform_image(std::string("hardware-") + (i == kHub2ds ? "n3ds" : tile.logo));
+            const Rect logo{card.x + 10, card.y + (hardware ? 4.0f : 12.0f), card.w - 20,
+                            hardware ? 22.0f : 27.0f};
+            if (i == kHubUtor)
+            {
+                const float x = card.x + 22, y = card.y + 32;
+                list.line(x, y - 10, x, y + 7, 3, cyan);
+                list.line(x - 6, y + 1, x, y + 7, 3, cyan);
+                list.line(x + 6, y + 1, x, y + 7, 3, cyan);
+                ui::text(list, fonts.semibold, tile.label, card.x + 38, card.y + 39, 17, ink);
+            }
+            else if (!draw_platform_logo(list, tile, logo, ink))
+                ui::text(list, fonts.semibold, tile.label, card.cx(), card.y + 42, 20, ink,
                          gfx::Align::center);
             if (hardware)
-                draw_platform_image(list, *hardware, {card.x + 12, card.y + 39, card.w - 24, 81},
+                draw_platform_image(list, *hardware, {card.x + 12, card.y + 27, card.w - 24, 44},
                                     Color::rgb(0xffffff));
             const std::string count =
                 tile.integrated || hub_counts_[i] > 0 ? std::to_string(hub_counts_[i]) : "—";
-            ui::text(list, fonts.semibold, count.c_str(), card.x + card.w - 12, card.y + 111, 18,
+            ui::text(list, fonts.semibold, count.c_str(), card.x + card.w - 12, card.y + 63, 16,
                      muted, gfx::Align::right);
             if (focused)
                 list.pop_transform();
@@ -4253,11 +4356,11 @@ class Library final : public app::Concept
 
     void draw_home_brand(gfx::DrawList &list) const
     {
-        draw_limitless_mark(list, 158, 462, 1.45f);
-        ui::text(list, context_.fonts.display, "LIMITLESS", 250, 497, 89, Color::rgb(0xf2f8ff),
+        draw_limitless_mark(list, 158, 421, 1.32f);
+        ui::text(list, context_.fonts.display, "LIMITLESS", 250, 456, 83, Color::rgb(0xf2f8ff),
                  gfx::Align::left, 8);
-        ui::text(list, context_.fonts.semibold, "Emulator Hub", 55, 635, 34, Color::rgb(0xf0f5ff));
-        list.line(35, 645, 1885, 645, 2, Color::rgb(0x42bfff));
+        ui::text(list, context_.fonts.semibold, "Emulator Hub", 55, 557, 34, Color::rgb(0xf0f5ff));
+        list.line(35, 567, 1885, 567, 2, Color::rgb(0x42bfff));
     }
 
     void draw_payload_catalog(gfx::DrawList &list) const
@@ -4276,20 +4379,77 @@ class Library final : public app::Concept
                  1848, 164, 22, muted, gfx::Align::right);
         list.line(779, 183, 1849, 183, 1, cyan.with_alpha(0.4f));
         constexpr int visible = 7;
-        for (int i = 0; i < std::min(visible, static_cast<int>(payload_catalog_.size())); ++i)
+        const int count = static_cast<int>(payload_catalog_.size());
+        const int first =
+            std::clamp(payload_catalog_row_ - visible / 2, 0, std::max(0, count - visible));
+        const PayloadRelease *description = nullptr;
+        if (!payload_catalog_focused_)
+            if (const Title *installed = hub_title())
+            {
+                const auto filename = installed->path.substr(installed->path.rfind('/') + 1);
+                const auto release = std::find_if(
+                    payload_catalog_.begin(), payload_catalog_.end(),
+                    [&](const auto &entry) { return folded(entry.filename) == folded(filename); });
+                if (release != payload_catalog_.end())
+                    description = &*release;
+            }
+
+        for (int i = first; i < std::min(first + visible, count); ++i)
         {
             const auto &release = payload_catalog_[i];
-            const Rect row{774, 196.0f + i * 65.0f, 1080, 58};
-            hub_panel(list, row, false, cyan);
-            const auto name = fonts.semibold.font->fit(release.name, 23, 890);
-            ui::text(list, fonts.semibold, name.c_str(), row.x + 15, row.y + 35, 23, ink);
+            const Rect row{774, 196.0f + (i - first) * 65.0f, 1064, 58};
+            const bool focus = payload_catalog_focused_ && i == payload_catalog_row_;
+            const auto path = context_.library.state_dir + "/payloads/" + release.filename;
+            const bool installed =
+                std::any_of(titles().begin(), titles().end(),
+                            [&](const auto &title) { return title.path == path; });
+            if (focus)
+                description = &release;
+            hub_panel(list, row, focus, cyan);
+            const Color icon = installed ? Color::rgb(0x85eba9) : cyan;
+            const float x = row.x + 30;
+            const float y = row.cy();
+            if (installed)
+            {
+                list.line(x - 9, y, x - 2, y + 7, 3, icon);
+                list.line(x - 2, y + 7, x + 11, y - 8, 3, icon);
+            }
+            else
+            {
+                list.line(x, y - 10, x, y + 8, 3, icon);
+                list.line(x - 7, y + 1, x, y + 8, 3, icon);
+                list.line(x, y + 8, x + 7, y + 1, 3, icon);
+            }
+            const auto name = fonts.semibold.font->fit(release.name, 23, 720);
+            ui::text(list, fonts.semibold, name.c_str(), row.x + 59, row.y + 35, 23, ink);
             ui::text(list, fonts.regular, release.version, row.x + row.w - 15, row.y + 35, 20,
                      muted, gfx::Align::right);
         }
-        ui::text(list, fonts.regular, "Triangle opens the full catalog and online updates.", 779,
-                 675, 21, muted);
+        if (count > visible)
+        {
+            const float height = 448.0f * visible / count;
+            const float top = 196 + (448.0f - height) * first / (count - visible);
+            list.rounded_rect({1846, 196, 6, 448}, 3, cyan.with_alpha(0.2f));
+            list.rounded_rect({1846, top, 6, height}, 3, cyan);
+        }
+        ui::text(list, fonts.regular,
+                 payload_catalog_focused_
+                     ? "Left · Installed     Cross · Download / Update     R3 · Refresh"
+                     : "Right · Browse catalog",
+                 779, 675, 21, muted);
 
-        ui::text(list, fonts.display, "Transfers and activity", 779, 760, 29, ink);
+        const auto detail = fonts.regular.font->wrap(
+            description && !description->description.empty() ? description->description
+                                                             : "No description available.",
+            21, 1040);
+        ui::text(list, fonts.display, "Payload details", 779, 750, 29, ink);
+        for (std::size_t i = 0; i < std::min(detail.size(), std::size_t{2}); ++i)
+        {
+            const auto line = i == 1 && detail.size() > 2
+                                  ? fonts.regular.font->fit(detail[i] + " …", 21, 1040)
+                                  : detail[i];
+            ui::text(list, fonts.regular, line.c_str(), 779, 778 + i * 23.0f, 21, muted);
+        }
         const int total = payload_import_ ? payload_import_->total.load() : -1;
         const int processed = payload_import_ ? payload_import_->processed.load() : 0;
         const std::string state = payload_import_ && !payload_import_->download_name.empty()
@@ -4301,10 +4461,10 @@ class Library final : public app::Concept
                                   : payload_activity_.empty() ? "No active transfers"
                                                               : payload_activity_;
         const auto fitted = fonts.regular.font->fit(state, 24, 1040);
-        ui::text(list, fonts.regular, fitted.c_str(), 779, 804, 24, muted);
+        ui::text(list, fonts.regular, fitted.c_str(), 779, 843, 23, muted);
         if (payload_import_ && total > 0)
         {
-            const Rect track{779, 840, 1070, 12};
+            const Rect track{779, 859, 1070, 12};
             list.rounded_rect(track, 6, Color::rgb(0x24466a));
             if (processed > 0)
                 list.rounded_rect({track.x, track.y, track.w * processed / total, track.h}, 6,
@@ -4314,12 +4474,11 @@ class Library final : public app::Concept
         const bool swapped = context_.settings.swap_confirm;
         const ui::Hint hints[] = {
             {swapped ? ui::Button::circle : ui::Button::cross, "Run"},
-            {ui::Button::triangle, "Catalog"},
             {ui::Button::square, "Import USB"},
             {ui::Button::l2, "Delete"},
             {ui::Button::r2, selected && favourite_of(selected->id) ? "Unfavourite" : "Favourite"},
             {ui::Button::right_stick, "Update USB"},
-            {ui::Button::l1, "Queue at Startup"},
+            {ui::Button::l1, "Autoload"},
             {swapped ? ui::Button::cross : ui::Button::circle, "Back"},
         };
         ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, std::size(hints), 1880, true,
@@ -4528,6 +4687,9 @@ class Library final : public app::Concept
             context_.settings.swap_confirm ? ui::Button::circle : ui::Button::cross;
         const ui::Button back =
             context_.settings.swap_confirm ? ui::Button::cross : ui::Button::circle;
+        list.gradient_rect({0, 0, 1920, 85}, 0, Color::rgb(0x122b4b, 0.97f),
+                           Color::rgb(0x060e22, 0.96f));
+        list.line(0, 84, 1920, 84, 2, cyan.with_alpha(0.47f));
         if (!hub_ftp_.empty())
         {
             const Rect ftp{43, 23, 320, 42};
@@ -4636,7 +4798,7 @@ class Library final : public app::Concept
             ui::text(list, fonts.display, "Manage Games", 96, 211, 52, ink);
             for (int i = 0; i < static_cast<int>(kManageActions.size()); ++i)
             {
-                const Rect row{95, 241.0f + i * 86.0f, 760, 73};
+                const Rect row{95, 241.0f + i * 70.0f, 760, 62};
                 const bool focused = manage_focus_ == i;
                 if (focused)
                     push_hub_focus(list, row, 0.035f);
@@ -4703,7 +4865,8 @@ class Library final : public app::Concept
             if (title == nullptr)
                 continue;
             const Rect row{56, 245.0f + (i - first) * 86.0f, 638, 79};
-            const bool focus = i == hub_row_ && hub_pane_ == HubPane::games;
+            const bool focus = i == hub_row_ && hub_pane_ == HubPane::games &&
+                               (!payloads || !payload_catalog_focused_);
             if (focus)
             {
                 push_hub_focus(list, row, 0.035f);
@@ -4719,7 +4882,7 @@ class Library final : public app::Concept
             {
                 const float aspect = icon_aspect(*title, title->texture == 0);
                 list.rounded_rect(thumbnail, 7, Color::rgb(0x101f39));
-                list.image(icon, fit_artwork(thumbnail, aspect), gfx::kFullUv, ink, 7);
+                list.image(icon, thumbnail, fill_uv(aspect, thumbnail.w / thumbnail.h), ink, 7);
             }
             else
             {
@@ -4740,6 +4903,19 @@ class Library final : public app::Concept
                 else if (!title->version.empty())
                     identity += " · " + title->version;
             }
+            if (payloads)
+            {
+                const auto filename = title->path.substr(title->path.rfind('/') + 1);
+                const bool enabled = ("\n" + payload_autoload_list_).find("\n" + filename + "\t") !=
+                                     std::string::npos;
+                identity = "Installed";
+                const Rect toggle{row.x + row.w - 141, row.y + 46, 131, 25};
+                const Color tint = enabled ? Color::rgb(0x85eba9) : muted;
+                list.bordered_rect(toggle, 12, Color::rgb(0x102a42), 1, tint.with_alpha(0.75f));
+                list.circle(toggle.x + 12, toggle.cy(), 4, tint);
+                ui::text(list, fonts.semibold, enabled ? "Autoload On" : "Autoload Off",
+                         toggle.x + 22, toggle.y + 18, 15, tint);
+            }
             const std::string sub = fonts.regular.font->fit(identity, 20, 350);
             ui::text(list, fonts.regular, sub.c_str(), row.x + 146, row.y + 63, 20, muted);
             const auto known_size = sizes_.find(title->id);
@@ -4751,8 +4927,10 @@ class Library final : public app::Concept
             if (bytes > 0)
                 ui::text(list, fonts.semibold, orion::format_bytes(bytes).c_str(),
                          row.x + row.w - 14, row.y + 37, 21, ink, gfx::Align::right);
-            ui::text(list, fonts.regular, hub_storage_name(drive), row.x + row.w - 14, row.y + 62,
-                     18, drive == 2 ? Color::rgb(0x85eba9) : muted, gfx::Align::right);
+            if (!payloads)
+                ui::text(list, fonts.regular, hub_storage_name(drive), row.x + row.w - 14,
+                         row.y + 62, 18, drive == 2 ? Color::rgb(0x85eba9) : muted,
+                         gfx::Align::right);
             if (focus)
                 list.pop_transform();
         }
@@ -4808,7 +4986,7 @@ class Library final : public app::Concept
             else if (!apps && !payloads && title->wide_texture && title->wide_height > 0)
             {
                 const auto aspect = static_cast<float>(title->wide_width) / title->wide_height;
-                list.image(title->wide_texture, fit_artwork(art, aspect), gfx::kFullUv, ink, 12);
+                list.image(title->wide_texture, art, fill_uv(aspect, art.w / art.h), ink, 12);
                 list.rounded_rect({art.x, art.y + art.h - 38, art.w, 38}, 8,
                                   Color::rgb(0x030818, 0.82f));
                 ui::text(list, fonts.semibold,
@@ -4830,8 +5008,7 @@ class Library final : public app::Concept
             {
                 frame(cover);
                 if (artwork)
-                    list.image(artwork, fit_artwork(cover.inset(9), artwork_aspect), gfx::kFullUv,
-                               ink, 10);
+                    list.image(artwork, cover, fill_uv(artwork_aspect, cover.w / cover.h), ink, 10);
             }
             const float title_x = apps || payloads ? 771.0f : 1043.0f;
             const float text_width = 1866.0f - title_x;
@@ -6365,8 +6542,9 @@ class Library final : public app::Concept
         return {};
     }
 
-    void open_local_files(app::Feedback &feedback)
+    void open_local_files(app::Feedback &feedback, bool packages_only = false)
     {
+        local_packages_only_ = packages_only;
         local_roots_.clear();
         local_dir_.clear();
         local_page_ = 0;
@@ -6399,6 +6577,7 @@ class Library final : public app::Concept
         show_local_files(feedback);
     }
 
+    bool local_packages_only_ = false;
     static constexpr int kLocalPage = 8;
 
     void show_local_menu(std::string header, std::vector<ui::MenuItem> items,
@@ -6463,8 +6642,10 @@ class Library final : public app::Concept
             items.push_back(local_item(tr("New folder…"), local_new_folder));
             items.push_back(local_item(tr("Refresh folder"), local_refresh));
         }
-        show_local_menu(local_dir_.empty() ? tr("File Manager") : local_dir_, std::move(items),
-                        feedback);
+        show_local_menu(local_dir_.empty()
+                            ? (local_packages_only_ ? "Install local PKG" : tr("File Manager"))
+                            : local_dir_,
+                        std::move(items), feedback);
     }
 
     template <typename Work>
@@ -6488,12 +6669,13 @@ class Library final : public app::Concept
         local_entries_.clear();
         if (local_dir_.empty())
         {
-            open_local_files(feedback);
+            open_local_files(feedback, local_packages_only_);
             return;
         }
         start_local_work(
             local_browse, tr("Reading folder…"),
-            [root = local_root(local_dir_), path = local_dir_](LocalResult &result)
+            [root = local_root(local_dir_), path = local_dir_,
+             packages_only = local_packages_only_](LocalResult &result)
             {
                 save::ListingStats stats;
                 if (orion::local_path(root, path))
@@ -6502,6 +6684,10 @@ class Library final : public app::Concept
                     stats.open_error = ENOENT;
                 if (stats.open_error || stats.read_error || stats.stat_failures)
                     result.error = "Could not read everything in this folder.";
+                if (packages_only)
+                    std::erase_if(
+                        result.entries, [](const auto &entry)
+                        { return !entry.directory && !folded(entry.name).ends_with(".pkg"); });
                 std::stable_partition(result.entries.begin(), result.entries.end(),
                                       [](const auto &entry) { return entry.directory; });
             },
@@ -7165,6 +7351,10 @@ class Library final : public app::Concept
     {
         settings_.set_hub_navigation(hub_mode_ != -2 &&
                                      section != orion::SettingsPanel::Section::network);
+        std::vector<orion::TabEntry> platforms;
+        for (const auto &tile : kHubTiles)
+            platforms.push_back({std::string("hub:") + tile.logo, tile.label});
+        settings_.set_home_platforms(std::move(platforms));
         settings_.set_installing(game_install_.running() ? game_install_.name() : std::string());
         settings_.set_background(!background_file().empty());
         setup_.set_background(!background_file().empty());
@@ -7377,8 +7567,10 @@ class Library final : public app::Concept
     // index into them is rebuilt, quietly.
     void library_changed()
     {
-        folder_measurement_.reset();
-        file_bytes_.clear();
+        // Keep completed folder totals and an in-flight traversal across metadata-only refreshes.
+        std::erase_if(
+            file_bytes_, [](const auto &entry)
+            { return orion::ps3_game_directory(entry.first).empty() || entry.second == 0; });
         rebuild_tabs(active_key());
         restyle();
         rebuild();
@@ -9391,6 +9583,9 @@ class Library final : public app::Concept
             return;
         }
         context_.wallpaper_path = background_file();
+        prefs_.background_video = false;
+        save_prefs();
+        context_.background_video_path.clear();
         ++context_.wallpaper_version;
         settings_.set_background(true);
         setup_.set_background(true);
@@ -10664,23 +10859,6 @@ class Library final : public app::Concept
         const int tag = menu_.items()[static_cast<std::size_t>(menu_.focus())].tag;
         if (menu_.is_open())
             menu_.close(feedback);
-        if (tag >= kItemPayloadDownload &&
-            tag < kItemPayloadDownload + static_cast<int>(payload_catalog_.size()))
-        {
-            download_payload(payload_catalog_[tag - kItemPayloadDownload], feedback);
-            return;
-        }
-        if (tag == kCatalogPrevious || tag == kCatalogNext)
-        {
-            payload_catalog_page_ += tag == kCatalogNext ? 1 : -1;
-            open_payload_downloads(feedback);
-            return;
-        }
-        if (tag == kCatalogRefresh)
-        {
-            refresh_payload_catalog(feedback);
-            return;
-        }
         if (tag >= kItemPs2ModGroup && !game_profile_id_.empty())
         {
             const auto index = static_cast<std::size_t>(tag - kItemPs2ModGroup);
@@ -11338,7 +11516,7 @@ class Library final : public app::Concept
                 !dir.empty() && !self.empty() && (prefs_.return_on_close || prefs_.launcher_lock);
             if (returning)
             {
-                const std::string saved = title->id + "\nv4 " + std::to_string(hub_mode_) + " " +
+                const std::string saved = title->id + "\nv5 " + std::to_string(hub_mode_) + " " +
                                           std::to_string(hub_storage_) + " " +
                                           (hub_reverse_ ? "1" : "0") + "\n" + query_;
                 const std::string error = save::write_atomic(checkpoint, saved);
@@ -12855,7 +13033,12 @@ class Library final : public app::Concept
             if (!folder.empty())
             {
                 if (const auto at = file_bytes_.find(title.path); at != file_bytes_.end())
-                    return at->second;
+                {
+                    if (at->second > 0)
+                        return at->second;
+                    const auto saved = sizes_.find(title.id);
+                    return saved != sizes_.end() ? saved->second : 0;
+                }
                 if (!folder_measurement_)
                 {
                     auto request = std::make_shared<FolderMeasurement>();
@@ -12869,6 +13052,8 @@ class Library final : public app::Concept
                         })
                         .detach();
                 }
+                if (const auto saved = sizes_.find(title.id); saved != sizes_.end())
+                    return saved->second;
                 return 0;
             }
         }
@@ -14735,7 +14920,9 @@ class Library final : public app::Concept
     std::string payload_activity_, payload_update_path_;
     std::vector<PayloadRelease> payload_catalog_;
     std::shared_ptr<CatalogRefresh> payload_catalog_refresh_;
-    int payload_catalog_page_ = 0;
+    int payload_catalog_row_ = 0;
+    bool payload_catalog_focused_ = false;
+    std::string payload_autoload_list_;
     bool payload_autoload_checked_ = false;
     bool payload_favourites_only_ = false;
     std::string hub_launch_id_;

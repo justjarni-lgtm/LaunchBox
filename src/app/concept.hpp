@@ -142,6 +142,8 @@ struct Context
     std::string background_video_path = {};
     std::uint32_t background_video_texture = 0;
     bool background_video_failed = false;
+    bool background_video_once = false;
+    bool background_video_finished = false;
     float background_video_aspect = 16.0f / 9.0f;
 };
 

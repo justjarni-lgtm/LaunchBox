@@ -167,6 +167,10 @@ class SettingsPanel
     {
         current_tab_ = std::move(key);
     }
+    void set_home_platforms(std::vector<TabEntry> platforms)
+    {
+        home_platforms_ = std::move(platforms);
+    }
     void set_tabs(std::vector<TabEntry> tabs)
     {
         tabs_ = std::move(tabs);
@@ -445,6 +449,7 @@ class SettingsPanel
     std::string off_word_;
     const library::Emulator *emulator_ = nullptr;
     std::vector<TabEntry> tabs_;
+    std::vector<TabEntry> home_platforms_;
     std::string tab_id_;
     std::vector<Share> shares_;
     std::string share_status_;

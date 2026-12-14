@@ -6,6 +6,8 @@
 
 #include "core/save_file.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <sys/stat.h>
 
 namespace hui::orion
@@ -54,8 +56,10 @@ std::unordered_map<std::string, std::uint64_t> read_sizes(const std::string &sta
 std::string ps3_game_directory(std::string_view executable)
 {
     constexpr std::string_view suffix = "/USRDIR/EBOOT.BIN";
-    if (!executable.starts_with('/') || !executable.ends_with(suffix) ||
-        executable.size() <= suffix.size())
+    if (!executable.starts_with('/') || executable.size() <= suffix.size() ||
+        !std::equal(suffix.rbegin(), suffix.rend(), executable.rbegin(),
+                    [](char expected, unsigned char actual)
+                    { return expected == std::toupper(actual); }))
         return {};
     const auto folder = executable.substr(0, executable.size() - suffix.size());
     if (folder.ends_with("/PS3_GAME"))
@@ -71,32 +75,26 @@ std::string ps3_game_directory(std::string_view executable)
 
 namespace
 {
-bool measure(const std::string &path, dev_t device, int depth, std::uint64_t &total)
+void measure(const std::string &path, int depth, std::uint64_t &total)
 {
     if (depth > 64)
-        return false;
-    save::ListingStats stats;
-    const auto entries = save::list_directory(path, &stats, false);
-    if (stats.open_error || stats.read_error || stats.stat_failures)
-        return false;
+        return;
+    const auto entries = save::list_directory(path, nullptr, false);
     for (const auto &entry : entries)
     {
         const auto item = path + "/" + entry.name;
         struct stat info = {};
         if (::lstat(item.c_str(), &info) != 0)
-            return false;
-        if (info.st_dev != device)
             continue;
-        if (S_ISDIR(info.st_mode) && !measure(item, device, depth + 1, total))
-            return false;
+        if (S_ISDIR(info.st_mode))
+            measure(item, depth + 1, total);
         if (S_ISREG(info.st_mode))
         {
             if (info.st_size < 0 || static_cast<std::uint64_t>(info.st_size) > UINT64_MAX - total)
-                return false;
+                continue;
             total += static_cast<std::uint64_t>(info.st_size);
         }
     }
-    return true;
 }
 } // namespace
 
@@ -104,10 +102,9 @@ std::uint64_t game_directory_bytes(const std::string &directory)
 {
     struct stat root = {};
     std::uint64_t total = 0;
-    return !directory.empty() && ::lstat(directory.c_str(), &root) == 0 && S_ISDIR(root.st_mode) &&
-                   measure(directory, root.st_dev, 0, total)
-               ? total
-               : 0;
+    if (!directory.empty() && ::stat(directory.c_str(), &root) == 0 && S_ISDIR(root.st_mode))
+        measure(directory, 0, total);
+    return total;
 }
 
 } // namespace hui::orion

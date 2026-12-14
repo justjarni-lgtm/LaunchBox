@@ -59,6 +59,21 @@ line and reopen the tab to refresh it. ELF payloads appear in **Payloads**. In M
 controls and never takes focus. Use the **Settings** shortcut or **R3** to
 open Settings. From Home, press **Options** to open Manage Games.
 
+From **Payloads**, press **Right** to browse the alphabetical catalog and
+**Left** to return to installed payloads. The lower panel shows information
+about the selected entry and transfer activity. **L1** changes the startup
+queue for eligible installed entries.
+
+**Settings → Display** controls which platform tiles appear on Home. The
+2DS tile opens the same compatible library as 3DS. Retro platforms depend on
+installed emulators or RetroArch cores. **Manage Games** has direct entries
+for the local File Manager and a filtered local PKG browser.
+
+To use a startup video, put an H.264 MP4 at `/data/orion/splash.mp4`. It plays
+once at double speed. Press Cross or Circle to skip it. Select **Theme Options
+→ Background picture** to choose a custom still or animated image.
+
+
 **Payloads** shows installed ELF files, the Payload Manager catalog and active
 transfers. Cross runs the selected local file. Square imports from USB, L2
 opens deletion, R2 toggles favourites, and R3 updates a local file from USB.
@@ -452,8 +467,8 @@ went wrong. The PC can be named by its name or by its IP address.
 
 ### Managing local files and installing packages
 
-Open **Settings → Storage → File Manager** and select internal storage,
-extended storage, or a mounted USB drive. **Cross** opens a folder or the
+Open **Manage Games → File Manager** and select internal storage, extended
+storage, or a mounted USB drive. **Settings → Storage** also links to it. **Cross** opens a folder or the
 selected file's actions. **Square** opens a folder's actions. Use **Select for
 copy** or **Select for move**, go to the destination, then choose **Paste here**
 or **Move here**. The file manager also supports creating folders, renaming
@@ -463,7 +478,8 @@ Extraction rejects links, unsafe paths, and existing destinations.
 The select-and-paste workflow follows the
 [PS5 Web File Manager](https://github.com/owendswang/ps5-web-file-manager).
 
-Select a single-file PS4 or PS5 `.pkg` and choose **Install package**. ORION
+Use **Manage Games → Install local PKG** to browse package files only. Select
+a single-file PS4 or PS5 `.pkg` and choose **Install package**. ORION
 streams it directly from its drive to the console's installer. Keep the drive
 connected and the existing ORION installer service available throughout the
 transfer. **L3 Activity** shows installation progress and queued packages.

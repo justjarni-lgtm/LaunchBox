@@ -1271,9 +1271,146 @@ constexpr ProfileField kEglantineFields[] = {
      "gpu_clock",
      "@global|normal|boost|overclock|fixed",
      "@global"},
+    {Category::graphics,
+     "Renderer",
+     {},
+     "string",
+     "renderer",
+     "@global|opengl|vulkan",
+     "@global",
+     "",
+     "Default|OpenGL|Vulkan"},
+    {Category::graphics,
+     "Resolution",
+     {},
+     "string",
+     "resolution",
+     "@global|0.5x|0.75x|1x|1.5x|2x|3x|4x",
+     "@global",
+     "",
+     ""},
+    {Category::graphics,
+     "Upscaling filter",
+     {},
+     "string",
+     "upscaling_filter",
+     "@global|bilinear|fsr|bicubic|nearest|fsr3",
+     "@global",
+     "",
+     "Default|Bilinear|AMD FSR|Bicubic|Nearest|AMD FSR 3"},
+    {Category::graphics,
+     "Refresh rate",
+     {},
+     "string",
+     "refresh_rate",
+     "@global|60|120",
+     "@global",
+     " Hz",
+     ""},
+    {Category::graphics,
+     "FPS overlay",
+     {},
+     "value",
+     "fps_overlay",
+     "@global|false|true",
+     "@global",
+     "",
+     "Default|Off|On"},
+    {Category::graphics,
+     "Frame generation",
+     {},
+     "value",
+     "frame_gen",
+     "@global|false|true",
+     "@global",
+     "",
+     "Default|Off|On"},
+    {Category::graphics,
+     "Frame generation target",
+     {},
+     "string",
+     "frame_gen_target",
+     "@global|auto|60|90|120|144|240",
+     "@global",
+     "",
+     "Default|Auto|60 Hz|90 Hz|120 Hz|144 Hz|240 Hz"},
+    {Category::graphics,
+     "Frame generation multiplier",
+     {},
+     "string",
+     "frame_gen_multiplier",
+     "@global|2|3|4",
+     "@global",
+     "",
+     "Default|2×|3×|4×"},
+    {Category::graphics,
+     "Frame generation type",
+     {},
+     "string",
+     "frame_gen_type",
+     "@global|fsr3|lsfg|mihawk",
+     "@global",
+     "",
+     "Default|AMD FSR 3|Lossless Scaling|MihawkGen"},
+    {Category::audio,
+     "Game volume",
+     {},
+     "value",
+     "volume",
+     "@global|0|10|20|30|40|50|60|70|80|90|100",
+     "@global",
+     "%",
+     ""},
+    {Category::audio,
+     "Mute",
+     {},
+     "value",
+     "mute",
+     "@global|false|true",
+     "@global",
+     "",
+     "Default|Off|On"},
+    {Category::controller,
+     "Vibration",
+     {},
+     "value",
+     "vibration",
+     "@global|false|true",
+     "@global",
+     "",
+     "Default|Off|On"},
+    {Category::controller,
+     "Controller type",
+     {},
+     "string",
+     "controller",
+     "@global|pro|handheld|dual_joycons|left_joycon|right_joycon",
+     "@global",
+     "",
+     "Default|Pro Controller|Handheld|Dual Joy-Cons|Left Joy-Con|Right Joy-Con"},
+    {Category::system,
+     "Language",
+     {},
+     "string",
+     "language",
+     "@global|en-US|en-GB|fr|fr-CA|de|it|es|es-419|pt|pt-BR|nl|ru|pl|ja|ko|zh-Hans|zh-Hant|th",
+     "@global",
+     "",
+     "Default|English (US)|English (UK)|French|French (Canada)|German|Italian|Spanish|Spanish "
+     "(Latin America)|Portuguese|Portuguese (Brazil)|Dutch|Russian|Polish|Japanese|Korean|Chinese "
+     "(Simplified)|Chinese (Traditional)|Thai"},
 };
 
 constexpr ProfileField kEcamWiiUFields[] = {
+    {Category::graphics,
+     "Performance overlay",
+     {},
+     "",
+     "overlay",
+     "@global|0|1",
+     "@global",
+     "",
+     "Default|Off|On"},
     {Category::graphics,
      "Upscaling filter",
      "Scales the Wii U image to the display.",
@@ -1398,6 +1535,97 @@ constexpr ProfileField kEcam3dsFields[] = {
      "@global|0|10|20|30|40|50|60|70|80|90|100",
      "@global",
      "%"},
+    {Category::graphics,
+     "Outline fix",
+     {},
+     "",
+     "invariantPosition",
+     "@global|0|1",
+     "@global",
+     "",
+     "Default|Off|On"},
+    {Category::graphics,
+     "Screen layout",
+     {},
+     "",
+     "layout",
+     "@global|0|1|2|3",
+     "@global",
+     "",
+     "Default|Top above bottom|Top screen only|Large top screen|Side by side"},
+    {Category::graphics,
+     "Border",
+     {},
+     "",
+     "border",
+     "@global|0|1|2|3|4|5",
+     "@global",
+     "",
+     "Default|None|Midnight|Waves|Aurora|Shell|Playtendoh"},
+    {Category::graphics,
+     "Screen rotation",
+     {},
+     "",
+     "dsRotation",
+     "@global|0|1|2|3",
+     "@global",
+     "",
+     "Default|Upright|90° right|Upside down|90° left"},
+    {Category::graphics,
+     "Screen gap",
+     {},
+     "",
+     "screenGap",
+     "@global|0|1",
+     "@global",
+     "",
+     "Default|Off|On"},
+    {Category::graphics,
+     "Hide touch screen",
+     {},
+     "",
+     "hiddenTouch",
+     "@global|0|1",
+     "@global",
+     "",
+     "Default|Off|On"},
+    {Category::graphics,
+     "Red/cyan 3D",
+     {},
+     "",
+     "anaglyph",
+     "@global|0|1",
+     "@global",
+     "",
+     "Default|Off|On"},
+    {Category::system,
+     "Region",
+     {},
+     "",
+     "region",
+     "@global|-1|0|1|2|3|4|5|6",
+     "@global",
+     "",
+     "Default|Automatic|Japan|USA|Europe|Australia|China|Korea|Taiwan"},
+    {Category::system,
+     "Language",
+     {},
+     "",
+     "language",
+     "@global|-1|0|1|2|3|4|5|6|7|8|9|10|11",
+     "@global",
+     "",
+     "Default|Automatic|Japanese|English|French|German|Italian|Spanish|Chinese "
+     "(simplified)|Korean|Dutch|Portuguese|Russian|Chinese (traditional)"},
+    {Category::performance,
+     "CPU clock",
+     {},
+     "",
+     "cpuClock",
+     "@global|25|50|75|100|125|150|175|200|250|300|350|400",
+     "@global",
+     "%",
+     ""},
 };
 
 // PS5X360 stores the option indices used by its launcher table.
@@ -2553,16 +2781,16 @@ void GameProfile::build_settings()
             return;
         const bool eglantine = engine_ == ProfileEngine::eglantine;
         const auto &game = root["games"][json_game_key_];
-        const auto &overrides = eglantine ? game["performance"] : game;
         for (const auto &field : profile_fields(engine_))
         {
+            const auto &overrides = eglantine && field.section.empty() ? game["performance"] : game;
             const auto &entry = overrides[field.key];
             auto value = entry.string_or(entry.source(baseline_));
             if (value.empty())
                 value = "@global";
             else if (!eglantine && (value == "true" || value == "false"))
                 value = value == "true" ? "1" : "0";
-            const auto labels = !eglantine                 ? field.labels
+            const auto labels = !eglantine || !field.section.empty() ? field.labels
                                 : field.key == "gpu_clock" ? "Default|Normal|Boost|Overclock|Fixed"
                                                            : "Default|Off|On";
             settings_.push_back({field.category, field.label, field.description, value, value, "",
@@ -2881,10 +3109,15 @@ std::string GameProfile::save_shared_json()
     const bool eglantine = engine_ == ProfileEngine::eglantine;
     const auto &performance = eglantine ? game["performance"] : game;
     const auto fields = profile_fields(engine_);
+    const auto nested = [&](const ProfileField &field)
+    { return eglantine && field.section.empty(); };
     for (const auto &field : fields)
-        if (std::count_if(performance.members().begin(), performance.members().end(),
+    {
+        const auto &object = nested(field) ? performance : game;
+        if (std::count_if(object.members().begin(), object.members().end(),
                           [&](const auto &member) { return member.first == field.key; }) > 1)
             return "A per-game setting was listed twice.";
+    }
 
     const auto replace = [&](const json::Value &object, std::string_view key, std::string_view raw)
     {
@@ -2913,32 +3146,43 @@ std::string GameProfile::save_shared_json()
     for (const auto *entry : {&games, &game, &performance})
         if (!entry->source(baseline_).empty() && !entry->is_object())
             return "The emulator's per-game settings have an unexpected layout.";
-    std::string profile = "{";
-    const auto add = [&](std::string_view key, std::string_view raw)
+    const auto encode =
+        [&](const json::Value &object, bool in_performance, std::string_view performance_text)
     {
-        if (profile.size() > 1)
-            profile += ",";
-        profile += json::quote(key) + ":" + std::string(raw);
+        std::string profile = "{";
+        const auto add = [&](std::string_view key, std::string_view raw)
+        {
+            if (profile.size() > 1)
+                profile += ",";
+            profile += json::quote(key) + ":" + std::string(raw);
+        };
+        for (const auto &[key, value] : object.members())
+        {
+            if (eglantine && !in_performance && key == "performance")
+                continue;
+            const auto field =
+                std::find_if(fields.begin(), fields.end(), [&](const auto &entry)
+                             { return nested(entry) == in_performance && entry.key == key; });
+            if (field == fields.end() || settings_[field - fields.begin()].original ==
+                                             settings_[field - fields.begin()].value)
+                add(key, value.source(baseline_));
+        }
+        for (std::size_t i = 0; i < settings_.size(); ++i)
+        {
+            const auto &row = settings_[i];
+            const auto &field = fields[i];
+            if (nested(field) != in_performance || row.value == row.original ||
+                row.value == "@global")
+                continue;
+            const bool quoted = field.section == "string" || field.key == "gpu_clock";
+            add(field.key, quoted ? json::quote(row.value) : row.value);
+        }
+        if (eglantine && !in_performance && performance_text != "{}")
+            add("performance", performance_text);
+        return profile + "}";
     };
-    for (const auto &[key, value] : performance.members())
-    {
-        const auto field = std::find_if(fields.begin(), fields.end(),
-                                        [&](const auto &entry) { return entry.key == key; });
-        if (field == fields.end() ||
-            settings_[field - fields.begin()].original == settings_[field - fields.begin()].value)
-            add(key, value.source(baseline_));
-    }
-    for (std::size_t i = 0; i < settings_.size(); ++i)
-    {
-        const auto &row = settings_[i];
-        if (row.value == row.original || row.value == "@global")
-            continue;
-        const auto key = fields[i].key;
-        add(key, key == "gpu_clock" ? json::quote(row.value) : row.value);
-    }
-    const auto game_text = eglantine ? replace(game, "performance", profile + "}") : profile + "}";
-    if (game_text.empty())
-        return "More than one performance object was found.";
+    const auto nested_text = eglantine ? encode(performance, true, {}) : std::string{};
+    const auto game_text = encode(game, false, nested_text);
     const auto games_text = replace(games, json_game_key_, game_text);
     if (games_text.empty())
         return "More than one matching game profile was found.";

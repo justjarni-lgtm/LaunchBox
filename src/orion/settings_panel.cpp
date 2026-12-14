@@ -175,7 +175,8 @@ enum : int
     kBrowseRow = 80000,    // + the folder's index in browse_folders_ (or in places_)
     kDriveRow = 90000,     // + the drive's index in drives_
     kLabelRow = 100000,    // + the label's index in label_rows_
-    kShareRow = 110000,    // + the drive's index in shares_
+    kHomePlatformRow = 120000,
+    kShareRow = 110000, // + the drive's index in shares_
 };
 static_assert(kPlainEnd < kTabRow, "a plain row id would answer for a tab's row");
 
@@ -462,7 +463,7 @@ void SettingsPanel::build_nav()
     sections_ = {Section::library,   Section::tabs, Section::labels,
                  Section::emulators, Section::romm, Section::network};
     if (hub_navigation_)
-        sections_ = {Section::emulators};
+        sections_ = {Section::library, Section::emulators};
     if (emulator_ != nullptr && !emulator_->systems.empty())
         sections_.push_back(Section::art);
     sections_.push_back(Section::storage);
@@ -475,7 +476,9 @@ void SettingsPanel::build_nav()
     for (Section section : sections_)
     {
         ui::NavEntry entry;
-        entry.label = section == Section::appearance ? "Theme Options" : tr(section_name(section));
+        entry.label = section == Section::appearance                   ? "Theme Options"
+                      : section == Section::library && hub_navigation_ ? "Display"
+                                                                       : tr(section_name(section));
         entries.push_back(std::move(entry));
     }
     nav_.set_entries(std::move(entries));
@@ -751,6 +754,17 @@ void SettingsPanel::build_romm(const LibraryPrefs &prefs)
 
 void SettingsPanel::build_library(const LibraryPrefs &prefs)
 {
+    if (hub_navigation_)
+    {
+        form_.add_header("Home screen platforms");
+        for (std::size_t i = 0; i < home_platforms_.size(); ++i)
+        {
+            const auto &platform = home_platforms_[i];
+            form_.add_toggle(kHomePlatformRow + static_cast<int>(i), platform.name,
+                             !prefs.tab_hidden(platform.key));
+        }
+        return;
+    }
     form_.add_header(tr("Library"));
     form_
         .add_choice(kSort, tr("Sort by"), i18n::tr_range(kSortNames, kSortNames + kSortCount),
@@ -2052,6 +2066,11 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
         const int index = form_.choice_index(id);
         if (index >= 0 && index < static_cast<int>(system.cores.size()))
             prefs->set_system_core(system.name, system.cores[static_cast<std::size_t>(index)]);
+        return Change::prefs;
+    }
+    if (id >= kHomePlatformRow && id < kHomePlatformRow + static_cast<int>(home_platforms_.size()))
+    {
+        prefs->set_tab_hidden(home_platforms_[id - kHomePlatformRow].key, !form_.toggle_value(id));
         return Change::prefs;
     }
     switch (id)

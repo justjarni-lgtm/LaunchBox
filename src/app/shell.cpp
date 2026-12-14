@@ -282,6 +282,8 @@ void Shell::update_video_preview(const std::string &path, float dt, float seek, 
     const bool paused = !background && context_.gameplay_preview_paused;
     if (video.path != path)
     {
+        if (background)
+            context_.background_video_finished = false;
         video.path = path;
         video.position = 0.0f;
         video.restart = !path.empty();
@@ -328,8 +330,13 @@ void Shell::update_video_preview(const std::string &path, float dt, float seek, 
                 video.position = std::min(video.position + dt, video.presented_end);
                 if (!video.busy.load() && video.position >= video.presented_end)
                 {
-                    video.position = 0.0f;
-                    video.restart = true;
+                    if (background && context_.background_video_once)
+                        context_.background_video_finished = true;
+                    else
+                    {
+                        video.position = 0.0f;
+                        video.restart = true;
+                    }
                 }
             }
         }
@@ -458,7 +465,8 @@ void Shell::update(const InputFrame &input, float dt)
     const bool mp4 = context_.gameplay_preview_path.ends_with(".mp4") ||
                      context_.gameplay_preview_path.ends_with(".MP4");
     update_video_preview(mp4 ? context_.gameplay_preview_path : std::string(), dt, seek);
-    update_video_preview(context_.background_video_path, dt, 0.0f, true);
+    update_video_preview(context_.background_video_path,
+                         dt * (context_.background_video_once ? 2.0f : 1.0f), 0.0f, true);
     if (mp4)
         load_picture(gameplay_preview_, {}, 0, 640, true, true);
     else

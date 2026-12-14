@@ -126,8 +126,8 @@ TEST_F(LibraryDesign, HomeShortcutsOpenMediaAndHomebrewLibraries)
     auto design = with_fixture(false);
     for (const int shortcut : {1, 3})
     {
-        send(*design, nav(Direction::down));
-        send(*design, nav(Direction::down));
+        for (int row = 0; row < 4; ++row)
+            send(*design, nav(Direction::down));
         for (int i = 0; i < shortcut; ++i)
             send(*design, nav(Direction::right));
         send(*design, press(hui::Action::confirm));
@@ -219,8 +219,8 @@ TEST_F(LibraryDesign, PayloadFavouritesPersistAndFilterTheLocalCatalogue)
     library_.titles.push_back(payload);
     auto design = hui::concepts::make_library(context_);
     send(*design, idle(), 1.1f);
-    send(*design, nav(Direction::down));
-    send(*design, nav(Direction::down));
+    for (int row = 0; row < 4; ++row)
+        send(*design, nav(Direction::down));
     send(*design, nav(Direction::right));
     send(*design, nav(Direction::right));
     send(*design, press(hui::Action::confirm));
@@ -243,11 +243,11 @@ TEST_F(LibraryDesign, PayloadFavouritesPersistAndFilterTheLocalCatalogue)
     EXPECT_TRUE(played(Cue::modal_open));
     send(*design, press(hui::Action::back));
     EXPECT_TRUE(played(Cue::modal_close));
-    send(*design, press(hui::Action::north));
-    EXPECT_TRUE(played(Cue::modal_open));
+    send(*design, nav(Direction::right));
+    EXPECT_TRUE(played(Cue::focus));
     expect_drawable(*design);
-    send(*design, press(hui::Action::back));
-    EXPECT_TRUE(played(Cue::modal_close));
+    send(*design, nav(Direction::left));
+    EXPECT_TRUE(played(Cue::focus));
 }
 
 TEST_F(LibraryDesign, R2OpensNativeCheatsPageAndBackRestoresTheGame)
