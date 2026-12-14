@@ -2661,7 +2661,7 @@ class Library final : public app::Concept
     {
         return key == "ps5sx2" || key == "ps5sx3" || key == "psp5" || key == "porpoise" ||
                key == "swanstationps5" || key == "genesisplusgx" || key == "xpsemu" ||
-               key == "eglantineps5" || key == "ecam";
+               key == "eglantineps5" || key == "ecam" || key == "ps5x360";
     }
 
     std::span<const GameSettingsSection> game_settings_sections() const
@@ -2687,7 +2687,8 @@ class Library final : public app::Concept
             return kSwanSettingsSections;
         if (game_profile_.engine() == orion::ProfileEngine::genesis)
             return kGenesisSettingsSections;
-        if (game_profile_.engine() == orion::ProfileEngine::xpsemu)
+        if (game_profile_.engine() == orion::ProfileEngine::xpsemu ||
+            game_profile_.engine() == orion::ProfileEngine::ps5x360)
             return kXpsSettingsSections;
         return game_profile_.is_ps5sx2()
                    ? std::span<const GameSettingsSection>(kPs2SettingsSections)
@@ -2712,17 +2713,25 @@ class Library final : public app::Concept
         const bool swan = app->key == "swanstationps5";
         const bool genesis = app->key == "genesisplusgx";
         const bool xps = app->key == "xpsemu";
+        const bool ps5x360 = app->key == "ps5x360";
         const bool eglantine = app->key == "eglantineps5";
         const bool ecam = app->key == "ecam";
         if (ecam && title.system != "Nintendo - Wii U" && title.system != "Nintendo - Nintendo 3DS")
             return false;
         constexpr const char *swan_data = "/data/SwanStationPS5";
         const auto disc =
-            eglantine ? orion::GameProfile::eglantine_title_id(title.path)
-            : psp     ? library::psp5_disc_id(title.path)
-            : swan    ? orion::GameProfile::swanstation_disc(swan_data, title.path, title.rom)
-            : xps     ? library::xbox_title_id(title.path)
-                      : title.serial;
+            ps5x360     ? library::xbox360_title_id(title.path)
+            : eglantine ? orion::GameProfile::eglantine_title_id(title.path)
+            : psp       ? library::psp5_disc_id(title.path)
+            : swan      ? orion::GameProfile::swanstation_disc(swan_data, title.path, title.rom)
+            : xps       ? library::xbox_title_id(title.path)
+                        : title.serial;
+        if (ps5x360 && disc.empty())
+        {
+            show_note(false, "PS5X360 settings need a readable Xbox 360 title ID.");
+            feedback.play(audio::Cue::error);
+            return true;
+        }
         if (eglantine && disc.empty())
         {
             show_note(false, "Eglantine needs the game's title ID in brackets in its filename.");
@@ -2781,7 +2790,9 @@ class Library final : public app::Concept
             }
         }
         const bool loaded =
-            ps2        ? game_profile_.open_ps5sx2(ps2_data, title.path, context_.library.state_dir)
+            ps5x360 ? game_profile_.open_ps5x360(
+                          "/mnt/sandbox/" + app->title_id + "_000/download0/xbox360ps5", disc)
+            : ps2      ? game_profile_.open_ps5sx2(ps2_data, title.path, context_.library.state_dir)
             : psp      ? game_profile_.open_psp5(app->root, disc, context_.library.state_dir)
             : porpoise ? game_profile_.open_porpoise(
                              orion::GameProfile::porpoise_data("/data/porpoise", app->root), disc,
@@ -2797,6 +2808,13 @@ class Library final : public app::Concept
                   : game_profile_.open(app->root, title.serial, context_.library.state_dir);
         if (!loaded)
         {
+            if (ps5x360)
+            {
+                show_note(false,
+                          "PS5X360's settings storage is unavailable while its sandbox is closed.");
+                feedback.play(audio::Cue::error);
+                return true;
+            }
             show_note(false, ecam ? "Scan this game in PS5-ECAM first so its title ID is available."
                                   : "Could not read this game's emulator configuration");
             feedback.play(audio::Cue::error);
@@ -3822,6 +3840,8 @@ class Library final : public app::Concept
         if (const Title *title = hub_title())
             if (const auto *app = game_emulator(*title))
                 return app;
+        if (system == "Microsoft - Xbox 360")
+            return context_.library.emulator.app("ps5x360");
         for (const auto &app : context_.library.emulator.apps)
             if (std::find(app.systems.begin(), app.systems.end(), system) != app.systems.end())
                 return &app;
@@ -12398,12 +12418,12 @@ class Library final : public app::Concept
                     return player;
             }
         }
-        if (title.system == "Microsoft - Xbox 360" &&
-            !opens_standalone_shelf(context_.library.emulator.app_of(title)))
+        if (title.system == "Microsoft - Xbox 360")
         {
             for (auto &candidate : library::players_for(context_.library.emulator, title))
                 if (candidate.key == "ps5x360")
                     return std::move(candidate);
+            return {};
         }
         library::Player player;
         player.app = context_.library.emulator.app_of(title);

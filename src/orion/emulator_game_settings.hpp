@@ -79,7 +79,8 @@ enum class ProfileEngine
     xpsemu,
     eglantine,
     ecam_wiiu,
-    ecam_3ds
+    ecam_3ds,
+    ps5x360
 };
 
 // Stages changes to one installed title. An empty string returned by an action means success.
@@ -89,6 +90,7 @@ class GameProfile
     bool open(const std::string &root, const std::string &serial, const std::string &state_dir);
     bool open_ps5sx2(const std::string &data, const std::string &game,
                      const std::string &state_dir);
+    bool open_ps5x360(const std::string &data, const std::string &id);
     bool open_ecam(const std::string &data, const std::string &app, const std::string &path,
                    std::string_view system);
     bool uses_shared_json() const;

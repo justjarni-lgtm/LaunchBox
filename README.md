@@ -65,6 +65,11 @@ catalog download to queue it once for the next app launch. Press L1 again to
 remove it from that queue. Replacing a queued file invalidates its saved
 checksum, so the replacement must be queued again.
 
+**Xbox 360** uses **PS5X360** (`PPSA50011`). Existing Trinity 360 ROM folder
+entries are scanned for PS5X360 when it is installed. Launch sends the game
+path through PS5X360's existing direct-launch interface. Its per-game settings
+are available when the console exposes the emulator's own settings storage.
+
 **EglantinePS5** per-game performance overrides use its own
 `config/eglantineps5.json`. Include the game's 16-digit title ID in square
 brackets in its filename if it is not already the complete filename stem.

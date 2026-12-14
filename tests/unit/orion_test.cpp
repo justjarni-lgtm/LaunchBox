@@ -496,6 +496,26 @@ TEST(OrionEcam, FindsTheExactCachedGameAndPreservesOtherSettings)
     EXPECT_NE(text.find(R"("wiiu:0005000010123400":{"volume":73})"), std::string::npos);
 }
 
+TEST(OrionPs5X360, WritesOnlySelectedGameOverridesAndKeepsUnknownKeys)
+{
+    const auto root = fresh_dir("orion-ps5x360-profile");
+    ASSERT_TRUE(save::ensure_directory(root + "/game-settings"));
+    ASSERT_TRUE(save::write_atomic(root + "/settings.txt", "image_filter=0\n").empty());
+    const auto selected = root + "/game-settings/545407F2.txt";
+    ASSERT_TRUE(save::write_atomic(selected, "# preserve\nunknown=72\n").empty());
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_ps5x360(root, "545407F2"));
+    ASSERT_TRUE(profile.change(0, 1));
+    ASSERT_TRUE(profile.change(0, 1));
+    ASSERT_TRUE(profile.save().empty());
+    std::string text;
+    ASSERT_TRUE(save::read_file(selected, &text));
+    EXPECT_EQ(text, "# preserve\nunknown=72\nimage_filter=1\n");
+    EXPECT_TRUE(profile.use_emulator_defaults().empty());
+    ASSERT_TRUE(save::read_file(selected, &text));
+    EXPECT_EQ(text, "# preserve\nunknown=72\n");
+}
+
 TEST(OrionPorpoise, UsesSelectedStorageAndPreservesUnrelatedSettings)
 {
     const auto root = fresh_dir("orion-porpoise-profiles");

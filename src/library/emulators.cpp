@@ -2527,7 +2527,8 @@ std::vector<Player> players_for(const Emulator &emulator, const Title &game)
     const EmulatorApp *found_by = emulator.app_of(game);
     // Games discovered for these standalone ports keep their emulator association.
     if (found_by != nullptr &&
-        (found_by->key == "ps5sx3" || found_by->key == "psp5" || found_by->key == "trinity360"))
+        (found_by->key == "ps5sx3" || found_by->key == "psp5" ||
+         (found_by->key == "trinity360" && emulator.app("ps5x360") == nullptr)))
         return players;
     // The file as another emulator sees it: its own folder is /app0 to it.
     const auto file_for = [&](const EmulatorApp &app)
@@ -2600,7 +2601,10 @@ std::vector<Player> players_for(const Emulator &emulator, const Title &game)
 
 int scan_game_folder(Emulator &emulator, const GameFolder &folder, std::vector<Title> *roms)
 {
-    const std::string key = folder.emulator.empty() ? std::string("retroarch") : folder.emulator;
+    const std::string key = folder.emulator.empty() ? "retroarch"
+                            : folder.emulator == "trinity360" && emulator.app("ps5x360") != nullptr
+                                ? "ps5x360"
+                                : folder.emulator;
     for (std::size_t i = 0; i < emulator.apps.size(); ++i)
     {
         if (emulator.apps[i].key != key)
