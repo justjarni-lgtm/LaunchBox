@@ -640,13 +640,13 @@ int main(int argc, char **argv)
             step(Direction::none, 0, 20);
             render("game-focus-settled");
             step(Direction::none, back);
-            for (int row = 0; row < 4; ++row)
+            for (int row = 0; row < 3; ++row)
                 step(Direction::down);
             step(Direction::right);
             step(Direction::none, cross);
             render("media-shortcut");
             step(Direction::none, back);
-            for (int row = 0; row < 4; ++row)
+            for (int row = 0; row < 3; ++row)
                 step(Direction::down);
             step(Direction::right);
             step(Direction::right);
@@ -664,7 +664,7 @@ int main(int argc, char **argv)
         }
         if (payload_page)
         {
-            for (int row = 0; row < 4; ++row)
+            for (int row = 0; row < 3; ++row)
                 step(Direction::down);
             step(Direction::right);
             step(Direction::right);

@@ -761,6 +761,7 @@ class Library final : public app::Concept
             put_back(retroarch->root + "/config/frontend.cfg"); // earlier builds
         }
         generation_ = context_.library.generation;
+        const bool returning = !state.empty() && file_exists(state + "/return-selection.txt");
         if (grid_fixture)
             hub_mode_ = -2;
         else
@@ -786,13 +787,19 @@ class Library final : public app::Concept
             const auto slash = themes.rfind('/');
             const std::string bundled =
                 slash == std::string::npos ? "" : themes.substr(0, slash) + "/splash.mp4";
-            for (const auto &path : {state.empty() ? "" : state + "/LIMITLESS-Breakout.mp4",
-                                     state.empty() ? "" : state + "/splash.mp4", bundled})
+            const auto media =
+                slash == std::string::npos
+                    ? ""
+                    : themes.substr(0, slash) + (returning ? "/boot.mp4" : "/splash.mp4");
+            for (const auto &path :
+                 {state.empty() ? "" : state + (returning ? "/bootafter.mp4" : "/first boot.mp4"),
+                  state.empty() ? "" : state + (returning ? "/boot.mp4" : "/splash.mp4"),
+                  returning ? media : bundled})
                 if (!path.empty() && file_exists(path))
                 {
                     context_.background_video_path = path;
                     context_.background_video_once = true;
-                    context_.background_video_speed = 2.0f;
+                    context_.background_video_speed = 1.0f;
                     context_.background_video_finished = false;
                     break;
                 }
@@ -1512,7 +1519,7 @@ class Library final : public app::Concept
         bool integrated;
         const char *logo;
     };
-    static constexpr std::array<HubTile, 32> kHubTiles{{
+    static constexpr std::array<HubTile, 34> kHubTiles{{
         {"PS5", "", true, "ps5"},
         {"PS4", "", true, "ps4"},
         {"PS3", "Sony - PlayStation 3", true, "ps3"},
@@ -1530,12 +1537,12 @@ class Library final : public app::Concept
         {"Dreamcast", "Sega - Dreamcast", true, "dreamcast"},
         {"SEGA Genesis", "Sega - Mega Drive - Genesis", true, "genesis"},
         {"Recomp Games", "", true, "recomp"},
-        {"TorBox Downloader", "", true, "utor"},
-        {"2DS", "Nintendo - Nintendo 3DS", true, "2ds"},
+        {"RetroArch", "", true, "retroarch"},
+        {"2DS", "", true, "2ds"},
         {"Game Boy Color", "Nintendo - Game Boy Color", true, "gbc"},
         {"Game Boy", "Nintendo - Game Boy", true, "gb"},
         {"Game Boy Advance", "Nintendo - Game Boy Advance", true, "gba"},
-        {"NES", "Nintendo - Nintendo Entertainment System", true, "nes"},
+        {"Nintendo Entertainment System", "Nintendo - Nintendo Entertainment System", true, "nes"},
         {"Super Nintendo", "Nintendo - Super Nintendo Entertainment System", true, "snes"},
         {"Nintendo 64", "Nintendo - Nintendo 64", true, "n64"},
         {"Neo Geo", "FBNeo - Arcade Games", true, "fbneo"},
@@ -1545,11 +1552,21 @@ class Library final : public app::Concept
         {"Master System", "Sega - Master System - Mark III", true, "mastersystem"},
         {"PC Engine", "NEC - PC Engine - TurboGrafx 16", true, "pcengine"},
         {"MAME", "MAME", true, "mame"},
+        {"Sega 32X", "Sega - 32X", true, "sega32x"},
+        {"Virtual Boy", "Nintendo - Virtual Boy", true, "virtualboy"},
     }};
     static constexpr int kHubRecomp = 16;
     static constexpr const char *kTorBoxId = "PPSA97630";
-    static constexpr int kHubUtor = 17;
+    static constexpr int kHubRetroarch = 17;
     static constexpr int kHub2ds = 18;
+    static constexpr int kHubMame = 31;
+    static constexpr std::array<int, 14> kRetroPlatforms{20, 21, 19, 31, 25, 26, 22,
+                                                         30, 32, 28, 29, 27, 23, 33};
+    static bool retro_platform(int mode)
+    {
+        return std::find(kRetroPlatforms.begin(), kRetroPlatforms.end(), mode) !=
+               kRetroPlatforms.end();
+    }
     static constexpr int kHubSearch = static_cast<int>(kHubTiles.size());
     static constexpr int kHubFavourites = kHubSearch + 1;
     static constexpr int kHubMedia = kHubSearch + 2;
@@ -1557,13 +1574,14 @@ class Library final : public app::Concept
     static constexpr int kHubPayloads = kHubSearch + 4;
     static constexpr int kHubRecent = kHubSearch + 5;
     static constexpr int kHubHomebrew = kHubSearch + 6;
-    static constexpr std::array<const char *, 7> kManageActions = {"All Games",
+    static constexpr std::array<const char *, 8> kManageActions = {"All Games",
                                                                    "Rescan library",
                                                                    "Download artwork",
                                                                    "Emulator Settings",
                                                                    "Install from network storage",
                                                                    "File Manager",
-                                                                   "Install local PKG"};
+                                                                   "Install local PKG",
+                                                                   "TorBox Downloader"};
     static constexpr int kHubActionCount = 5;
 
     static constexpr float kStartupSeconds = 1.05f;
@@ -1636,8 +1654,6 @@ class Library final : public app::Concept
             return -1;
         if (!title.is_rom())
         {
-            if (title.id == kTorBoxId)
-                return kHubUtor;
             if (library::shelf_of(title) != library::Shelf::games)
                 return -1;
             return title.platform == library::Platform::ps5   ? 0
@@ -1647,7 +1663,7 @@ class Library final : public app::Concept
         for (int i = 2; i < kHubSearch; ++i)
         {
             const HubTile &tile = kHubTiles[static_cast<std::size_t>(i)];
-            if ((i == kHubSearch - 1 &&
+            if ((i == kHubMame &&
                  (title.system.starts_with("MAME ") || title.system.starts_with("MAME -"))) ||
                 (std::string_view(tile.logo) == "ngp" &&
                  title.system == "SNK - Neo Geo Pocket Color"))
@@ -1902,15 +1918,12 @@ class Library final : public app::Concept
             const int category = hub_category(title);
             if (category >= 0)
                 ++hub_counts_[static_cast<std::size_t>(category)];
-            if (category == 11)
-                ++hub_counts_[kHub2ds];
             const bool local_game = removed_ids_.count(title.id) == 0 &&
                                     !prefs_.title_hidden(title.id) &&
                                     (title.remote.empty() || file_exists(title.path)) &&
                                     (title.is_rom() || category >= 0);
-            const bool in = hub_mode_ >= 0 && hub_mode_ < kHubSearch
-                                ? category == (hub_mode_ == kHub2ds ? 11 : hub_mode_)
-                            : hub_mode_ == kHubSearch ? local_game
+            const bool in = hub_mode_ >= 0 && hub_mode_ < kHubSearch ? category == hub_mode_
+                            : hub_mode_ == kHubSearch                ? local_game
                             : hub_mode_ == kHubPayloads
                                 ? title.source == library::Source::payload &&
                                       removed_ids_.count(title.id) == 0 &&
@@ -1956,7 +1969,7 @@ class Library final : public app::Concept
         hub_mode_ = mode;
         if (mode >= 0 && mode < kHubSearch)
             hub_platform_ = mode;
-        hub_pane_ = mode == -1 ? HubPane::platforms : HubPane::games;
+        hub_pane_ = (mode == -1 || mode == kHubRetroarch) ? HubPane::platforms : HubPane::games;
         home_shortcuts_focused_ = false;
         hub_video_fullscreen_ = false;
         context_.gameplay_preview_paused = false;
@@ -1985,6 +1998,18 @@ class Library final : public app::Concept
 
     void update_hub(const InputFrame &input, float, app::Feedback &feedback)
     {
+        if (hub_mode_ == kHubRetroarch)
+        {
+            if (input.is_pressed(Action::back))
+            {
+                open_hub(-1, feedback);
+                hub_platform_ = kHubRetroarch;
+            }
+            else
+                update_home(input, feedback);
+            return;
+        }
+
         if (hub_mode_ == kHubManage)
         {
             update_manage(input, feedback);
@@ -2120,7 +2145,12 @@ class Library final : public app::Concept
                     rebuild_hub();
                 }
                 else
-                    open_hub(-1, feedback);
+                {
+                    const int previous = hub_mode_;
+                    open_hub(retro_platform(previous) ? kHubRetroarch : -1, feedback);
+                    if (retro_platform(previous))
+                        hub_platform_ = previous;
+                }
                 return;
             }
             if (input.is_pressed(Action::page_prev) || input.is_pressed(Action::page_next))
@@ -2204,6 +2234,7 @@ class Library final : public app::Concept
     struct PayloadRelease
     {
         std::string name, version, filename, url, sha256, description;
+        std::string icon_key;
     };
 
     static constexpr std::string_view kPayloadCatalogUrl =
@@ -2251,12 +2282,16 @@ class Library final : public app::Concept
                                    entry["filename"].string_or(""),
                                    entry["url"].string_or(""),
                                    folded(entry["checksum"].string_or("")),
-                                   entry["description"].string_or("")};
+                                   entry["description"].string_or(""),
+                                   entry["icon_key"].string_or("")};
             if (release.name.empty() || release.name.size() > 110 || release.version.size() > 50 ||
                 !payload_filename(release.filename) || !release.url.starts_with("https://") ||
                 release.sha256.size() != 64 ||
                 release.sha256.find_first_not_of("0123456789abcdef") != std::string::npos)
                 continue;
+            if (release.icon_key.size() != 64 ||
+                release.icon_key.find_first_not_of("0123456789abcdef") != std::string::npos)
+                release.icon_key.clear();
             const auto id = entry["id"].string_or("");
             if (!id.empty() && payload_filename(id + ".elf"))
                 release.filename = id + ".elf";
@@ -2607,9 +2642,19 @@ class Library final : public app::Concept
     {
         std::vector<int> visible;
         visible.reserve(kHubTiles.size());
-        for (int i = 0; i < kHubSearch; ++i)
-            if (!prefs_.tab_hidden(std::string("hub:") + kHubTiles[i].logo))
-                visible.push_back(i);
+        if (hub_mode_ == kHubRetroarch)
+        {
+            for (const int i : kRetroPlatforms)
+                if (!prefs_.tab_hidden(std::string("hub:") + kHubTiles[i].logo))
+                    visible.push_back(i);
+        }
+        else
+        {
+            for (int i = 0; i < kHubSearch; ++i)
+                if (!retro_platform(i) &&
+                    !prefs_.tab_hidden(std::string("hub:") + kHubTiles[i].logo))
+                    visible.push_back(i);
+        }
         return visible;
     }
 
@@ -2622,6 +2667,8 @@ class Library final : public app::Concept
         const auto focused = std::find(platforms.begin(), platforms.end(), hub_platform_);
         int slot = focused == platforms.end() ? 0 : static_cast<int>(focused - platforms.begin());
         const int count = static_cast<int>(platforms.size());
+        if (count == 0 && hub_mode_ == kHubRetroarch)
+            return;
         if (count == 0)
             home_shortcuts_focused_ = true;
         if (count > kPlatformPageSize &&
@@ -2657,7 +2704,7 @@ class Library final : public app::Concept
                 slot -= kPlatformColumns;
             else if (vertical > 0 && row % 4 != 3 && (row + 1) * kPlatformColumns < count)
                 slot = std::min(slot + kPlatformColumns, count - 1);
-            else if (vertical > 0)
+            else if (vertical > 0 && hub_mode_ != kHubRetroarch)
                 home_shortcuts_focused_ = true;
         }
         if (count > 0)
@@ -2670,16 +2717,6 @@ class Library final : public app::Concept
         {
             if (home_shortcuts_focused_)
                 open_home_shortcut(home_shortcut_, feedback);
-            else if (hub_platform_ == kHubUtor)
-            {
-                if (const auto *app = find_title(kTorBoxId); app && !removed_ids_.contains(app->id))
-                    queue_hub_launch(app->id, feedback);
-                else
-                {
-                    show_note(false, "TorBox Downloader (PPSA97630) is not installed.");
-                    feedback.play(audio::Cue::error);
-                }
-            }
             else
                 open_hub(hub_platform_, feedback);
         }
@@ -2720,6 +2757,16 @@ class Library final : public app::Concept
                 break;
             case 6:
                 open_local_files(feedback, true);
+                break;
+            case 7:
+
+                if (const auto *app = find_title(kTorBoxId); app && !removed_ids_.contains(app->id))
+                    queue_hub_launch(app->id, feedback);
+                else
+                {
+                    show_note(false, "TorBox Downloader (PPSA97630) is not installed.");
+                    feedback.play(audio::Cue::error);
+                }
                 break;
             }
         }
@@ -3934,16 +3981,18 @@ class Library final : public app::Concept
         const auto first = saved.find('\n');
         const std::string id = saved.substr(0, first);
         const Title *title = find_title(id);
-        if (title == nullptr || hub_category(*title) < 0)
-            return;
         std::remove((state + "/return-selection.txt").c_str());
-        int mode = hub_category(*title), storage = 0, reverse = 0;
+        if (title == nullptr)
+            return;
+        int mode = title->category == library::Category::media ? kHubMedia : hub_category(*title);
+        int storage = 0, reverse = 0;
         std::string search;
         if (first != std::string::npos)
         {
             const auto end = saved.find('\n', first + 1);
             const auto line = std::string_view(saved).substr(first + 1);
-            const bool expanded_order = line.starts_with("v5 ");
+            const bool new_order = line.starts_with("v6 ");
+            const bool expanded_order = new_order || line.starts_with("v5 ");
             const bool current_order = expanded_order || line.starts_with("v4 ");
             const bool versioned =
                 current_order || line.starts_with("v3 ") || line.starts_with("v2 ");
@@ -3951,15 +4000,20 @@ class Library final : public app::Concept
             if (end != std::string::npos &&
                 std::sscanf(line.data() + (versioned ? 3 : 0), "%d %d %d", &saved_mode,
                             &saved_storage, &saved_reverse) == 3 &&
-                saved_mode >= -1 && saved_mode <= (expanded_order ? kHubHomebrew : 24) &&
+                saved_mode >= -1 &&
+                saved_mode <= (new_order        ? kHubHomebrew
+                               : expanded_order ? 38
+                                                : 24) &&
                 saved_storage >= 0 && saved_storage < static_cast<int>(kHubStorage.size()) &&
                 (saved_mode != kHubMedia || title->category == library::Category::media))
             {
                 // Dreamcast was inserted before Recomp Games in the v2 tab order.
                 mode = saved_mode + (!versioned && saved_mode >= 16 ? 1 : 0);
+                if (!new_order && expanded_order && mode >= 32)
+                    mode += kHubSearch - 32;
                 if (!expanded_order && mode >= 18)
                     mode += kHubSearch - 18;
-                if (!current_order && (mode == 14 || mode == 16 || mode == kHubUtor))
+                if (!current_order && (mode == 14 || mode == 16 || mode == kHubRetroarch))
                     mode = hub_category(*title);
                 storage = saved_storage;
                 reverse = saved_reverse != 0;
@@ -4082,7 +4136,8 @@ class Library final : public app::Concept
             const auto slash = themes.rfind('/');
             const std::string bundled =
                 slash == std::string::npos ? "" : themes.substr(0, slash) + "/boot.mp4";
-            for (const auto &path : {state.empty() ? "" : state + "/LIMITLESS-Boot.mp4",
+            for (const auto &path : {state.empty() ? "" : state + "/bootafter.mp4",
+                                     state.empty() ? "" : state + "/LIMITLESS-Boot.mp4",
                                      state.empty() ? "" : state + "/boot.mp4", bundled})
                 if (!path.empty() && file_exists(path))
                 {
@@ -4290,11 +4345,18 @@ class Library final : public app::Concept
                 std::to_string((count + kPlatformPageSize - 1) / kPlatformPageSize);
             ui::text(list, fonts.semibold, indicator, 1882, 555, 23, muted, gfx::Align::right);
         }
-        for (int slot = 0; slot < std::min(count - start, kPlatformPageSize); ++slot)
+        const int shown = std::min(count - start, kPlatformPageSize);
+        const int rows = (shown + kPlatformColumns - 1) / kPlatformColumns;
+        const float top = hub_mode_ == kHubRetroarch ? 234.0f : 574.0f;
+        const float height = rows == 0 ? 0.0f : (906.0f - top + 9) / rows - 9;
+        for (int slot = 0; slot < shown; ++slot)
         {
             const int i = platforms[start + slot];
-            const Rect card{38.0f + 265.0f * (slot % kPlatformColumns),
-                            574.0f + 81.0f * (slot / kPlatformColumns), 256, 74};
+            const int row = slot / kPlatformColumns;
+            const int columns = std::min(kPlatformColumns, shown - row * kPlatformColumns);
+            const float width = (1844.0f + 9) / columns - 9;
+            const Rect card{38.0f + (width + 9) * (slot % kPlatformColumns),
+                            top + (height + 9) * row, width, height};
             const HubTile &tile = kHubTiles[i];
             const bool focused =
                 hub_pane_ == HubPane::platforms && !home_shortcuts_focused_ && hub_platform_ == i;
@@ -4316,25 +4378,20 @@ class Library final : public app::Concept
                                accent.with_alpha(focused ? 1.0f : 0.65f));
             if (focused)
                 draw_hub_electricity(list, card);
-            const auto *hardware =
-                platform_image(std::string("hardware-") + (i == kHub2ds ? "n3ds" : tile.logo));
+            const auto *hardware = platform_image(std::string("hardware-") + tile.logo);
             const Rect logo{card.x + 10, card.y + (hardware ? 4.0f : 12.0f), card.w - 20,
                             hardware ? 22.0f : 27.0f};
-            if (i == kHubUtor)
+            if (!draw_platform_logo(list, tile, logo, ink))
             {
-                const float x = card.x + 22, y = card.y + 32;
-                list.line(x, y - 10, x, y + 7, 3, cyan);
-                list.line(x - 6, y + 1, x, y + 7, 3, cyan);
-                list.line(x + 6, y + 1, x, y + 7, 3, cyan);
-                ui::text(list, fonts.semibold, tile.label, card.x + 38, card.y + 39, 17, ink);
+                const float label_x = hardware ? card.cx() : card.cx() + 16;
+                const auto label = fonts.semibold.font->fit(tile.label, 20, card.w - 86);
+                ui::text(list, fonts.semibold, label.c_str(), label_x,
+                         hardware ? card.y + 23.0f : card.cy() + 7.0f, 20, ink, gfx::Align::center);
             }
-            else if (!draw_platform_logo(list, tile, logo, ink))
-                ui::text(list, fonts.semibold, tile.label, card.cx(),
-                         card.y + (hardware ? 23.0f : 42.0f), 20, ink, gfx::Align::center);
             if (hardware)
                 draw_platform_image(list, *hardware, {card.x + 12, card.y + 27, card.w - 24, 44},
                                     Color::rgb(0xffffff));
-            else if (i != kHubUtor)
+            else
             {
                 const std::string_view key(tile.logo);
                 const bool handheld = key == "gb" || key == "gbc" || key == "gba" || key == "ngp" ||
@@ -4496,7 +4553,9 @@ class Library final : public app::Concept
             const Color icon = installed ? Color::rgb(0x85eba9) : cyan;
             const float x = row.x + 30;
             const float y = row.cy();
-            if (installed)
+            if (const auto *art = platform_image("payload-" + release.icon_key))
+                draw_platform_image(list, *art, {x - 23, y - 22, 46, 44}, ink);
+            else if (installed)
             {
                 list.line(x - 9, y, x - 2, y + 7, 3, icon);
                 list.line(x - 2, y + 7, x + 11, y - 8, 3, icon);
@@ -4806,6 +4865,16 @@ class Library final : public app::Concept
             ui::text(list, fonts.semibold, count.c_str(), count_badge.cx(), 130, 23, ink,
                      gfx::Align::center);
         }
+        if (hub_mode_ == kHubRetroarch)
+        {
+            ui::text(list, fonts.display, "RetroArch", 38, 181, 52, ink);
+            draw_platform_tabs(list);
+            const ui::Hint hints[] = {{confirm, "Open library"}, {back, "Home"}};
+            ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, std::size(hints), 1885, true,
+                           {.size = 32, .text_size = 22, .cy = 1041});
+            return;
+        }
+
         if (hub_mode_ == -1)
             list.line(1718, 20, 1718, 66, 1.5f, muted);
         float x = hub_mode_ == -1 ? 1228.0f : 1235.0f;
@@ -4965,7 +5034,19 @@ class Library final : public app::Concept
                           cyan.with_alpha(0.24f));
             const Rect thumbnail{row.x + 9, row.y + 4, 119, 71};
             const auto icon = title->texture != 0 ? title->texture : title->sharp_texture;
-            if (icon != 0)
+            const library::PlatformLogo *catalog_art = nullptr;
+            if (payloads && icon == 0)
+            {
+                const auto filename = folded(title->path.substr(title->path.rfind('/') + 1));
+                const auto release = std::find_if(payload_catalog_.begin(), payload_catalog_.end(),
+                                                  [&](const auto &item)
+                                                  { return folded(item.filename) == filename; });
+                if (release != payload_catalog_.end())
+                    catalog_art = platform_image("payload-" + release->icon_key);
+            }
+            if (catalog_art)
+                draw_platform_image(list, *catalog_art, thumbnail.inset(4), ink);
+            else if (icon != 0)
             {
                 list.rounded_rect(thumbnail, 7, Color::rgb(0x101f39));
                 list.image(icon, thumbnail, gfx::kFullUv, ink, 7);
@@ -5032,11 +5113,12 @@ class Library final : public app::Concept
         {
             const bool unavailable = hub_mode_ < kHubSearch && !kHubTiles[hub_mode_].integrated;
             ui::text(list, fonts.regular,
-                     unavailable ? "Scanner not integrated"
-                     : payloads  ? "No payloads found"
-                     : media     ? "No installed media apps found"
-                     : homebrew  ? "No homebrew found"
-                                 : "No games found",
+                     unavailable            ? "Scanner not integrated"
+                     : payloads             ? "No payloads found"
+                     : media                ? "No installed media apps found"
+                     : homebrew             ? "No homebrew found"
+                     : hub_mode_ == kHub2ds ? "No separate 2DS entries reported by PS5-ECAM"
+                                            : "No games found",
                      115, 249, 23, muted);
         }
 
@@ -11498,8 +11580,8 @@ class Library final : public app::Concept
         const auto shortcut = ps5sx3_tiles_.find(title->id);
         const bool shortcut_launch = shortcut != ps5sx3_tiles_.end();
         // A game several emulators play, started for the first time: ask which.
-        if (title->is_rom() && !shortcut_launch && prefs_.ask_player &&
-            prefs_.game_player(title->id).empty() &&
+        if (title->is_rom() && !shortcut_launch && !retro_platform(hub_mode_) &&
+            prefs_.ask_player && prefs_.game_player(title->id).empty() &&
             library::players_for(context_.library.emulator, *title).size() >= 2)
         {
             menu_title_ = title->id;
@@ -11650,7 +11732,7 @@ class Library final : public app::Concept
                 !dir.empty() && !self.empty() && (prefs_.return_on_close || prefs_.launcher_lock);
             if (returning)
             {
-                const std::string saved = title->id + "\nv5 " + std::to_string(hub_mode_) + " " +
+                const std::string saved = title->id + "\nv6 " + std::to_string(hub_mode_) + " " +
                                           std::to_string(hub_storage_) + " " +
                                           (hub_reverse_ ? "1" : "0") + "\n" + query_;
                 const std::string error = save::write_atomic(checkpoint, saved);
@@ -12796,6 +12878,22 @@ class Library final : public app::Concept
     // with…), else the emulator that found it, RetroArch with the system's core.
     library::Player player_of(const Title &title) const
     {
+        if (title.system == "Nintendo - Switch" || title.system == "Nintendo - Switch 2" ||
+            retro_platform(hub_mode_))
+        {
+            const bool retro = retro_platform(hub_mode_) && title.system != "Nintendo - Switch" &&
+                               title.system != "Nintendo - Switch 2";
+            auto candidates = library::players_for(context_.library.emulator, title);
+            const auto chosen = prefs_.game_player(title.id);
+            auto match = [&](const auto &player)
+            { return retro ? player.key.starts_with("retroarch:") : player.key == "eglantineps5"; };
+            auto match_saved = std::find_if(candidates.begin(), candidates.end(), [&](const auto &p)
+                                            { return match(p) && p.key == chosen; });
+            if (match_saved != candidates.end())
+                return std::move(*match_saved);
+            auto first = std::find_if(candidates.begin(), candidates.end(), match);
+            return first == candidates.end() ? library::Player{} : std::move(*first);
+        }
         if (title.system == "Microsoft - Xbox 360")
         {
             const auto *app = context_.library.emulator.app("trinity360");

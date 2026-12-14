@@ -742,7 +742,8 @@ std::string ecam_system(const std::string &ext)
         if (ext == known)
             return kWiiU;
     }
-    for (const char *known : {"3ds", "cci", "cia", "cxi", "3dsx"})
+    for (const char *known :
+         {"3ds", "cci", "cia", "cxi", "3dsx", "z3ds", "zcci", "zcxi", "z3dsx", "zcia"})
     {
         if (ext == known)
             return k3ds;
@@ -2627,6 +2628,18 @@ std::vector<Player> players_for(const Emulator &emulator, const Title &game)
     if (!game.is_rom())
         return players;
     const EmulatorApp *found_by = emulator.app_of(game);
+    if (game.system == kSwitch || game.system == kSwitch2)
+    {
+        const auto *app = emulator.app("eglantineps5");
+        const auto ext = extension_of(game.path);
+        if (app != nullptr && (ext == "xci" || ext == "nsp" || ext == "nup"))
+            players.push_back({"eglantineps5",
+                               app->name,
+                               app,
+                               {},
+                               app == found_by ? game.rom : seen_by(*app, game.path)});
+        return players;
+    }
     // Games discovered for these standalone ports keep their emulator association.
     if (found_by != nullptr &&
         (found_by->key == "ps5sx3" || found_by->key == "psp5" || found_by->key == "trinity360"))
@@ -2683,10 +2696,6 @@ std::vector<Player> players_for(const Emulator &emulator, const Title &game)
     standalone("psswanstation", "PSwanStation", game.system == kPs1 && swan_takes(ext));
     standalone("swanstationps5", "SwanStationPS5",
                game.system == kPs1 && (swan_takes(ext) || ext == "m3u"));
-    standalone("eden", "ProsperoEden", game.system == kSwitch && eden_takes(ext));
-    standalone("eglantineps5", "EglantinePS5",
-               (game.system == kSwitch || game.system == kSwitch2) &&
-                   (ext == "xci" || ext == "nsp" || ext == "nup"));
     standalone("ecam", "PS5-ECAM", ecam_takes(game.system, ext));
     standalone("xpsemu", "XPSemu", game.system == kXbox && xps_takes(ext));
     standalone("megastation", "MegaStation", sega_system(ext, true) == game.system);

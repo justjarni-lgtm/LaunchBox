@@ -115,6 +115,37 @@ TEST_F(LibraryDesign, PlatformTabExpandsAndCollapsesThePs5Library)
     EXPECT_TRUE(played(Cue::modal_open));
 }
 
+TEST_F(LibraryDesign, RetroArchOpensGameBoyLibraryAndReturnsThroughTheSubmenu)
+{
+    hui::library::Title game;
+    game.id = "rom-000000000f00";
+    game.name = "Pocket";
+    game.system = "Nintendo - Game Boy";
+    game.path = game.rom = "/data/games/Pocket.gb";
+    game.source = hui::library::Source::image;
+    library_.titles.push_back(game);
+    library_.scanned = true;
+    auto design = hui::concepts::make_library(context_);
+    send(*design, idle(), 1.1f);
+    send(*design, nav(Direction::down));
+    send(*design, nav(Direction::down));
+    for (int i = 0; i < 3; ++i)
+        send(*design, nav(Direction::right));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::select));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::west));
+    EXPECT_TRUE(played(Cue::modal_open));
+    send(*design, press(hui::Action::back));
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::select));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::west));
+    EXPECT_TRUE(played(Cue::modal_open));
+}
+
 TEST_F(LibraryDesign, HomeShortcutsOpenMediaAndHomebrewLibraries)
 {
     const auto path = std::filesystem::path(::testing::TempDir()) / "orion-homebrew-list";
@@ -126,7 +157,7 @@ TEST_F(LibraryDesign, HomeShortcutsOpenMediaAndHomebrewLibraries)
     auto design = with_fixture(false);
     for (const int shortcut : {1, 3})
     {
-        for (int row = 0; row < 4; ++row)
+        for (int row = 0; row < 3; ++row)
             send(*design, nav(Direction::down));
         for (int i = 0; i < shortcut; ++i)
             send(*design, nav(Direction::right));
@@ -218,7 +249,7 @@ TEST_F(LibraryDesign, PayloadFavouritesPersistAndFilterTheLocalCatalogue)
     library_.titles.push_back(payload);
     auto design = hui::concepts::make_library(context_);
     send(*design, idle(), 1.1f);
-    for (int row = 0; row < 4; ++row)
+    for (int row = 0; row < 3; ++row)
         send(*design, nav(Direction::down));
     send(*design, nav(Direction::right));
     send(*design, nav(Direction::right));

@@ -386,9 +386,11 @@ void SettingsPanel::set_theme(const ui::Theme &theme, bool reduced_motion)
                              .with_alpha(std::max(0.82f, denser.surface.a));
     if (hub_navigation_)
     {
+        denser.accent = gfx::Color::rgb(0xa477ff);
         denser.surface = gfx::mix(gfx::Color::rgb(0x050812), denser.accent, 0.13f);
-        denser.page = gfx::Color::rgb(0x050812);
+        denser.page = gfx::Color::rgb(0x040710);
     }
+    sheet_.style.height = hub_navigation_ ? 984.0f : 0.0f;
     sheet_.style.theme = form_.style.theme = nav_.style.theme = denser;
     sheet_.style.reduced_motion = form_.style.reduced_motion = nav_.style.reduced_motion =
         reduced_motion;
@@ -2374,18 +2376,21 @@ void SettingsPanel::update(float dt)
     // Wide enough for the rows and their values, and no wider: the rest of
     // the screen is the preview.
     constexpr float kPanel = 820.0f;
-    width_.target = previewing() ? kPanel : gfx::kVirtualWidth;
+    const bool preview = previewing();
+    const float full = hub_navigation_ ? 1624.0f : gfx::kVirtualWidth;
+    sheet_.style.edge = hub_navigation_ && !preview ? ui::SheetEdge::center : ui::SheetEdge::right;
+    sheet_.style.frosted = !hub_navigation_;
+    width_.target = preview ? kPanel : full;
     if (sheet_.style.reduced_motion || !sheet_.visible())
         width_.snap(width_.target);
     else
         width_.update(dt, 14.0f);
-    const float wide =
-        std::clamp((width_.value - kPanel) / (gfx::kVirtualWidth - kPanel), 0.0f, 1.0f);
+    const float wide = std::clamp((width_.value - kPanel) / (full - kPanel), 0.0f, 1.0f);
     if (sheet_.style.size != width_.value || wide != wide_)
     {
         sheet_.style.size = width_.value;
         // No veil over what is being previewed.
-        sheet_.style.scrim = 0.35f * wide;
+        sheet_.style.scrim = (hub_navigation_ ? 0.93f : 0.35f) * wide;
         wide_ = wide;
         layout();
     }

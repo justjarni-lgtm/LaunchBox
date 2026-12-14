@@ -64,14 +64,20 @@ From **Payloads**, press **Right** to browse the alphabetical catalog and
 about the selected entry and transfer activity. **L1** changes the startup
 queue for eligible installed entries.
 
-**Settings → Display** controls which platform tiles appear on Home. The
-2DS tile opens the same compatible library as 3DS. Retro platforms depend on
-installed emulators or RetroArch cores. **Manage Games** has direct entries
-for the local File Manager and a filtered local PKG browser.
+**Settings → Display** controls which platform tiles appear. Visible tiles
+resize to fill their row. Open **RetroArch** to reach its alphabetical
+platform libraries, or open **Manage Games → TorBox Downloader** for TorBox.
+Retro libraries use installed RetroArch cores, and Switch and Switch 2 use
+EglantinePS5. PS5-ECAM reports a shared 3DS software family with no separate 2DS
+catalog, so Limitless does not copy all 3DS titles into the 2DS tile.
 
-To use a startup video, put an H.264 MP4 at `/data/orion/splash.mp4`. It plays
-once at double speed. Press Cross or Circle to skip it. Put an H.264 clip at
-`/data/orion/boot.mp4` to play it once before opening a game or app through the hub. Select **Theme Options
+Payload catalog images match each entry's `icon_key` against the Payload Manager
+mirror's icon catalog. The bundled snapshot covers the matching icons available
+at packaging time.
+
+Put the startup clip at `/data/orion/first boot.mp4` and the launch and return
+clip at `/data/orion/bootafter.mp4`. Both use H.264 MP4. The clips play once.
+Cross or Circle skips the startup clip, and Circle cancels a pending launch. Select **Theme Options
 → Background picture** to choose a custom still or animated image.
 
 

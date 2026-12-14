@@ -994,9 +994,15 @@ TEST(Emulators, ListsPSwanStationAndProsperoEdenGames)
     EXPECT_EQ(roms[2].name, "Moon Garden");
     EXPECT_EQ(roms[2].system, "Nintendo - Switch");
     const std::vector<library::Player> players = library::players_for(emulator, roms[2]);
-    ASSERT_EQ(players.size(), 2u);
-    EXPECT_EQ(players[0].key, "eden");
-    EXPECT_EQ(players[1].key, "ecam");
+    EXPECT_TRUE(players.empty());
+    auto with_eglantine = emulator;
+    library::EmulatorApp eglantine;
+    eglantine.key = "eglantineps5";
+    eglantine.name = "EglantinePS5";
+    with_eglantine.apps.push_back(eglantine);
+    const auto exclusive = library::players_for(with_eglantine, roms[2]);
+    ASSERT_EQ(exclusive.size(), 1u);
+    EXPECT_EQ(exclusive[0].key, "eglantineps5");
     // A Switch folder is no PS1 folder.
     EXPECT_EQ(
         library::scan_game_folder(emulator, {switch_games.string(), "", "psswanstation"}, &roms),
