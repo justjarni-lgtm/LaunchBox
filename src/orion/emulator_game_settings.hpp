@@ -90,7 +90,14 @@ class GameProfile
     bool open(const std::string &root, const std::string &serial, const std::string &state_dir);
     bool open_ps5sx2(const std::string &data, const std::string &game,
                      const std::string &state_dir);
-    bool open_ps5x360(const std::string &data, const std::string &id);
+    bool open_ps5x360(const std::string &data, const std::string &id,
+                      const std::string &state = {});
+    static bool apply_pending_ps5x360(const std::string &data, const std::string &id,
+                                      const std::string &state);
+    bool settings_pending() const
+    {
+        return settings_pending_;
+    }
     bool open_ecam(const std::string &data, const std::string &app, const std::string &path,
                    std::string_view system);
     bool uses_shared_json() const;
@@ -163,6 +170,7 @@ class GameProfile
     std::string write_profile(const std::string &text);
     std::string directory_, path_, wiki_, exchange_, baseline_, recommended_;
     bool custom_ = false;
+    bool settings_pending_ = false;
     ProfileEngine engine_ = ProfileEngine::ps5sx3;
     bool open_flat(const std::string &data, const std::string &disc, const std::string &global,
                    const std::string &exchange, ProfileEngine engine);

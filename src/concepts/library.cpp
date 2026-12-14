@@ -2687,8 +2687,16 @@ class Library final : public app::Concept
             return kSwanSettingsSections;
         if (game_profile_.engine() == orion::ProfileEngine::genesis)
             return kGenesisSettingsSections;
-        if (game_profile_.engine() == orion::ProfileEngine::xpsemu ||
-            game_profile_.engine() == orion::ProfileEngine::ps5x360)
+        static constexpr GameSettingsSection x360[] = {
+            {SettingsCategory::graphics, "Graphics"},
+            {SettingsCategory::performance, "Performance"},
+            {SettingsCategory::audio, "Audio"},
+            {SettingsCategory::controller, "Controller"},
+            {SettingsCategory::system, "System"},
+            {SettingsCategory::advanced, "Advanced Settings"}};
+        if (game_profile_.engine() == orion::ProfileEngine::ps5x360)
+            return x360;
+        if (game_profile_.engine() == orion::ProfileEngine::xpsemu)
             return kXpsSettingsSections;
         return game_profile_.is_ps5sx2()
                    ? std::span<const GameSettingsSection>(kPs2SettingsSections)
@@ -2789,9 +2797,12 @@ class Library final : public app::Concept
                 return true;
             }
         }
+        const auto xbox360_data = "/mnt/sandbox/" + app->title_id + "_000/download0/xbox360ps5";
+        if (ps5x360)
+            orion::GameProfile::apply_pending_ps5x360(xbox360_data, disc,
+                                                      context_.library.state_dir);
         const bool loaded =
-            ps5x360 ? game_profile_.open_ps5x360(
-                          "/mnt/sandbox/" + app->title_id + "_000/download0/xbox360ps5", disc)
+            ps5x360    ? game_profile_.open_ps5x360(xbox360_data, disc, context_.library.state_dir)
             : ps2      ? game_profile_.open_ps5sx2(ps2_data, title.path, context_.library.state_dir)
             : psp      ? game_profile_.open_psp5(app->root, disc, context_.library.state_dir)
             : porpoise ? game_profile_.open_porpoise(
@@ -3043,7 +3054,10 @@ class Library final : public app::Concept
             const bool saved = game_profile_message_.empty();
             if (saved)
                 game_profile_message_ =
-                    "Saved. Changes apply the next time the emulator starts this game.";
+                    game_profile_.settings_pending()
+                        ? "Saved in Limitless. Pending until PS5X360's settings storage is "
+                          "accessible."
+                        : "Saved. Changes apply the next time the emulator starts this game.";
             feedback.play(saved ? audio::Cue::saved : audio::Cue::error);
             return;
         }
@@ -3199,8 +3213,10 @@ class Library final : public app::Concept
                                                                         : "Game Settings",
                  title_x, 190, 24, violet);
         ui::text(list, fonts.regular,
-                 game_profile_.has_custom() ? "Custom profile" : "Emulator defaults", 1724, 153, 23,
-                 muted, gfx::Align::right);
+                 game_profile_.settings_pending() ? "Pending PS5X360 profile"
+                 : game_profile_.has_custom()     ? "Custom profile"
+                                                  : "Emulator defaults",
+                 1724, 153, 23, muted, gfx::Align::right);
         list.rounded_rect({185, 214, 1550, 1}, 0, violet.with_alpha(0.4f));
 
         const auto sections = game_settings_sections();
@@ -11199,8 +11215,15 @@ class Library final : public app::Concept
                       library::porpoise_arguments(launcher, player.rom,
                                                   prefs_.return_on_close || prefs_.launcher_lock);
         else if (app != nullptr && (app->key == "ps5x360" || app->key == "genesisplusgx"))
-            // The game is its first argument, as a file it can open.
+        {
+            if (app->key == "ps5x360" &&
+                !orion::GameProfile::apply_pending_ps5x360(
+                    "/mnt/sandbox/" + app->title_id + "_000/download0/xbox360ps5",
+                    library::xbox360_title_id(title->path), dir))
+                show_note(false, "PS5X360 launch will use its current settings. Saved changes are "
+                                 "still pending.");
             request = launcher + "\n" + library::game_arguments(player.rom);
+        }
         else if (xpsemu)
             // XPSemu reads and removes its dashboard's one-shot launch file.
             request = launcher + "\n@install " + staged_xbox + "\t/data/xpsemu/launch.txt\n";

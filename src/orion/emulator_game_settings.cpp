@@ -1682,6 +1682,24 @@ constexpr ProfileField kPs5X360Fields[] = {
      "@global",
      {},
      "Default|0%|5%|10%|15%|20%|25%"},
+    {Category::controller,
+     "Phone camera motion",
+     "Receives motion diagnostics from the phone settings page.",
+     {},
+     "motion_phone",
+     "@global|0|1",
+     "@global",
+     {},
+     "Default|Off|On"},
+    {Category::system,
+     "Arcade game mode",
+     "Chooses the Xbox Live Arcade trial or full-game mode.",
+     {},
+     "arcade_full",
+     "@global|0|1",
+     "@global",
+     {},
+     "Default|Trial|Full game"},
 };
 
 std::span<const ProfileField> profile_fields(ProfileEngine engine)
@@ -2423,20 +2441,52 @@ bool GameProfile::open_genesis(const std::string &data, std::string_view system,
     return true;
 }
 
-bool GameProfile::open_ps5x360(const std::string &data, const std::string &id)
+bool GameProfile::open_ps5x360(const std::string &data, const std::string &id,
+                               const std::string &state)
 {
     *this = GameProfile{};
     if (!safe_root(data) || id.size() != 8 || id == "00000000" ||
-        id.find_first_not_of("0123456789ABCDEF") != std::string::npos ||
-        !has_file(data + "/settings.txt"))
+        id.find_first_not_of("0123456789ABCDEF") != std::string::npos)
         return false;
     engine_ = ProfileEngine::ps5x360;
-    directory_ = data + "/game-settings";
+    const bool has_state = safe_root(state);
+    settings_pending_ = !has_file(data + "/settings.txt") ||
+                        (has_state && has_file(state + "/pending-ps5x360/" + id + ".txt"));
+    if (settings_pending_ && !has_state)
+        return false;
+    directory_ = settings_pending_ ? state + "/pending-ps5x360" : data + "/game-settings";
     path_ = directory_ + "/" + id + ".txt";
     if (!load_current(baseline_, custom_))
         return false;
     build_settings();
     return true;
+}
+
+bool GameProfile::apply_pending_ps5x360(const std::string &data, const std::string &id,
+                                        const std::string &state)
+{
+    if (!safe_root(state) || id.size() != 8 ||
+        id.find_first_not_of("0123456789ABCDEF") != std::string::npos)
+        return true;
+    const auto pending = state + "/pending-ps5x360/" + id + ".txt";
+    struct stat info = {};
+    if (::lstat(pending.c_str(), &info) != 0)
+        return errno == ENOENT;
+    std::string edits;
+    GameProfile profile;
+    if (!S_ISREG(info.st_mode) || !save::read_file(pending, &edits, kProfileLimit) ||
+        !profile.open_ps5x360(data, id))
+        return false;
+    for (std::size_t i = 0; i < profile.settings_.size(); ++i)
+    {
+        const auto &field = kPs5X360Fields[i];
+        const auto found = locate_field(edits, field);
+        if (!found.valid || (!found.value.empty() && !editable_value(field, found.value)))
+            return false;
+        if (!found.value.empty())
+            profile.settings_[i].value = found.value;
+    }
+    return profile.save().empty() && std::remove(pending.c_str()) == 0;
 }
 
 bool GameProfile::open_xpsemu(const std::string &data, const std::string &disc,
@@ -2909,7 +2959,7 @@ std::string GameProfile::save()
             continue;
         auto field = profile_fields(engine_)[i];
         field.options = settings_[i].options;
-        if (settings_[i].value == "@global")
+        if (settings_[i].value == "@global" && !settings_pending_)
         {
             const auto location = locate_field(next, field);
             if (!location.valid)

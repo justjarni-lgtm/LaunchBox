@@ -516,6 +516,28 @@ TEST(OrionPs5X360, WritesOnlySelectedGameOverridesAndKeepsUnknownKeys)
     EXPECT_EQ(text, "# preserve\nunknown=72\n");
 }
 
+TEST(OrionPs5X360, OpensAllControlsOfflineAndAppliesPendingValuesWhenAvailable)
+{
+    const auto state = fresh_dir("orion-ps5x360-pending");
+    const auto data = state + "/native";
+    const std::string id = "545407F2";
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_ps5x360(data, id, state));
+    EXPECT_TRUE(profile.settings_pending());
+    EXPECT_EQ(profile.settings().size(), 34u);
+    ASSERT_TRUE(profile.change(0, 1));
+    ASSERT_TRUE(profile.change(0, 1));
+    EXPECT_TRUE(profile.save().empty());
+    EXPECT_FALSE(orion::GameProfile::apply_pending_ps5x360(data, id, state));
+    ASSERT_TRUE(save::ensure_directory(data));
+    ASSERT_TRUE(save::write_atomic(data + "/settings.txt", "image_filter=0\n").empty());
+    ASSERT_TRUE(orion::GameProfile::apply_pending_ps5x360(data, id, state));
+    EXPECT_TRUE(orion::GameProfile::apply_pending_ps5x360(data, id, state));
+    ASSERT_TRUE(profile.open_ps5x360(data, id, state));
+    EXPECT_FALSE(profile.settings_pending());
+    EXPECT_EQ(profile.settings()[0].value, "1");
+}
+
 TEST(OrionPorpoise, UsesSelectedStorageAndPreservesUnrelatedSettings)
 {
     const auto root = fresh_dir("orion-porpoise-profiles");
