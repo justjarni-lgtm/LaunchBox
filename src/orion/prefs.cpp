@@ -859,7 +859,13 @@ LibraryPrefs load_prefs(const std::string &state_dir)
         folder.path = value["path"].string_or("");
         folder.system = value["system"].string_or("");
         folder.emulator = value["emulator"].string_or("");
-        if (valid_art_dir(folder.path) && folder.system.size() <= 80 &&
+        bool valid_path = valid_art_dir(folder.path);
+#if !defined(__PROSPERO__)
+        // Host libraries can live outside the console's storage mounts.
+        if (!valid_path && folder.path.starts_with('/') && folder.path.size() < 156)
+            valid_path = valid_art_dir("/data" + folder.path);
+#endif
+        if (valid_path && folder.system.size() <= 80 &&
             folder.emulator.size() <= 16 && prefs.rom_folders.size() < 16)
             prefs.rom_folders.push_back(std::move(folder));
     }

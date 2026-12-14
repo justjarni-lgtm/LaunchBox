@@ -153,8 +153,9 @@ TEST_F(LibraryDesign, L2DeletesOnlyTheVerifiedExtractedGameFolder)
     const auto root = std::filesystem::path(::testing::TempDir()) / "orion-direct-folder-delete";
     std::filesystem::remove_all(root);
     const auto game = root / "games/Selected";
-    ASSERT_TRUE(hui::save::ensure_directory(game.string()));
-    ASSERT_TRUE(hui::save::ensure_directory((root / "games/Other").string()));
+    ASSERT_TRUE(std::filesystem::create_directories(game));
+    ASSERT_TRUE(std::filesystem::create_directories(root / "games/Other"));
+    ASSERT_TRUE(std::filesystem::create_directories(root / "orion"));
     const std::string file = (game / "default.xex").string();
     const auto other = root / "games/Other/default.xex";
     ASSERT_TRUE(hui::save::write_atomic(file, "XEX2").empty());
