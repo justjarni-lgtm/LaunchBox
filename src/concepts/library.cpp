@@ -4378,6 +4378,15 @@ class Library final : public app::Concept
                                accent.with_alpha(focused ? 1.0f : 0.65f));
             if (focused)
                 draw_hub_electricity(list, card);
+            if (i == kHubRetroarch)
+            {
+                if (const auto *logo = platform_image(tile.logo))
+                    draw_platform_image(list, *logo, {card.x + 20, card.cy() - 33, 66, 66}, ink);
+                ui::text(list, fonts.semibold, tile.label, card.x + 96, card.cy() + 8, 24, ink);
+                if (focused)
+                    list.pop_transform();
+                continue;
+            }
             const auto *hardware = platform_image(std::string("hardware-") + tile.logo);
             const Rect logo{card.x + 10, card.y + (hardware ? 4.0f : 12.0f), card.w - 20,
                             hardware ? 22.0f : 27.0f};
@@ -5117,7 +5126,7 @@ class Library final : public app::Concept
                      : payloads             ? "No payloads found"
                      : media                ? "No installed media apps found"
                      : homebrew             ? "No homebrew found"
-                     : hub_mode_ == kHub2ds ? "No separate 2DS entries reported by PS5-ECAM"
+                     : hub_mode_ == kHub2ds ? "No separate 2DS entries in PS5-ECAM"
                                             : "No games found",
                      115, 249, 23, muted);
         }
