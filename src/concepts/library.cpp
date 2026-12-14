@@ -13,6 +13,7 @@
 
 #include "concepts/concepts.hpp"
 
+#include "core/sha256.hpp"
 #include "core/save_file.hpp"
 #include "core/tween.hpp"
 #include "library/animation.hpp"
@@ -284,6 +285,7 @@ enum : int
     kItemFoundServer = 11000, // + an index in found_servers_
     kItemFoundShare = 11500,  // + an index in found_shares_
     kItemTabPlace = 12000, // where a new tab goes: 0 the tab bar, else 1 + an index in place_keys_
+    kItemPayloadDownload = 14000,
     kItemCheatRunnerEntry = 15000,
     kItemCopyGameSettings = 16000,
     kItemPs2ModGroup = 17000,
@@ -1907,7 +1909,7 @@ class Library final : public app::Concept
                 hub_action_ = std::clamp(hub_action_ + (nav == Direction::right  ? 1
                                                         : nav == Direction::left ? -1
                                                                                  : 0),
-                                         0, kHubActionCount - 1);
+                                         0, hub_mode_ == kHubPayloads ? 5 : kHubActionCount - 1);
             else if (!hub_rows_.empty())
                 hub_row_ =
                     std::clamp(hub_row_ + vertical, 0, static_cast<int>(hub_rows_.size()) - 1);
@@ -1929,6 +1931,8 @@ class Library final : public app::Concept
                     toggle_favourite(title->id, feedback);
                 else if (title && action == 4)
                     ask_payload_update(*title, feedback);
+                else if (action == 5)
+                    open_payload_downloads(feedback);
                 else if (title && action == 0 && !program_sent_)
                     queue_hub_launch(title->id, feedback);
                 return;
@@ -1976,7 +1980,83 @@ class Library final : public app::Concept
         int failed = 0;
         bool update = false;
         std::string error;
+        std::string download_name;
     };
+
+    struct PayloadRelease
+    {
+        const char *name;
+        const char *version;
+        const char *filename;
+        const char *url;
+        const char *sha256;
+    };
+
+    // Reviewed release assets. Updating the catalogue means reviewing and
+    // pinning the new file, so a release cannot silently change the download.
+    static constexpr PayloadRelease kPayloadReleases[] = {
+        {"CheatRunner", "v0.18.1", "CheatRunner.elf",
+         "https://github.com/notmaj0r/CheatRunner/releases/download/v0.18.1/CheatRunner.elf",
+         "80535260027983f09fc9d131e11e13591de61ef5eeea458825598263862d2ce8"},
+        {"FTPServ", "v0.22", "ftpsrv-ps5.elf",
+         "https://github.com/ps5-payload-dev/ftpsrv/releases/download/v0.22/ftpsrv-ps5.elf",
+         "41148c2c1cad1ea9e7cfde03e389fa918e3338e896d06167346de09adbdc8757"},
+    };
+
+    void open_payload_downloads(app::Feedback &feedback)
+    {
+        std::vector<ui::MenuItem> items;
+        for (std::size_t i = 0; i < std::size(kPayloadReleases); ++i)
+        {
+            const auto &release = kPayloadReleases[i];
+            const std::string path = context_.library.state_dir + "/payloads/" + release.filename;
+            const std::string name = std::string(file_exists(path) ? "Update " : "Download ") +
+                                     release.name + " " + release.version;
+            auto item = menu_item(name.c_str());
+            item.tag = kItemPayloadDownload + static_cast<int>(i);
+            items.push_back(std::move(item));
+        }
+        menu_.set_items(std::move(items));
+        menu_.open({1584, 951, 298, 77}, feedback);
+    }
+
+    void download_payload(const PayloadRelease &release, app::Feedback &feedback)
+    {
+        if (payload_import_ || !sys::on_console() || context_.library.state_dir.empty())
+        {
+            show_note(false, payload_import_ ? "A payload transfer is already running"
+                                             : "Payload downloads run on the PS5");
+            feedback.play(audio::Cue::error);
+            return;
+        }
+        const std::string dir = context_.library.state_dir + "/payloads";
+        auto result = std::make_shared<PayloadImport>();
+        result->download_name = std::string(release.name) + " " + release.version;
+        payload_import_ = result;
+        std::thread(
+            [result, dir, release]
+            {
+                constexpr std::size_t limit = 16u << 20;
+                const std::string path = dir + "/" + release.filename;
+                std::string bytes;
+                if (save::read_file(path, &bytes, limit) && sha256_hex(bytes) == release.sha256)
+                    ++result->skipped;
+                else if (!sys::http_get(release.url, limit, &bytes, &result->error))
+                {
+                    if (result->error.empty())
+                        result->error = "The release file could not be downloaded.";
+                }
+                else if (sha256_hex(bytes) != release.sha256)
+                    result->error = "The release file did not match its pinned checksum.";
+                else if (!save::ensure_directory(dir) || !save::write_atomic(path, bytes).empty())
+                    result->error = "The release file could not be saved.";
+                else
+                    ++result->copied;
+                result->done.store(true);
+            })
+            .detach();
+        feedback.play(audio::Cue::select);
+    }
 
     bool managed_payload(const Title &title) const
     {
@@ -2106,6 +2186,15 @@ class Library final : public app::Concept
         const auto result = std::exchange(payload_import_, {});
         if (result->copied > 0)
             context_.rescan_requested = true;
+        if (!result->download_name.empty())
+        {
+            payload_activity_ = !result->error.empty() ? result->error
+                                : result->skipped > 0
+                                    ? result->download_name + " is already installed"
+                                    : result->download_name + " downloaded and verified";
+            show_note(result->error.empty(), payload_activity_);
+            return;
+        }
         if (result->update)
         {
             payload_activity_ = !result->error.empty() ? result->error
@@ -3893,8 +3982,10 @@ class Library final : public app::Concept
         ui::text(list, fonts.display, "Transfers and activity", 779, 760, 29, ink);
         const int total = payload_import_ ? payload_import_->total.load() : -1;
         const int processed = payload_import_ ? payload_import_->processed.load() : 0;
-        const std::string state = payload_import_ && total < 0 ? "Scanning USB…"
-                                  : payload_import_            ? std::to_string(processed) + " / " +
+        const std::string state = payload_import_ && !payload_import_->download_name.empty()
+                                      ? "Downloading " + payload_import_->download_name + "…"
+                                  : payload_import_ && total < 0 ? "Scanning USB…"
+                                  : payload_import_ ? std::to_string(processed) + " / " +
                                                           std::to_string(total) + " files processed"
                                   : program_sent_             ? "Waiting for the ELF loader…"
                                   : payload_activity_.empty() ? "No active transfers"
@@ -3910,14 +4001,18 @@ class Library final : public app::Concept
                                   cyan);
         }
         const Title *selected = hub_title();
-        const std::array<const char *, 5> actions{
-            "Run Payload", "Import USB", "Delete · L2",
+        const std::array<const char *, 6> actions{
+            "Run Payload",
+            "Import USB",
+            "Delete · L2",
             selected && favourite_of(selected->id) ? "Unfavourite · R2" : "Favourite · R2",
-            "Update from USB"};
+            "Update from USB",
+            "Downloads"};
         for (int i = 0; i < static_cast<int>(actions.size()); ++i)
         {
-            const Rect button{38.0f + i * 371.0f, 951, 360, 77};
-            const bool available = i == 1 || (selected && (i != 4 || managed_payload(*selected)));
+            const Rect button{38.0f + i * 309.0f, 951, 298, 77};
+            const bool available =
+                i == 1 || i == 5 || (selected && (i != 4 || managed_payload(*selected)));
             hub_panel(list, button, hub_pane_ == HubPane::actions && hub_action_ == i, cyan);
             ui::text(list, fonts.semibold, actions[i], button.cx(), button.y + 48, 28,
                      available ? ink : muted, gfx::Align::center);
@@ -9557,6 +9652,12 @@ class Library final : public app::Concept
         const int tag = menu_.items()[static_cast<std::size_t>(menu_.focus())].tag;
         if (menu_.is_open())
             menu_.close(feedback);
+        if (tag >= kItemPayloadDownload &&
+            tag < kItemPayloadDownload + static_cast<int>(std::size(kPayloadReleases)))
+        {
+            download_payload(kPayloadReleases[tag - kItemPayloadDownload], feedback);
+            return;
+        }
         if (tag >= kItemPs2ModGroup && !game_profile_id_.empty())
         {
             const auto index = static_cast<std::size_t>(tag - kItemPs2ModGroup);

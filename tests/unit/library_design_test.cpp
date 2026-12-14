@@ -156,6 +156,12 @@ TEST_F(LibraryDesign, PayloadFavouritesPersistAndFilterTheLocalCatalogue)
     EXPECT_TRUE(played(Cue::modal_open));
     send(*design, press(hui::Action::back));
     EXPECT_TRUE(played(Cue::modal_close));
+    send(*design, nav(Direction::right));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::modal_open));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::modal_close));
 }
 
 TEST_F(LibraryDesign, R2OpensNativeCheatsPageAndBackRestoresTheGame)
