@@ -1723,7 +1723,8 @@ class Library final : public app::Concept
                             : hub_mode_ == kHubPayloads
                                 ? title.source == library::Source::payload &&
                                       removed_ids_.count(title.id) == 0 &&
-                                      !prefs_.title_hidden(title.id)
+                                      !prefs_.title_hidden(title.id) &&
+                                      (!payload_favourites_only_ || favourite_of(title.id))
                             : hub_mode_ == kHubFavourites ? local_game && favourite_of(title.id)
                             : hub_mode_ == kHubMedia ? title.category == library::Category::media &&
                                                            removed_ids_.count(title.id) == 0 &&
@@ -1824,6 +1825,19 @@ class Library final : public app::Concept
                 ask_direct_delete(*title, feedback);
             return;
         }
+        if (hub_mode_ == kHubPayloads && input.is_pressed(Action::menu))
+        {
+            payload_favourites_only_ = !payload_favourites_only_;
+            rebuild_hub();
+            feedback.play(audio::Cue::tab);
+            return;
+        }
+        if (hub_mode_ == kHubPayloads && input.is_pressed(Action::jump_next))
+        {
+            if (const Title *title = hub_title())
+                toggle_favourite(title->id, feedback);
+            return;
+        }
         if (hub_mode_ == kHubPayloads && input.is_pressed(Action::west))
         {
             import_usb_payloads(feedback);
@@ -1893,7 +1907,7 @@ class Library final : public app::Concept
                 hub_action_ = std::clamp(hub_action_ + (nav == Direction::right  ? 1
                                                         : nav == Direction::left ? -1
                                                                                  : 0),
-                                         0, hub_mode_ == kHubPayloads ? 2 : kHubActionCount - 1);
+                                         0, kHubActionCount - 1);
             else if (!hub_rows_.empty())
                 hub_row_ =
                     std::clamp(hub_row_ + vertical, 0, static_cast<int>(hub_rows_.size()) - 1);
@@ -1911,7 +1925,11 @@ class Library final : public app::Concept
                     import_usb_payloads(feedback);
                 else if (title && action == 2)
                     ask_direct_delete(*title, feedback);
-                else if (title && !program_sent_)
+                else if (title && action == 3)
+                    toggle_favourite(title->id, feedback);
+                else if (title && action == 4)
+                    ask_payload_update(*title, feedback);
+                else if (title && action == 0 && !program_sent_)
                     queue_hub_launch(title->id, feedback);
                 return;
             }
@@ -1956,9 +1974,38 @@ class Library final : public app::Concept
         int copied = 0;
         int skipped = 0;
         int failed = 0;
+        bool update = false;
+        std::string error;
     };
 
-    void import_usb_payloads(app::Feedback &feedback)
+    bool managed_payload(const Title &title) const
+    {
+        const std::string parent = context_.library.state_dir + "/payloads/";
+        return !context_.library.state_dir.empty() && title.source == library::Source::payload &&
+               title.path.starts_with(parent) &&
+               title.path.find('/', parent.size()) == std::string::npos;
+    }
+
+    void ask_payload_update(const Title &title, app::Feedback &feedback)
+    {
+        if (payload_import_ || !managed_payload(title))
+        {
+            show_note(false, "Only payloads in ORION's local folder can be updated here.");
+            feedback.play(audio::Cue::error);
+            return;
+        }
+        payload_update_path_ = title.path;
+        ui::DialogContent content;
+        content.icon = ui::StatusKind::info;
+        content.title = "Update from USB";
+        content.body = "Replace " + title.path.substr(title.path.rfind('/') + 1) +
+                       " with a same-named file from USB?";
+        content.buttons = {{"Cancel", ui::ButtonKind::secondary, false},
+                           {"Update", ui::ButtonKind::primary, false}};
+        dialog_.open(std::move(content), feedback);
+    }
+
+    void import_usb_payloads(app::Feedback &feedback, std::string update_path = {})
     {
         if (payload_import_ || !sys::on_console() || context_.library.state_dir.empty())
         {
@@ -1967,10 +2014,12 @@ class Library final : public app::Concept
         }
         auto result = std::make_shared<PayloadImport>();
         payload_import_ = result;
+        result->update = !update_path.empty();
         show_note(true, "Looking for ELF files on USB…");
         feedback.play(audio::Cue::select);
         std::thread(
-            [result, destination = context_.library.state_dir + "/payloads"]()
+            [result, destination = context_.library.state_dir + "/payloads",
+             update_path = std::move(update_path)]()
             {
                 std::vector<std::string> sources;
                 for (int drive = 0; drive < 8; ++drive)
@@ -1980,6 +2029,48 @@ class Library final : public app::Concept
                     sources.push_back(root + "/payloads");
                 }
                 const auto files = library::scan_payloads(sources);
+                if (!update_path.empty())
+                {
+                    const auto filename = update_path.substr(update_path.rfind('/') + 1);
+                    const Title *candidate = nullptr;
+                    for (const auto &file : files)
+                    {
+                        if (file.path.substr(file.path.rfind('/') + 1) != filename)
+                            continue;
+                        if (candidate)
+                        {
+                            result->error =
+                                "More than one USB file matches. Leave one copy on USB.";
+                            break;
+                        }
+                        candidate = &file;
+                    }
+                    result->total.store(1);
+                    std::string current, replacement;
+                    struct stat info = {};
+                    if (result->error.empty())
+                    {
+                        if (!candidate)
+                            result->error = "No same-named payload found on USB.";
+                        else if (::lstat(update_path.c_str(), &info) != 0 ||
+                                 !S_ISREG(info.st_mode) ||
+                                 !save::read_file(update_path, &current, 32u << 20))
+                            result->error = "The installed payload could not be read.";
+                        else if (!save::read_file(candidate->path, &replacement, 32u << 20) ||
+                                 !replacement.starts_with("\x7f"
+                                                          "ELF"))
+                            result->error = "The USB file is unreadable or is not an ELF.";
+                        else if (replacement == current)
+                            ++result->skipped;
+                        else if (!save::write_atomic(update_path, replacement).empty())
+                            result->error = "The updated payload could not be saved.";
+                        else
+                            ++result->copied;
+                    }
+                    result->processed.store(1);
+                    result->done.store(true);
+                    return;
+                }
                 result->total.store(static_cast<int>(files.size()));
                 for (const Title &file : files)
                 {
@@ -2015,6 +2106,14 @@ class Library final : public app::Concept
         const auto result = std::exchange(payload_import_, {});
         if (result->copied > 0)
             context_.rescan_requested = true;
+        if (result->update)
+        {
+            payload_activity_ = !result->error.empty() ? result->error
+                                : result->skipped > 0  ? "Payload is already up to date"
+                                                       : "Payload updated from USB";
+            show_note(result->error.empty(), payload_activity_);
+            return;
+        }
         const std::string status = result->copied + result->skipped + result->failed == 0
                                        ? "No ELF files found on USB"
                                        : std::to_string(result->copied) + " imported · " +
@@ -3752,25 +3851,44 @@ class Library final : public app::Concept
         const Color cyan = Color::rgb(0x39baff);
         hub_panel(list, catalog, false, cyan);
         hub_panel(list, activity, false, cyan);
-        ui::text(list, fonts.display, "Available local payloads", 779, 165, 34, ink);
+        ui::text(list, fonts.display, "Local payloads", 779, 165, 34, ink);
+        ui::text(list, fonts.semibold,
+                 payload_favourites_only_ ? "Options · Show all" : "Options · Show favourites",
+                 1848, 164, 22, muted, gfx::Align::right);
         list.line(779, 183, 1849, 183, 1, cyan.with_alpha(0.4f));
         const int count = static_cast<int>(hub_rows_.size());
-        const int first = std::clamp(hub_row_ - 3, 0, std::max(0, count - 7));
-        for (int i = first; i < std::min(count, first + 7); ++i)
+        constexpr int visible = 6;
+        const int first = std::clamp(hub_row_ - 3, 0, std::max(0, count - visible));
+        for (int i = first; i < std::min(count, first + visible); ++i)
         {
             const Title *title = find_title(hub_rows_[static_cast<std::size_t>(i)]);
             if (!title)
                 continue;
             const Rect row{774, 196.0f + (i - first) * 68.0f, 1080, 61};
             hub_panel(list, row, false, cyan);
-            const auto name = fonts.semibold.font->fit(title->name, 24, 950);
+            if (favourite_of(title->id))
+                ui::text(list, fonts.semibold, "Favourite", row.x + row.w - 16, row.y + 25, 20,
+                         Color::rgb(0xffd179), gfx::Align::right);
+            const auto name = fonts.semibold.font->fit(title->name, 24, 925);
             ui::text(list, fonts.semibold, name.c_str(), row.x + 15, row.y + 25, 24, ink);
             const auto path = fonts.regular.font->fit(title->path, 18, 1036);
             ui::text(list, fonts.regular, path.c_str(), row.x + 15, row.y + 49, 18, muted);
         }
         if (count == 0)
-            ui::text(list, fonts.regular, "Import ELF files from USB to add them here.", 779, 230,
-                     24, muted);
+            ui::text(list, fonts.regular,
+                     payload_favourites_only_ ? "No favourites. Press Options to show all payloads."
+                                              : "Import ELF files from USB to add them here.",
+                     779, 230, 24, muted);
+        if (const Title *title = hub_title())
+        {
+            list.line(779, 621, 1849, 621, 1, cyan.with_alpha(0.4f));
+            const auto filename = title->path.substr(title->path.rfind('/') + 1);
+            const auto label = fonts.semibold.font->fit(filename, 22, 760);
+            ui::text(list, fonts.semibold, label.c_str(), 779, 658, 22, ink);
+            const std::string size =
+                hub_title_bytes_ > 0 ? orion::format_bytes(hub_title_bytes_) : "Size unavailable";
+            ui::text(list, fonts.regular, size.c_str(), 1849, 658, 22, muted, gfx::Align::right);
+        }
 
         ui::text(list, fonts.display, "Transfers and activity", 779, 760, 29, ink);
         const int total = payload_import_ ? payload_import_->total.load() : -1;
@@ -3791,11 +3909,15 @@ class Library final : public app::Concept
                 list.rounded_rect({track.x, track.y, track.w * processed / total, track.h}, 6,
                                   cyan);
         }
-        constexpr std::array<const char *, 3> actions{"Run Payload", "Import USB", "Delete · L2"};
+        const Title *selected = hub_title();
+        const std::array<const char *, 5> actions{
+            "Run Payload", "Import USB", "Delete · L2",
+            selected && favourite_of(selected->id) ? "Unfavourite · R2" : "Favourite · R2",
+            "Update from USB"};
         for (int i = 0; i < static_cast<int>(actions.size()); ++i)
         {
-            const Rect button{38.0f + i * 618.0f, 951, 606, 77};
-            const bool available = i == 1 || count > 0;
+            const Rect button{38.0f + i * 371.0f, 951, 360, 77};
+            const bool available = i == 1 || (selected && (i != 4 || managed_payload(*selected)));
             hub_panel(list, button, hub_pane_ == HubPane::actions && hub_action_ == i, cyan);
             ui::text(list, fonts.semibold, actions[i], button.cx(), button.y + 48, 28,
                      available ? ink : muted, gfx::Align::center);
@@ -8661,6 +8783,15 @@ class Library final : public app::Concept
 
     void update_dialog(const InputFrame &input, float dt, app::Feedback &feedback)
     {
+        if (!payload_update_path_.empty())
+        {
+            const ui::Event event = dialog_.handle(input, feedback);
+            if (event == ui::Event::activated && dialog_.choice() == 1)
+                import_usb_payloads(feedback, std::exchange(payload_update_path_, {}));
+            if (!dialog_.is_open())
+                payload_update_path_.clear();
+            return;
+        }
         if (dialog_update_)
         {
             const ui::Event event = dialog_.handle(input, feedback);
@@ -13426,7 +13557,8 @@ class Library final : public app::Concept
     orion::ThemeLibrary themes_; // before the look, which is read through it
     orion::LanguageLibrary languages_;
     std::shared_ptr<PayloadImport> payload_import_;
-    std::string payload_activity_;
+    std::string payload_activity_, payload_update_path_;
+    bool payload_favourites_only_ = false;
     std::string hub_launch_id_;
     float hub_launch_time_ = 0.0f;
     int hub_mode_ = -1; // home; -2 is the existing management library

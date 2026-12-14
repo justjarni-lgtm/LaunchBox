@@ -41,7 +41,12 @@ PS5 Media home.
 press Cross to run it, or L2 to open its delete confirmation. Press Square or
 choose **Import USB** to copy ELF files from a USB drive's root or `payloads`
 folder to `/data/orion/payloads`. Imports preserve existing files with the same
-filename and report the result.
+filename and report the result. Press R2 to star or unstar the selected
+payload and Options to switch between all payloads and favourites. The
+catalogue shows each file's location and the selected file's size. **Update
+from USB** replaces a selected file in ORION's payload folder after
+confirmation. Put one replacement with the same filename on the USB drive.
+Normal USB imports keep existing files.
 
 **Game Settings → System → Launcher Lock Mode** disables ORION's hold-to-exit
 shortcut and requests return-to-ORION after supported launches. Hold L1 and

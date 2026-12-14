@@ -117,6 +117,47 @@ TEST_F(LibraryDesign, PlatformTabExpandsAndCollapsesThePs5Library)
     EXPECT_TRUE(played(Cue::modal_open));
 }
 
+TEST_F(LibraryDesign, PayloadFavouritesPersistAndFilterTheLocalCatalogue)
+{
+    library_.state_dir = ::testing::TempDir() + "orion-payload-favourites";
+    ASSERT_TRUE(hui::save::ensure_directory(library_.state_dir));
+    ASSERT_TRUE(hui::library::save_favourites(library_.state_dir, {}));
+    library_.scanned = true;
+    hui::library::Title payload;
+    payload.id = "elf-0123456789ab";
+    payload.name = "Local tool";
+    payload.path = library_.state_dir + "/payloads/local-tool.elf";
+    payload.source = hui::library::Source::payload;
+    library_.titles.push_back(payload);
+    auto design = hui::concepts::make_library(context_);
+    send(*design, idle(), 1.1f);
+    send(*design, nav(Direction::down));
+    send(*design, nav(Direction::down));
+    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::jump_next));
+    EXPECT_TRUE(played(Cue::favorite_on));
+    EXPECT_EQ(hui::library::load_favourites(library_.state_dir),
+              std::vector<std::string>{payload.id});
+    send(*design, press(hui::Action::menu));
+    EXPECT_TRUE(played(Cue::tab));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::jump_next));
+    EXPECT_TRUE(played(Cue::favorite_off));
+    send(*design, press(hui::Action::jump_next));
+    EXPECT_FALSE(played(Cue::favorite_on));
+    EXPECT_TRUE(hui::library::load_favourites(library_.state_dir).empty());
+    send(*design, press(hui::Action::menu));
+    send(*design, press(hui::Action::jump_next));
+    EXPECT_TRUE(played(Cue::favorite_on));
+    send(*design, nav(Direction::right));
+    for (int i = 0; i < 4; ++i)
+        send(*design, nav(Direction::right));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::modal_open));
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::modal_close));
+}
+
 TEST_F(LibraryDesign, R2OpensNativeCheatsPageAndBackRestoresTheGame)
 {
     auto design = with_fixture(false);

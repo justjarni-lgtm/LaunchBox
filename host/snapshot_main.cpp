@@ -479,6 +479,9 @@ int main(int argc, char **argv)
         scan.roots = {base + "/homebrew"};
         scan.icon_cache = base + "/icon-cache";
         titles.titles = hui::library::scan(scan);
+        if (const char *path = std::getenv("HUI_ORION_PAYLOADS"))
+            for (auto &payload : hui::library::scan_payloads({path}))
+                titles.titles.push_back(std::move(payload));
         titles.scanned = true;
         // Favourites go to the scratch folder and start empty, like settings.
         titles.state_dir = data_root;
@@ -569,7 +572,8 @@ int main(int argc, char **argv)
     };
 
     const bool cheat_pages = std::getenv("HUI_ORION_CHEATS") != nullptr;
-    if (cheat_pages || std::getenv("HUI_ORION_PLATFORM_SWEEP") != nullptr)
+    const bool payload_page = std::getenv("HUI_ORION_PAYLOADS") != nullptr;
+    if (cheat_pages || payload_page || std::getenv("HUI_ORION_PLATFORM_SWEEP") != nullptr)
     {
         shell.show(0, false);
         shell.hide_banner();
@@ -598,6 +602,15 @@ int main(int argc, char **argv)
         constexpr auto back = hui::action_bit(hui::Action::back);
         using hui::Direction;
         step(Direction::none, 0, 85);
+        if (payload_page)
+        {
+            step(Direction::down);
+            step(Direction::down);
+            step(Direction::none, cross);
+            step(Direction::none, hui::action_bit(hui::Action::jump_next));
+            render("payload-favourites");
+            return ok ? 0 : 1;
+        }
         if (cheat_pages)
         {
             const auto r2 = hui::action_bit(hui::Action::jump_next);
