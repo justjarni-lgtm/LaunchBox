@@ -1104,6 +1104,7 @@ class Library final : public app::Concept
         hub_open_ = std::min(1.0f, hub_open_ + dt * 4.5f);
         hub_focus_age_ = focus != hub_focus() ? 0.0f : std::min(0.24f, hub_focus_age_ + dt);
         update_payload_import();
+        follow_folder_delete(feedback);
         update_gameplay_preview(dt);
         update_game_description(hub_mode_ >= 0 && hub_mode_ != kHubManage &&
                                         hub_mode_ != kHubMedia && hub_mode_ != kHubPayloads &&
@@ -1488,8 +1489,8 @@ class Library final : public app::Concept
 
     static constexpr float kStartupSeconds = 1.05f;
     static constexpr int kPlatformColumns = 9;
-    static constexpr std::array<const char *, 4> kHomeShortcuts = {"Payloads", "Media",
-                                                                   "Manage Games", "Homebrew"};
+    static constexpr std::array<const char *, 4> kHomeShortcuts = {"Settings", "Media", "Payloads",
+                                                                   "Homebrew"};
 
     bool starting_up() const
     {
@@ -1805,6 +1806,12 @@ class Library final : public app::Concept
                 return;
             }
         }
+        if (hub_mode_ >= 0 && input.is_pressed(Action::jump_prev))
+        {
+            if (const Title *title = hub_title())
+                ask_direct_delete(*title, feedback);
+            return;
+        }
         if (hub_pane_ == HubPane::video)
         {
             if (input.is_pressed(Action::back))
@@ -1822,13 +1829,6 @@ class Library final : public app::Concept
                 context_.gameplay_preview_seek = input.nav == Direction::left ? -5.0f : 5.0f;
             else if (input.nav == Direction::down && !hub_video_fullscreen_)
                 hub_pane_ = HubPane::actions;
-            return;
-        }
-        if ((hub_mode_ == kHubSearch || hub_mode_ == kHubPayloads) &&
-            input.is_pressed(Action::jump_prev))
-        {
-            if (const Title *title = hub_title())
-                ask_direct_delete(*title, feedback);
             return;
         }
         if (hub_mode_ == kHubPayloads && input.is_pressed(Action::menu))
@@ -1866,8 +1866,7 @@ class Library final : public app::Concept
                     open_details(title->id, feedback, orion::TitleDetails::Page::options);
             return;
         }
-        if (input.is_pressed(Action::north) ||
-            (emulator_game && input.is_pressed(Action::jump_prev)))
+        if (input.is_pressed(Action::north))
         {
             if (hub_mode_ == -1)
                 open_hub(kHubSearch, feedback);
@@ -1901,6 +1900,23 @@ class Library final : public app::Concept
 
             const Direction nav = input.nav;
             const int vertical = nav == Direction::down ? 1 : nav == Direction::up ? -1 : 0;
+            if (hub_mode_ == kHubMedia || hub_mode_ == kHubHomebrew)
+            {
+                if (!hub_rows_.empty() && vertical != 0)
+                {
+                    hub_row_ =
+                        std::clamp(hub_row_ + vertical, 0, static_cast<int>(hub_rows_.size()) - 1);
+                    feedback.play(audio::Cue::focus);
+                }
+                if (const Title *title = hub_title())
+                {
+                    if (input.is_pressed(Action::confirm))
+                        queue_hub_launch(title->id, feedback);
+                    else if (input.is_pressed(Action::west))
+                        open_details(title->id, feedback, orion::TitleDetails::Page::details);
+                }
+                return;
+            }
             if (hub_pane_ == HubPane::actions && nav == Direction::up && hub_preview_ready())
                 hub_pane_ = HubPane::video;
             else if (hub_pane_ == HubPane::actions &&
@@ -2219,8 +2235,11 @@ class Library final : public app::Concept
 
     void open_home_shortcut(int shortcut, app::Feedback &feedback)
     {
-        constexpr int collections[] = {kHubPayloads, kHubMedia, kHubManage, kHubHomebrew};
-        open_hub(collections[shortcut], feedback);
+        constexpr int collections[] = {kHubManage, kHubMedia, kHubPayloads, kHubHomebrew};
+        if (shortcut == 0)
+            open_settings(feedback, orion::SettingsPanel::Section::system);
+        else
+            open_hub(collections[shortcut], feedback);
     }
 
     void update_home(const InputFrame &input, app::Feedback &feedback)
@@ -2304,7 +2323,9 @@ class Library final : public app::Concept
             }
             return;
         }
-        if (input.is_pressed(Action::confirm))
+        if (input.is_pressed(Action::menu))
+            open_hub(kHubManage, feedback);
+        else if (input.is_pressed(Action::confirm))
         {
             if (home_shortcuts_focused_)
                 open_home_shortcut(home_shortcut_, feedback);
@@ -3840,7 +3861,7 @@ class Library final : public app::Concept
         const Color ink = Color::rgb(0xf0f5ff);
         for (int i = 0; i < static_cast<int>(kHomeShortcuts.size()); ++i)
         {
-            constexpr std::uint32_t colours[] = {0xb65bff, 0x39a4ff, 0x25dcad, 0xffa143};
+            constexpr std::uint32_t colours[] = {0x25dcad, 0x39a4ff, 0xb65bff, 0xffa143};
             const Rect card{32.0f + 467.0f * i, 937, 453, 67};
             const bool focused = home_shortcuts_focused_ && home_shortcut_ == i;
             const Color accent = Color::rgb(focused ? 0x42bfff : colours[i]);
@@ -3853,7 +3874,7 @@ class Library final : public app::Concept
             const float y = card.cy();
             const Color icon = Color::rgb(colours[i]);
             list.glow({x - 20, y - 20, 40, 40}, 10, 16, icon.with_alpha(0.4f));
-            if (i == 0)
+            if (i == 2)
             {
                 list.bordered_rect({x - 14, y - 14, 28, 28}, 4, icon.with_alpha(0.1f), 3, icon);
                 for (int pin = -8; pin <= 8; pin += 8)
@@ -3871,12 +3892,10 @@ class Library final : public app::Concept
                 list.line(x - 5, y - 8, x + 8, y, 3, icon);
                 list.line(x + 8, y, x - 5, y + 8, 3, icon);
             }
-            else if (i == 2)
+            else if (i == 0)
             {
-                list.line(x, y - 20, x, y + 7, 5, icon);
-                list.line(x - 10, y - 2, x, y + 8, 5, icon);
-                list.line(x + 10, y - 2, x, y + 8, 5, icon);
-                list.line(x - 20, y + 15, x + 20, y + 15, 5, icon);
+                list.line(x - 15, y + 15, x + 7, y - 7, 8, icon);
+                list.arc(x + 8, y - 8, 12, 4, 0.1f, 4.7f, icon);
             }
             else
             {
@@ -3891,6 +3910,7 @@ class Library final : public app::Concept
         }
         const ui::Hint hints[] = {{confirm, "Open"},
                                   {ui::Button::triangle, "Search"},
+                                  {ui::Button::options, "Manage Games"},
                                   {ui::Button::right_stick, "Settings"}};
         ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, std::size(hints), 1885, true,
                        {.size = 32, .text_size = 22, .cy = 1041});
@@ -4414,8 +4434,8 @@ class Library final : public app::Concept
                                     (query_.empty() ? "" : "  /  " + query_);
         const std::string fitted = fonts.regular.font->fit(summary, 18, 380);
         ui::text(list, fonts.regular, fitted.c_str(), 72, 228, 18, muted);
-        if (hub_mode_ == kHubSearch && hub_title())
-            ui::text(list, fonts.semibold, "L2  Delete", 485, 228, 18, muted, gfx::Align::right);
+        if (!apps && hub_title() && removable(*hub_title()) && hub_title()->remote.empty())
+            ui::text(list, fonts.semibold, "L2  Delete", 560, 228, 18, muted, gfx::Align::right);
         ui::text(list, fonts.regular, kHubStorage[hub_storage_], 691, 228, 18, muted,
                  gfx::Align::right);
         ui::text(list, fonts.semibold, hub_reverse_ ? "Sort: Title (Z–A)" : "Sort: Title (A–Z)",
@@ -4643,38 +4663,36 @@ class Library final : public app::Concept
                 ui::text(list, fonts.semibold, patches.c_str(), title_x + 290, 939, 19,
                          mod_colour(hub_native_mods_.patches));
             }
-            const char *action = results ? "Game Details"
-                                 : homebrew && title->source == library::Source::payload
-                                     ? "Run Payload"
-                                 : apps                       ? "Open App"
-                                 : payloads                   ? "Run Payload"
-                                 : hub_opens_emulator(*title) ? "Open Emulator"
-                                 : hub_can_play(*title)       ? "Launch Game"
-                                                              : "Play Unavailable";
-            const char *actions[] = {action, apps ? "Options" : "Game Settings", "Manage DLC",
-                                     apps ? "Files"
-                                     : orion::cheatrunner::supports(*title)
-                                         ? "Cheats & Patches · R2"
-                                         : "Manage Patches",
-                                     apps ? "App Info" : "Game Info"};
-            const bool dlc = shows_installed_content(*title);
-            int slot = 0;
-            for (int i = 0; i < kHubActionCount; ++i)
+            if (!apps)
             {
-                if (i == 2 && !dlc)
-                    continue;
-                const float stride = 1855.0f / (dlc ? 5 : 4);
-                const Rect button{38.0f + slot++ * stride, 982, stride - 11, 66};
-                const bool focused = hub_pane_ == HubPane::actions && hub_action_ == i;
-                if (focused)
-                    push_hub_focus(list, button);
-                hub_panel(list, button, focused, cyan);
-                if (focused)
-                    draw_hub_electricity(list, button);
-                ui::text(list, fonts.semibold, actions[i], button.cx(), button.y + 43, 28, ink,
-                         gfx::Align::center);
-                if (focused)
-                    list.pop_transform();
+                const char *action = results                      ? "Game Details"
+                                     : hub_opens_emulator(*title) ? "Open Emulator"
+                                     : hub_can_play(*title)       ? "Launch Game"
+                                                                  : "Play Unavailable";
+                const char *actions[] = {action, "Game Settings", "Manage DLC",
+                                         orion::cheatrunner::supports(*title)
+                                             ? "Cheats & Patches · R2"
+                                             : "Manage Patches",
+                                         "Game Info"};
+                const bool dlc = shows_installed_content(*title);
+                int slot = 0;
+                for (int i = 0; i < kHubActionCount; ++i)
+                {
+                    if (i == 2 && !dlc)
+                        continue;
+                    const float stride = 1855.0f / (dlc ? 5 : 4);
+                    const Rect button{38.0f + slot++ * stride, 982, stride - 11, 66};
+                    const bool focused = hub_pane_ == HubPane::actions && hub_action_ == i;
+                    if (focused)
+                        push_hub_focus(list, button);
+                    hub_panel(list, button, focused, cyan);
+                    if (focused)
+                        draw_hub_electricity(list, button);
+                    ui::text(list, fonts.semibold, actions[i], button.cx(), button.y + 43, 28, ink,
+                             gfx::Align::center);
+                    if (focused)
+                        list.pop_transform();
+                }
             }
         }
         else
@@ -4684,6 +4702,23 @@ class Library final : public app::Concept
                      : payloads ? "Press Square to import ELF files from USB"
                                 : "No game selected",
                      kHubDetails.cx(), kHubDetails.cy(), 26, muted, gfx::Align::center);
+        if (apps)
+        {
+            ui::Hint hints[4];
+            int hint_count = 0;
+            if (title != nullptr)
+            {
+                hints[hint_count++] = {confirm, title->source == library::Source::payload
+                                                    ? "Run Payload"
+                                                    : "Open App"};
+                hints[hint_count++] = {ui::Button::square, "App Info"};
+                if (removable(*title) && title->remote.empty())
+                    hints[hint_count++] = {ui::Button::l2, "Delete"};
+            }
+            hints[hint_count++] = {back, "Back"};
+            ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, hint_count, 58, false,
+                           {.size = 36, .text_size = 24, .cy = 1015});
+        }
         list.pop_transform();
         list.pop_opacity();
         if (hub_video_fullscreen_ && hub_preview_ready())
@@ -8827,7 +8862,7 @@ class Library final : public app::Concept
             return !title.path.empty();
         // An installed app goes through the system's own uninstall; never
         // ORION itself, which is open.
-        if (title.source == library::Source::installed && title.id == own_title_id())
+        if (title.id == own_title_id())
             return false;
         if (title.path.empty() && title.source != library::Source::installed)
             return false;
@@ -8839,10 +8874,94 @@ class Library final : public app::Concept
         return true;
     }
 
+    // Only a verified, dedicated game directory can be removed as a unit.
+    // A file that shares its directory with other titles stays a file deletion.
+    std::string game_folder_to_delete(const Title &title) const
+    {
+        if (!title.is_rom() || !title.path.starts_with('/') ||
+            title.path.find("..") != std::string::npos ||
+            title.path.find("//") != std::string::npos ||
+            title.path.find("/./") != std::string::npos)
+            return {};
+        const auto &path = title.path;
+        std::string folder;
+        constexpr std::string_view ps3_boot = "/USRDIR/EBOOT.BIN";
+        if (title.system == "Sony - PlayStation 3" && path.ends_with(ps3_boot))
+        {
+            folder = path.substr(0, path.size() - ps3_boot.size());
+            std::string sfo;
+            Title game;
+            if (title.serial.empty() || !save::read_file(folder + "/PARAM.SFO", &sfo, 64u << 10) ||
+                !library::read_param_sfo(sfo, &game) || game.id != title.serial)
+                return {};
+        }
+        else if ((title.system == "Nintendo - Wii U" && path.ends_with("/title.tmd")) ||
+                 (title.system == "Microsoft - Xbox 360" && path.ends_with("/default.xex")))
+            folder = path.substr(0, path.rfind('/'));
+        else
+            return {};
+
+        if (folder.empty())
+            return {};
+        if (sys::on_console())
+        {
+            const std::string drive = orion::drive_of(folder);
+            if (!folder.starts_with("/data/") &&
+                !(drive.starts_with("/mnt/") && folder.size() > drive.size()))
+                return {};
+        }
+        bool below_library_root = false;
+        for (const auto &configured : prefs_.rom_folders)
+        {
+            std::string_view root = configured.path;
+            while (root.size() > 1 && root.ends_with('/'))
+                root.remove_suffix(1);
+            if (root.empty())
+                continue;
+            if (folder == root || (root.starts_with(folder) && root[folder.size()] == '/'))
+                return {};
+            if (folder.starts_with(root) && folder[root.size()] == '/')
+                below_library_root = true;
+        }
+        if (!below_library_root)
+            return {};
+        const std::string prefix = folder + "/";
+        const auto includes_folder = [&](std::string_view item)
+        { return item == folder || item.starts_with(prefix); };
+        if (includes_folder(context_.library.state_dir) ||
+            includes_folder(context_.library.self_path))
+            return {};
+        for (const auto &app : context_.library.emulator.apps)
+            if (includes_folder(app.root))
+                return {};
+        for (const auto &other : titles())
+            if (other.id != title.id && includes_folder(other.path))
+                return {};
+
+        // A configured path may traverse a link. Never recurse through it.
+        for (std::size_t end = folder.find('/', 1);; end = folder.find('/', end + 1))
+        {
+            struct stat info = {};
+            const auto prefix = folder.substr(0, end);
+            if (::lstat(prefix.c_str(), &info) != 0 || !S_ISDIR(info.st_mode))
+                return {};
+            if (end == std::string::npos)
+                break;
+        }
+        const auto parent = folder.substr(0, folder.rfind('/'));
+        struct stat scope = {}, above = {}, boot = {};
+        if (::lstat(folder.c_str(), &scope) != 0 || ::lstat(parent.c_str(), &above) != 0 ||
+            scope.st_dev != above.st_dev || ::lstat(path.c_str(), &boot) != 0 ||
+            !S_ISREG(boot.st_mode) || boot.st_dev != scope.st_dev)
+            return {};
+        return folder;
+    }
+
     void ask_direct_delete(const Title &title, app::Feedback &feedback)
     {
-        if (!removable(title) || !title.remote.empty() ||
-            (title.is_rom() && title.path.ends_with("/USRDIR/EBOOT.BIN")))
+        if (!removable(title) || !title.remote.empty() || folder_delete_ ||
+            (title.is_rom() && title.path.ends_with("/USRDIR/EBOOT.BIN") &&
+             game_folder_to_delete(title).empty()))
         {
             show_note(false, "Direct delete is unavailable for this entry");
             feedback.play(audio::Cue::error);
@@ -8899,6 +9018,14 @@ class Library final : public app::Concept
             return;
         remove_kind_ = kind;
         remove_id_ = title->id;
+        remove_folder_ = kind == kItemRemoveRom ? game_folder_to_delete(*title) : std::string();
+        if (kind == kItemRemoveRom && title->path.ends_with("/USRDIR/EBOOT.BIN") &&
+            remove_folder_.empty())
+        {
+            show_note(false, "ORION could not verify a dedicated folder for this game.");
+            feedback.play(audio::Cue::error);
+            return;
+        }
         remove_hold_ = 0.0f;
         ui::DialogContent content;
         if (kind == kItemRemoveHome)
@@ -8918,6 +9045,8 @@ class Library final : public app::Concept
                 title->source == library::Source::installed
                     ? tr("The console uninstalls it, as Delete on its home screen does. Its "
                          "saved data stays.\nThis cannot be undone.")
+                : !remove_folder_.empty() ? "This game folder and its contents will be erased:\n" +
+                                                remove_folder_ + "\nThis cannot be undone."
                 : kind == kItemRemoveRom && title->source == library::Source::payload
                     ? trf("The ELF file is erased for good:\n{0}\nThis cannot be undone.",
                           {title->path})
@@ -9017,9 +9146,31 @@ class Library final : public app::Concept
             return;
         if (remove_kind_ == kItemRemoveRom)
         {
+            if (!remove_folder_.empty())
+            {
+                if (folder_delete_ || game_folder_to_delete(*title) != remove_folder_)
+                {
+                    show_note(false, "The game folder changed. Review the selection again.");
+                    feedback.play(audio::Cue::error);
+                    return;
+                }
+                auto request = std::make_shared<FolderDelete>();
+                request->id = title->id;
+                request->name = title->name;
+                folder_delete_ = request;
+                std::thread(
+                    [request, path = remove_folder_]
+                    {
+                        request->ok = save::remove_tree(path);
+                        request->done.store(true);
+                    })
+                    .detach();
+                show_note(true, "Deleting " + title->name + "…");
+                return;
+            }
             // A game's file: ORION erases it itself, then looks again.
             struct stat info = {};
-            if (::stat(title->path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) ||
+            if (::lstat(title->path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) ||
                 std::remove(title->path.c_str()) != 0)
             {
                 show_note(false,
@@ -9077,6 +9228,28 @@ class Library final : public app::Concept
         launch_exit_ = 1.6f; // a moment longer: there is more to read
         launch_pending_ = 30.0f;
         feedback.play(audio::Cue::select);
+    }
+
+    struct FolderDelete
+    {
+        std::string id, name;
+        std::atomic<bool> done{false};
+        bool ok = false;
+    };
+
+    void follow_folder_delete(app::Feedback &feedback)
+    {
+        if (!folder_delete_ || !folder_delete_->done.load())
+            return;
+        const auto request = std::exchange(folder_delete_, nullptr);
+        if (request->ok)
+        {
+            removed_ids_.insert(request->id);
+            tabs_changed();
+        }
+        show_note(request->ok, request->ok ? "Deleted " + request->name
+                                           : "Could not fully delete " + request->name);
+        feedback.play(request->ok ? audio::Cue::erase : audio::Cue::error);
     }
 
     // What the launch helper did with a removal while ORION was closed: said
@@ -13839,7 +14012,9 @@ class Library final : public app::Concept
     ui::Menu menu_;
     // Remove: the question and what it is about.
     ui::Dialog dialog_;
-    int remove_kind_ = 0;                         // the menu tag that asked (kItemRemoveHome, ...)
+    int remove_kind_ = 0; // the menu tag that asked (kItemRemoveHome, ...)
+    std::string remove_folder_;
+    std::shared_ptr<FolderDelete> folder_delete_;
     std::string remove_id_;                       // the title or game it is about
     float remove_hold_ = 0.0f;                    // seconds Cross has been held on a delete
     std::unordered_set<std::string> removed_ids_; // gone since the scan: on no tab

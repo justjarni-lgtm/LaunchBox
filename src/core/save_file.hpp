@@ -70,7 +70,7 @@ struct ListingStats
 // it cannot be opened. On the console the C library's readdir returns
 // nothing, so the kernel's records are read directly (getdents).
 std::vector<DirectoryEntry> list_directory(const std::string &directory,
-                                           ListingStats *stats = nullptr);
+                                           ListingStats *stats = nullptr, bool follow_links = true);
 
 // Names of the files in a directory. Reads the build-generated index.txt
 // (one name per line) when present; otherwise lists the directory.

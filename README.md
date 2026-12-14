@@ -20,8 +20,11 @@ between the two lists, and Cross to toggle an entry or queue its collection
 download. When the game is closed, toggles save its CheatRunner autoload
 profile. The queue shows progress and the PS5 displays a notification when
 a collection finishes successfully. Circle returns to the selected game.
-CheatRunner must be running on the console. From **Manage Games → Browse
-games**, press L2 on a game to open its delete confirmation.
+CheatRunner must be running on the console. Press **L2** in the platform
+libraries, Media, or Homebrew to open the selected item's delete confirmation.
+Choose Delete and hold Cross to confirm. Installed apps use the console's
+uninstall service. For local games, the dialog shows the file or verified
+dedicated game folder it will erase.
 
 Gameplay clips play automatically when ORION finds a local file for the game.
 From the action row, press Up to focus the preview. Press Cross to play or pause,
@@ -36,7 +39,10 @@ references. Games without a matched tile still offer **Open Emulator**.
 The Home screen's **Recently Played** row shows games with play history.
 The **Media** shortcut opens installed streaming apps. Install additional
 media apps through the PS5 Media home. **Homebrew** collects the apps and
-local ELF files ORION detects. Press **R3** to open Settings.
+local ELF files ORION detects. In Media and Homebrew, use **Cross** to launch,
+**Square** for app info, and **Circle** to go back. The footer shows these
+controls and never takes focus. Use the **Settings** shortcut or **R3** to
+open Settings. From Home, press **Options** to open Manage Games.
 
 **Payloads** lists local ELF files and shows active transfers. Select a file and
 press Cross to run it, or L2 to open its delete confirmation. Press Square or

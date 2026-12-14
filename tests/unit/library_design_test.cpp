@@ -10,7 +10,9 @@
 #include "orion/prefs.hpp"
 #include "orion/emulator_game_settings.hpp"
 
+#include <chrono>
 #include <cstdio>
+#include <thread>
 #include <filesystem>
 
 #include <string>
@@ -26,11 +28,7 @@ class LibraryDesign : public hui::testing::ConceptFixture
   protected:
     void enter_management(hui::app::Concept &design)
     {
-        send(design, nav(Direction::down), 0.0f);
-        send(design, nav(Direction::down), 0.0f);
-        send(design, nav(Direction::right), 0.0f);
-        send(design, nav(Direction::right), 0.0f);
-        send(design, press(hui::Action::confirm), 0.0f);
+        send(design, press(hui::Action::menu), 0.0f);
         EXPECT_TRUE(played(Cue::select));
     }
 
@@ -129,6 +127,13 @@ TEST_F(LibraryDesign, HomeShortcutsOpenMediaAndHomebrewLibraries)
         send(*design, press(hui::Action::confirm));
         EXPECT_TRUE(played(Cue::select));
         expect_drawable(*design);
+        send(*design, nav(Direction::right));
+        send(*design, press(hui::Action::jump_prev));
+        EXPECT_TRUE(played(Cue::modal_open));
+        send(*design, press(hui::Action::back));
+        send(*design, press(hui::Action::west));
+        EXPECT_TRUE(played(Cue::modal_open));
+        send(*design, press(hui::Action::back));
         // Both fixtures have a launchable title on these shelves.
         send(*design, press(hui::Action::confirm), 0.0f);
         EXPECT_TRUE(played(Cue::select));
@@ -141,6 +146,56 @@ TEST_F(LibraryDesign, HomeShortcutsOpenMediaAndHomebrewLibraries)
         send(*design, nav(Direction::up));
         send(*design, nav(Direction::up));
     }
+}
+
+TEST_F(LibraryDesign, L2DeletesOnlyTheVerifiedExtractedGameFolder)
+{
+    const auto root = std::filesystem::path(::testing::TempDir()) / "orion-direct-folder-delete";
+    std::filesystem::remove_all(root);
+    const auto game = root / "games/Selected";
+    ASSERT_TRUE(hui::save::ensure_directory(game.string()));
+    ASSERT_TRUE(hui::save::ensure_directory((root / "games/Other").string()));
+    const std::string file = (game / "default.xex").string();
+    const auto other = root / "games/Other/default.xex";
+    ASSERT_TRUE(hui::save::write_atomic(file, "XEX2").empty());
+    ASSERT_TRUE(hui::save::write_atomic((game / "game-data.bin").string(), "content").empty());
+    ASSERT_TRUE(hui::save::write_atomic(other.string(), "XEX2").empty());
+    library_.state_dir = (root / "orion").string();
+    hui::orion::LibraryPrefs prefs;
+    prefs.rom_folders.push_back({(root / "games").string(), "Microsoft - Xbox 360", "trinity360"});
+    ASSERT_TRUE(hui::orion::save_prefs(library_.state_dir, prefs));
+    library_.scanned = true;
+    hui::library::Title rom;
+    rom.id = "rom-000000000abc";
+    rom.name = "Selected";
+    rom.system = "Microsoft - Xbox 360";
+    rom.path = rom.rom = file;
+    rom.source = hui::library::Source::image;
+    library_.titles.push_back(rom);
+    auto design = hui::concepts::make_library(context_);
+    send(*design, idle(), 1.1f);
+    for (int i = 0; i < 7; ++i)
+        send(*design, nav(Direction::right));
+    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::jump_prev));
+    ASSERT_TRUE(played(Cue::modal_open));
+    send(*design, nav(Direction::right));
+    send(*design, press(hui::Action::confirm), 0.0f);
+    EXPECT_TRUE(std::filesystem::exists(file));
+    hui::InputFrame held = idle();
+    held.held = hui::action_bit(hui::Action::confirm);
+    for (int frame = 0; frame < 100; ++frame)
+        send(*design, held, 0.0f);
+    for (int i = 0; i < 100 && std::filesystem::exists(game); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        send(*design, idle(), 0.0f);
+    }
+    EXPECT_FALSE(std::filesystem::exists(game));
+    EXPECT_TRUE(std::filesystem::exists(other));
+    send(*design, idle(), 0.0f);
+    expect_drawable(*design);
+    std::filesystem::remove_all(root);
 }
 
 TEST_F(LibraryDesign, PayloadFavouritesPersistAndFilterTheLocalCatalogue)
@@ -159,6 +214,8 @@ TEST_F(LibraryDesign, PayloadFavouritesPersistAndFilterTheLocalCatalogue)
     send(*design, idle(), 1.1f);
     send(*design, nav(Direction::down));
     send(*design, nav(Direction::down));
+    send(*design, nav(Direction::right));
+    send(*design, nav(Direction::right));
     send(*design, press(hui::Action::confirm));
     send(*design, press(hui::Action::jump_next));
     EXPECT_TRUE(played(Cue::favorite_on));

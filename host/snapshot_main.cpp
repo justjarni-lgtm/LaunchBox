@@ -629,6 +629,9 @@ int main(int argc, char **argv)
             step(Direction::right);
             step(Direction::none, cross);
             render("homebrew-shortcut");
+            step(Direction::none, hui::action_bit(hui::Action::jump_prev), 20);
+            render("homebrew-delete");
+            step(Direction::none, back);
             step(Direction::none, hui::action_bit(hui::Action::r3), 20);
             step(Direction::down, 0, 1);
             render("settings-focus-arrival");
@@ -640,6 +643,8 @@ int main(int argc, char **argv)
         {
             step(Direction::down);
             step(Direction::down);
+            step(Direction::right);
+            step(Direction::right);
             step(Direction::none, cross);
             step(Direction::none, hui::action_bit(hui::Action::jump_next));
             render("payload-favourites");
@@ -698,10 +703,7 @@ int main(int argc, char **argv)
             else if (i + 1 < static_cast<int>(std::size(names)))
                 step(Direction::right);
         }
-        step(Direction::down);
-        step(Direction::right);
-        step(Direction::right);
-        step(Direction::none, cross, 30);
+        step(Direction::none, hui::action_bit(hui::Action::menu), 30);
         render("manage-games");
         return ok ? 0 : 1;
     }
