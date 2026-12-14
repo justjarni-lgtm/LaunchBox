@@ -459,8 +459,8 @@ TEST(OrionEglantine, SavesRootAndNestedOverridesForTheSelectedTitle)
     EXPECT_EQ(profile.settings()[2].value, "@global");
     ASSERT_TRUE(profile.change(2, 1));
     const auto renderer =
-        std::find_if(profile.settings().begin(), profile.settings().end(),
-                     [](const auto &setting) { return setting.label == "Renderer"; });
+        std::find_if(profile.settings().begin(), profile.settings().end(), [](const auto &setting)
+                     { return std::string_view(setting.label) == "Renderer"; });
     ASSERT_NE(renderer, profile.settings().end());
     const auto renderer_index = renderer - profile.settings().begin();
     ASSERT_TRUE(profile.change(renderer_index, 1));
