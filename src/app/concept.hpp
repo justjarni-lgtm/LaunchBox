@@ -139,6 +139,9 @@ struct Context
     float gameplay_preview_elapsed = 0.0f;
     float gameplay_preview_duration = 0.0f;
     float gameplay_preview_seek = 0.0f;
+    std::string background_video_path = {};
+    std::uint32_t background_video_texture = 0;
+    float background_video_aspect = 16.0f / 9.0f;
 };
 
 // One frame of a design, back to front:

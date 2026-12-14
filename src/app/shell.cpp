@@ -100,6 +100,7 @@ void Shell::show(std::size_t index, bool animate)
     previous_ = current_;
     current_ = index;
     context_.gameplay_preview_path.clear();
+    context_.background_video_path.clear();
     concepts_[current_]->enter();
     banner_ = kBannerSeconds;
     if (animate)
@@ -119,9 +120,11 @@ Shell::~Shell()
 {
     if (preview_audio_)
         preview_audio_->set_paused(true);
-    video_preview_.cancel = true;
-    if (video_preview_.worker.joinable())
-        video_preview_.worker.join();
+    for (auto *video : {&video_preview_, &background_video_})
+        video->cancel = true;
+    for (auto *video : {&video_preview_, &background_video_})
+        if (video->worker.joinable())
+            video->worker.join();
     for (PictureLoad *load : {&backdrop_, &wallpaper_, &gameplay_preview_})
     {
         load->cancel = true; // a worker waiting for room in its queue stops
@@ -272,9 +275,11 @@ void Shell::load_backdrop()
     load_picture(wallpaper_, context_.wallpaper_path, context_.wallpaper_version, 1920, true);
 }
 
-void Shell::update_video_preview(const std::string &path, float dt, float seek)
+void Shell::update_video_preview(const std::string &path, float dt, float seek, bool background)
 {
-    auto &video = video_preview_;
+    auto &video = background ? background_video_ : video_preview_;
+    auto *audio = background ? nullptr : preview_audio_;
+    const bool paused = !background && context_.gameplay_preview_paused;
     if (video.path != path)
     {
         video.path = path;
@@ -285,9 +290,10 @@ void Shell::update_video_preview(const std::string &path, float dt, float seek)
     }
     if (path.empty())
     {
-        if (preview_audio_)
-            preview_audio_->set_paused(true);
-        context_.gameplay_preview_failed = false;
+        if (audio)
+            audio->set_paused(true);
+        if (!background)
+            context_.gameplay_preview_failed = false;
         const std::lock_guard<std::mutex> lock(video.mutex);
         video.frames.clear();
         return;
@@ -304,7 +310,7 @@ void Shell::update_video_preview(const std::string &path, float dt, float seek)
             video.cancel = true;
             video.restart = true;
         }
-        if (!video.restart && !context_.gameplay_preview_paused)
+        if (!video.restart && !paused)
         {
             if (!video.frames.empty())
             {
@@ -325,20 +331,23 @@ void Shell::update_video_preview(const std::string &path, float dt, float seek)
                 }
             }
         }
-        context_.gameplay_preview_duration = video.restart ? 0.0f : video.duration;
-        context_.gameplay_preview_elapsed = video.position;
+        if (!background)
+        {
+            context_.gameplay_preview_duration = video.restart ? 0.0f : video.duration;
+            context_.gameplay_preview_elapsed = video.position;
+        }
     }
-    context_.gameplay_preview_failed = !video.restart && video.failed.load();
-    if (preview_audio_)
-        preview_audio_->set_paused(video.restart || video.presented_end == 0.0f ||
-                                   context_.gameplay_preview_paused);
+    if (!background)
+        context_.gameplay_preview_failed = !video.restart && video.failed.load();
+    if (audio)
+        audio->set_paused(video.restart || video.presented_end == 0.0f || paused);
     if (!video.restart || video.busy.load())
         return;
 
     if (video.worker.joinable())
         video.worker.join();
-    if (preview_audio_)
-        preview_audio_->discard_buffered();
+    if (audio)
+        audio->discard_buffered();
     {
         const std::lock_guard<std::mutex> lock(video.mutex);
         video.frames.clear();
@@ -350,7 +359,7 @@ void Shell::update_video_preview(const std::string &path, float dt, float seek)
     video.failed = false;
     video.busy = true;
     video.worker = std::thread(
-        [&video, path, start = video.position, ring = preview_audio_]
+        [&video, path, start = video.position, ring = audio, background]
         {
             bool decoded = false;
             library::VideoPreviewDecoder decoder;
@@ -365,7 +374,7 @@ void Shell::update_video_preview(const std::string &path, float dt, float seek)
                     bool room = false;
                     {
                         const std::lock_guard<std::mutex> lock(video.mutex);
-                        room = video.frames.size() < 8;
+                        room = video.frames.size() < (background ? 3u : 8u);
                     }
                     if (!room)
                     {
@@ -445,6 +454,7 @@ void Shell::update(const InputFrame &input, float dt)
     const bool mp4 = context_.gameplay_preview_path.ends_with(".mp4") ||
                      context_.gameplay_preview_path.ends_with(".MP4");
     update_video_preview(mp4 ? context_.gameplay_preview_path : std::string(), dt, seek);
+    update_video_preview(context_.background_video_path, dt, 0.0f, true);
     if (mp4)
         load_picture(gameplay_preview_, {}, 0, 640, true, true);
     else

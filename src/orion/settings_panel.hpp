@@ -103,24 +103,25 @@ class SettingsPanel
         add_rom_folder,    // "Type a path" in the folder browser: the screen asks for one, for
                            // emulator_page()
         add_folder, // "Use this folder" in the folder browser: browse_result(), for emulator_page()
-        copy_backdrops,        // "Copy them again": the screen asks the helper anew
-        folders,               // a game folder changed or went: save and scan again
-        scan_emulators,        // "Scan for emulators" was chosen
-        run_setup,             // "Run setup again": the screen closes Settings and opens the setup
-        sound,                 // a volume changed in the app's Settings (set_app_settings)
-        skip_song,             // "Next song" was chosen
-        check_updates,         // "Check now" (Library, updates)
-        install_update,        // "Install ORION <version>": the screen hands it to the helper
-        language,              // the Language row changed (prefs.language)
-        whats_new,             // "What's new" (About): the screen shows this version's notes
-        type_romm_url,         // "RomM server" was chosen: the screen asks for the address
-        type_romm_code,        // "Pair with RomM" was chosen: the screen asks for the code
-        romm_sync,             // "Sync RomM games" was chosen
-        romm_browse,           // "Browse RomM games": the screen opens the RomM Games screen
-        add_share,             // "Add a network drive": the screen asks for its address
-        scan_shares,           // "Look for games again" (Network drives)
-        remove_share,          // "Remove" on a drive's page: share_id() says which
-        install_game,          // "Install a PS5 game" on a drive's page: share_id() says which
+        copy_backdrops, // "Copy them again": the screen asks the helper anew
+        folders,        // a game folder changed or went: save and scan again
+        scan_emulators, // "Scan for emulators" was chosen
+        run_setup,      // "Run setup again": the screen closes Settings and opens the setup
+        sound,          // a volume changed in the app's Settings (set_app_settings)
+        skip_song,      // "Next song" was chosen
+        check_updates,  // "Check now" (Library, updates)
+        install_update, // "Install ORION <version>": the screen hands it to the helper
+        language,       // the Language row changed (prefs.language)
+        whats_new,      // "What's new" (About): the screen shows this version's notes
+        type_romm_url,  // "RomM server" was chosen: the screen asks for the address
+        type_romm_code, // "Pair with RomM" was chosen: the screen asks for the code
+        romm_sync,      // "Sync RomM games" was chosen
+        romm_browse,    // "Browse RomM games": the screen opens the RomM Games screen
+        add_share,      // "Add a network drive": the screen asks for its address
+        scan_shares,    // "Look for games again" (Network drives)
+        remove_share,   // "Remove" on a drive's page: share_id() says which
+        install_game,   // "Install a PS5 game" on a drive's page: share_id() says which
+        file_manager,
         find_shares,           // "Find drives on this network"
         stop_install,          // "Stop installing" (Network drives)
         console_share,         // "Share this console's drives" flipped: console_share().on says how

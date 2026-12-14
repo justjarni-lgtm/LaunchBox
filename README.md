@@ -30,6 +30,9 @@ Gameplay clips play automatically when ORION finds a local file for the game.
 From the action row, press Up to focus the preview. Press Cross to play or pause,
 Left or Right to seek five seconds, Square for fullscreen, and Circle to return.
 Local MP4 previews play with audio and fill the preview panel.
+ORION loops a separate, silent background video behind the interface. To use
+your own, place an H.264 MP4 at `/data/orion/background.mp4` and reopen ORION.
+Reduced Motion uses the still background.
 
 For PS5SX3 folder games, create the game's tile with **Add to Home Screen**
 in PS5SX3, then rescan in ORION. ORION uses the existing tile when its title ID,
@@ -421,6 +424,22 @@ over the network with an empty password: give your user one, or make a user
 just for sharing (Settings, Accounts, Other users) and add it in the folder's
 Sharing permissions. ORION tries the drive before it keeps it, and says what
 went wrong. The PC can be named by its name or by its IP address.
+
+### Managing local files and installing packages
+
+Open **Settings → Storage → File Manager** and select internal storage,
+extended storage, or a mounted USB drive. **Cross** opens a folder or the
+selected file's actions. **Square** opens a folder's actions. Use **Select for
+copy** or **Select for move**, go to the destination, then choose **Paste here**
+or **Move here**. The file manager also supports creating folders, renaming
+entries and confirming permanent deletion. It refuses name collisions.
+The select-and-paste workflow follows the
+[PS5 Web File Manager](https://github.com/owendswang/ps5-web-file-manager).
+
+Select a single-file PS4 or PS5 `.pkg` and choose **Install package**. ORION
+streams it directly from its drive to the console's installer. Keep the drive
+connected and the existing ORION installer service available throughout the
+transfer. **L3 Activity** shows installation progress and queued packages.
 
 ### Installing PS5 games from a network drive
 

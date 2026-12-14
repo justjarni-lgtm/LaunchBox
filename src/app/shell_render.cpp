@@ -85,14 +85,18 @@ void Shell::upload_picture(PictureLoad &load, gfx::Renderer &renderer, bool let_
         *texture = load.textures[std::min(load.clock.frame, load.textures.size() - 1)];
 }
 
-void Shell::upload_video_preview(gfx::Renderer &renderer)
+void Shell::upload_video_preview(gfx::Renderer &renderer, bool background)
 {
-    auto &video = video_preview_;
+    auto &video = background ? background_video_ : video_preview_;
+    auto &texture =
+        background ? context_.background_video_texture : context_.gameplay_preview_texture;
+    auto &aspect = background ? context_.background_video_aspect : context_.gameplay_preview_aspect;
     if (video.retired != 0)
         renderer.batch().delete_texture(std::exchange(video.retired, 0));
     if (video.path.empty())
     {
         video.retired = std::exchange(video.texture, 0);
+        texture = 0;
         return;
     }
     VideoFrame frame;
@@ -114,17 +118,18 @@ void Shell::upload_video_preview(gfx::Renderer &renderer)
         video.texture = renderer.batch().create_texture(frame.image.width, frame.image.height,
                                                         frame.image.rgba.data());
         video.presented_end = frame.timestamp + frame.delay_ms / 1000.0f;
-        context_.gameplay_preview_aspect =
-            static_cast<float>(frame.image.width) / frame.image.height;
+        aspect = static_cast<float>(frame.image.width) / frame.image.height;
     }
-    if (video.presented_end == 0.0f || video.restart)
+    if (!background && (video.presented_end == 0.0f || video.restart))
         video.retired = std::exchange(video.texture, 0);
-    context_.gameplay_preview_texture = video.texture;
-    context_.gameplay_preview_shown = video.texture != 0 ? video.path : std::string();
+    texture = video.texture;
+    if (!background)
+        context_.gameplay_preview_shown = video.texture != 0 ? video.path : std::string();
 }
 
 void Shell::upload_backdrop(gfx::Renderer &renderer)
 {
+    upload_video_preview(renderer, true);
     // A game's picture stays up until another replaces it; the player's own
     // goes when its path is emptied.
     upload_picture(backdrop_, renderer, false, &context_.backdrop_texture,

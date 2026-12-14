@@ -241,8 +241,9 @@ class Shell
         std::uint32_t texture = 0;
         std::uint32_t retired = 0;
     };
-    void update_video_preview(const std::string &path, float dt, float seek);
-    void upload_video_preview(gfx::Renderer &renderer);
+    void update_video_preview(const std::string &path, float dt, float seek,
+                              bool background = false);
+    void upload_video_preview(gfx::Renderer &renderer, bool background = false);
     void load_backdrop();
     void upload_backdrop(gfx::Renderer &renderer);
     void draw_chrome();
@@ -275,6 +276,7 @@ class Shell
     PictureLoad wallpaper_;
     PictureLoad gameplay_preview_;
     VideoPlayback video_preview_;
+    VideoPlayback background_video_;
     audio::StreamRing *preview_audio_ = nullptr;
 };
 

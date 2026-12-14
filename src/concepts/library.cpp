@@ -216,6 +216,7 @@ enum class Typing : std::uint8_t
     share_password,      // then the password (shown as stars)
     console_user,        // from Settings > Network drives > This console: its user name
     console_password,    // and its password (shown as stars)
+    local_name,
 };
 
 // Tags of the menu items.
@@ -1001,6 +1002,7 @@ class Library final : public app::Concept
         follow_share_check(feedback);
         follow_finder(feedback);
         follow_package(feedback);
+        follow_local_files(feedback);
         follow_uninstall(feedback);
         follow_program(feedback);
         if (registered_.take_finished() && registered_.result().changed)
@@ -1106,6 +1108,7 @@ class Library final : public app::Concept
         update_payload_import();
         follow_folder_delete(feedback);
         update_gameplay_preview(dt);
+        update_background_video(dt);
         update_game_description(hub_mode_ >= 0 && hub_mode_ != kHubManage &&
                                         hub_mode_ != kHubMedia && hub_mode_ != kHubPayloads &&
                                         hub_mode_ != kHubHomebrew
@@ -1267,21 +1270,31 @@ class Library final : public app::Concept
             frame.backdrop.params[0] = drift * 6.0f;
             frame.backdrop.params[1] = std::sin(drift * 0.05f) * 40.0f;
         }
+        const bool video_background =
+            context_.background_video_texture != 0 && !context_.background_video_path.empty();
         const bool own = context_.wallpaper_texture != 0 && !context_.wallpaper_path.empty();
         if (theme_.style == ui::SurfaceStyle::glass)
         {
-            if (!own)
+            if (!own && !video_background)
                 draw_clouds(frame.scene, drift);
             frame.glass = true;
         }
-        if (own)
+        if (video_background)
+        {
+            const Rect screen{0, 0, 1920, 1080};
+            frame.scene.image(context_.background_video_texture, screen,
+                              fill_uv(context_.background_video_aspect), Color::rgb(0xffffff));
+            frame.scene.gradient_rect(screen, 0, Color::rgb(0x030b20, 0.23f),
+                                      Color::rgb(0x030b20, 0.89f));
+        }
+        else if (own)
         {
             draw_wallpaper(frame.scene);
             weather_.draw(frame.scene);
         }
-        if (hub_mode_ == -2)
+        if (hub_mode_ == -2 && !video_background)
             draw_backdrop(frame.scene);
-        else
+        else if (hub_mode_ != -2)
         {
             frame.backdrop.mode = gfx::BackdropMode::gradient;
             frame.backdrop.colors[0] = Color::rgb(hub_mode_ >= 0 ? 0x05070d : 0x070e22);
@@ -1296,7 +1309,7 @@ class Library final : public app::Concept
             frame.backdrop.time = 1.0f - std::cos(phase);
             frame.backdrop.params[0] = wave * 52.0f;
             frame.backdrop.params[1] = std::sin(phase * 2.0f) * 24.0f;
-            if (!own)
+            if (!own && !video_background)
             {
                 const Title *game = hub_mode_ == -1 ? hub_title() : nullptr;
                 const auto *scenery = platform_image("hub-alpine");
@@ -1645,6 +1658,35 @@ class Library final : public app::Concept
                 request->done.store(true);
             })
             .detach();
+    }
+
+    void update_background_video(float dt)
+    {
+        if (context_.settings.reduced_motion || !shown_.motion)
+        {
+            context_.background_video_path.clear();
+            background_video_check_ = 0.0f;
+            return;
+        }
+        background_video_check_ -= dt;
+        if (background_video_check_ > 0.0f)
+            return;
+        background_video_check_ = 2.0f;
+        const auto &themes = context_.library.themes_dir;
+        const auto slash = themes.rfind('/');
+        const std::string bundled =
+            slash == std::string::npos ? "" : themes.substr(0, slash) + "/background.mp4";
+        const auto &state = context_.library.state_dir;
+        for (const auto &path : {state.empty() ? "" : state + "/background.mp4", bundled})
+        {
+            struct stat info = {};
+            if (!path.empty() && ::stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode))
+            {
+                context_.background_video_path = path;
+                return;
+            }
+        }
+        context_.background_video_path.clear();
     }
 
     void update_gameplay_preview(float dt)
@@ -6079,14 +6121,438 @@ class Library final : public app::Concept
 
     // ---- packages (.pkg) handed to the console's installer ----
 
-    // A package on a network drive to hand to the console's installer.
+    // A package to hand to the console's installer.
     struct PackageJob
     {
         orion::Share share;
         std::string path; // on the share
         sys::SmbEntry entry;
         orion::PackageId id;
+        orion::PackageOpener local;
     };
+
+    enum LocalAction : int
+    {
+        local_up = 1,
+        local_prev,
+        local_next,
+        local_refresh,
+        local_paste,
+        local_clear,
+        local_browse,
+        local_copy,
+        local_move,
+        local_delete,
+        local_confirm_delete,
+        local_install,
+        local_return,
+        local_new_folder,
+        local_rename,
+        local_entry = 100
+    };
+
+    struct LocalResult
+    {
+        std::atomic<bool> done{false};
+        std::vector<save::DirectoryEntry> entries;
+        PackageJob package;
+        std::string error;
+    };
+
+    std::string local_root(const std::string &path) const
+    {
+        for (const auto &root : local_roots_)
+            if (path == root || path.starts_with(root + "/"))
+                return root;
+        return {};
+    }
+
+    void open_local_files(app::Feedback &feedback)
+    {
+        local_roots_.clear();
+        local_dir_.clear();
+        local_page_ = 0;
+        local_open_ = true;
+        menu_.style.width = 690.0f;
+        if (sys::on_console())
+        {
+            local_roots_.push_back("/data");
+            struct stat mounts = {};
+            if (::stat("/mnt", &mounts) == 0)
+            {
+                for (const char *kind : {"ext", "usb"})
+                {
+                    const int slots = std::strcmp(kind, "ext") == 0 ? 2 : 8;
+                    for (int i = 0; i < slots; ++i)
+                    {
+                        std::string path = "/mnt/" + std::string(kind) + std::to_string(i);
+                        struct stat disk = {};
+                        if (::lstat(path.c_str(), &disk) == 0 && S_ISDIR(disk.st_mode) &&
+                            (disk.st_dev != mounts.st_dev ||
+                             std::any_of(hub_drives_.begin(), hub_drives_.end(),
+                                         [&](const auto &drive) { return drive.path == path; })))
+                            local_roots_.push_back(std::move(path));
+                    }
+                }
+            }
+        }
+        else if (!context_.library.state_dir.empty())
+            local_roots_.push_back(context_.library.state_dir);
+        show_local_files(feedback);
+    }
+
+    static constexpr int kLocalPage = 8;
+
+    void show_local_menu(std::string header, std::vector<ui::MenuItem> items,
+                         app::Feedback &feedback)
+    {
+        auto title = menu_item(std::move(header));
+        title.disabled = true;
+        items.insert(items.begin(), std::move(title));
+        menu_.set_items(std::move(items));
+        if (!menu_.is_open())
+            menu_.open(drive_menu_anchor(), feedback);
+        menu_.set_focus(1);
+    }
+
+    static ui::MenuItem local_item(std::string name, int tag)
+    {
+        ui::MenuItem item;
+        item.label = std::move(name);
+        item.tag = tag;
+        return item;
+    }
+
+    void show_local_files(app::Feedback &feedback)
+    {
+        local_actions_ = false;
+        std::vector<ui::MenuItem> items;
+        if (local_dir_.empty())
+        {
+            for (std::size_t i = 0; i < local_roots_.size(); ++i)
+            {
+                const auto &root = local_roots_[i];
+                const auto name =
+                    root == "/data" ? tr("Internal storage") : orion::drive_name(root);
+                auto item =
+                    local_item(name.empty() ? root : name, local_entry + static_cast<int>(i));
+                item.shortcut = name.empty() ? "" : root;
+                items.push_back(std::move(item));
+            }
+            items.push_back(local_item(tr("Refresh drives"), local_refresh));
+        }
+        else
+        {
+            items.push_back(local_item(tr("Up one folder"), local_up));
+            if (!local_clipboard_.empty())
+            {
+                items.push_back(
+                    local_item(local_cut_ ? tr("Move here") : tr("Paste here"), local_paste));
+                items.push_back(local_item(tr("Clear selection"), local_clear));
+            }
+            if (local_page_ > 0)
+                items.push_back(local_item(tr("Previous page"), local_prev));
+            const int count = static_cast<int>(local_entries_.size());
+            for (int i = local_page_; i < std::min(count, local_page_ + kLocalPage); ++i)
+            {
+                const auto &entry = local_entries_[static_cast<std::size_t>(i)];
+                auto item = local_item(entry.name + (entry.directory ? "/" : ""), local_entry + i);
+                item.shortcut = tr("Square · Actions");
+                items.push_back(std::move(item));
+            }
+            if (local_page_ + kLocalPage < count)
+                items.push_back(local_item(tr("Next page"), local_next));
+            items.push_back(local_item(tr("New folder…"), local_new_folder));
+            items.push_back(local_item(tr("Refresh folder"), local_refresh));
+        }
+        show_local_menu(local_dir_.empty() ? tr("File Manager") : local_dir_, std::move(items),
+                        feedback);
+    }
+
+    template <typename Work>
+    void start_local_work(int action, std::string label, Work work, app::Feedback &feedback)
+    {
+        local_pending_ = action;
+        auto result = std::make_shared<LocalResult>();
+        local_work_ = result;
+        show_local_menu(std::move(label), {}, feedback);
+        std::thread(
+            [result, work = std::move(work)]
+            {
+                work(*result);
+                result->done.store(true);
+            })
+            .detach();
+    }
+
+    void list_local_files(app::Feedback &feedback)
+    {
+        local_entries_.clear();
+        if (local_dir_.empty())
+        {
+            open_local_files(feedback);
+            return;
+        }
+        start_local_work(
+            local_browse, tr("Reading folder…"),
+            [root = local_root(local_dir_), path = local_dir_](LocalResult &result)
+            {
+                save::ListingStats stats;
+                if (orion::local_path(root, path))
+                    result.entries = save::list_directory(path, &stats, false);
+                else
+                    stats.open_error = ENOENT;
+                if (stats.open_error || stats.read_error || stats.stat_failures)
+                    result.error = "Could not read everything in this folder.";
+                std::stable_partition(result.entries.begin(), result.entries.end(),
+                                      [](const auto &entry) { return entry.directory; });
+            },
+            feedback);
+    }
+
+    void follow_local_files(app::Feedback &feedback)
+    {
+        if (!local_work_ || !local_work_->done.load())
+            return;
+        const auto result = std::exchange(local_work_, nullptr);
+        const int action = std::exchange(local_pending_, 0);
+        if (action == local_browse)
+        {
+            local_entries_ = std::move(result->entries);
+            if (local_page_ >= static_cast<int>(local_entries_.size()))
+                local_page_ = 0;
+        }
+        if (action == local_install && result->error.empty())
+        {
+            local_open_ = false;
+            menu_.close(feedback);
+            menu_.style.width = 420.0f;
+            install_package(std::move(result->package), feedback);
+            return;
+        }
+        if (!result->error.empty())
+        {
+            show_note(false, tr(result->error));
+            feedback.play(audio::Cue::error);
+        }
+        if (action == local_browse || action == local_install)
+        {
+            show_local_files(feedback);
+            return;
+        }
+        if (result->error.empty())
+        {
+            if (action == local_paste && local_cut_)
+                local_clipboard_.clear();
+            if (action == local_confirm_delete && local_clipboard_ == local_target_)
+                local_clipboard_.clear();
+            context_.rescan_requested = true;
+            show_note(true, tr("File operation complete"));
+            feedback.play(audio::Cue::select);
+        }
+        list_local_files(feedback);
+    }
+
+    bool local_mutable(const std::string &path) const
+    {
+        const auto contains = [&](const std::string &other)
+        { return other == path || other.starts_with(path + "/"); };
+        return !contains(context_.library.state_dir) && !contains(context_.library.self_path) &&
+               !contains("/data/homebrew/PPSA99062") &&
+               !(package_server_.running() && package_job_.local && contains(package_job_.path)) &&
+               std::none_of(package_queue_.begin(), package_queue_.end(),
+                            [&](const auto &job) { return job.local && contains(job.path); });
+    }
+
+    void local_entry_actions(int index, app::Feedback &feedback)
+    {
+        const auto &entry = local_entries_[static_cast<std::size_t>(index)];
+        local_target_ = local_dir_ + "/" + entry.name;
+        local_actions_ = true;
+        std::vector<ui::MenuItem> items;
+        std::string extension =
+            entry.name.size() >= 4 ? entry.name.substr(entry.name.size() - 4) : "";
+        for (char &ch : extension)
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (extension == ".pkg" && !entry.directory)
+            items.push_back(local_item(tr("Install package"), local_install));
+        items.push_back(local_item(tr("Select for copy"), local_copy));
+        if (local_mutable(local_target_))
+        {
+            items.push_back(local_item(tr("Select for move"), local_move));
+            items.push_back(local_item(tr("Rename…"), local_rename));
+            auto erase = local_item(tr("Delete…"), local_delete);
+            erase.danger = true;
+            items.push_back(std::move(erase));
+        }
+        items.push_back(local_item(tr("Back"), local_return));
+        show_local_menu(entry.name, std::move(items), feedback);
+    }
+
+    void save_local_name(app::Feedback &feedback)
+    {
+        const bool invalid = name_.empty() || name_ == "." || name_ == ".." ||
+                             name_.find_first_of("/\\:*?\"<>|") != std::string::npos ||
+                             std::any_of(name_.begin(), name_.end(),
+                                         [](unsigned char ch) { return ch < 32 || ch == 127; });
+        if (invalid || (local_renaming_ && !local_mutable(local_target_)))
+        {
+            show_note(false, tr("Choose a valid name for an available entry."));
+            show_local_files(feedback);
+            return;
+        }
+        start_local_work(
+            local_renaming_ ? local_rename : local_new_folder, tr("Saving…"),
+            [root = local_root(local_dir_), dir = local_dir_,
+             old = local_renaming_ ? local_target_ : "", name = name_](LocalResult &result)
+            {
+                const std::string target = dir + "/" + name;
+                struct stat info = {};
+                if (!orion::local_path(root, dir) ||
+                    (!old.empty() && !orion::local_path(root, old)))
+                    result.error = "The folder or file is unavailable.";
+                else if (target != old && (::lstat(target.c_str(), &info) == 0 || errno != ENOENT))
+                    result.error = "An entry with that name already exists.";
+                else if (target != old &&
+                         (old.empty() ? ::mkdir(target.c_str(), 0777)
+                                      : ::rename(old.c_str(), target.c_str())) != 0)
+                    result.error = "Could not save the new name.";
+            },
+            feedback);
+    }
+
+    void activate_local_item(int tag, app::Feedback &feedback)
+    {
+        switch (tag)
+        {
+        case local_new_folder:
+        case local_rename:
+            local_renaming_ = tag == local_rename;
+            menu_.close(feedback);
+            start_typing(Typing::local_name,
+                         local_renaming_ ? local_target_.substr(local_target_.rfind('/') + 1) : "");
+            feedback.play(audio::Cue::modal_open);
+            return;
+        case local_return:
+        case local_clear:
+            if (tag == local_clear)
+                local_clipboard_.clear();
+            show_local_files(feedback);
+            return;
+        case local_prev:
+        case local_next:
+            local_page_ += tag == local_next ? kLocalPage : -kLocalPage;
+            show_local_files(feedback);
+            return;
+        case local_up:
+            local_dir_ = local_root(local_dir_) == local_dir_
+                             ? ""
+                             : local_dir_.substr(0, local_dir_.rfind('/'));
+            local_page_ = 0;
+            [[fallthrough]];
+        case local_refresh:
+            list_local_files(feedback);
+            return;
+        case local_copy:
+        case local_move:
+            local_clipboard_ = local_target_;
+            local_cut_ = tag == local_move;
+            show_note(true, tr("Open the destination folder and choose Paste here or Move here."));
+            show_local_files(feedback);
+            return;
+        case local_paste:
+            if (local_cut_ && !local_mutable(local_clipboard_))
+                break;
+            start_local_work(
+                local_paste, local_cut_ ? tr("Moving…") : tr("Copying…"),
+                [from = local_clipboard_, from_root = local_root(local_clipboard_), to = local_dir_,
+                 to_root = local_root(local_dir_), move = local_cut_](LocalResult &result)
+                {
+                    if (from == from_root || !orion::local_path(from_root, from) ||
+                        !orion::local_path(to_root, to))
+                        result.error = "The source or destination is unavailable.";
+                    else
+                        result.error = orion::transfer_local(from, to, move);
+                },
+                feedback);
+            return;
+        case local_delete:
+        {
+            auto erase = local_item(tr("Delete permanently"), local_confirm_delete);
+            erase.danger = true;
+            show_local_menu(local_target_, {local_item(tr("Cancel"), local_return), erase},
+                            feedback);
+            return;
+        }
+        case local_confirm_delete:
+            if (!local_mutable(local_target_))
+                break;
+            start_local_work(
+                local_confirm_delete, tr("Deleting…"),
+                [root = local_root(local_target_), path = local_target_](LocalResult &result)
+                {
+                    result.error = root != path && orion::local_path(root, path)
+                                       ? orion::erase_local(path)
+                                       : "The entry is unavailable.";
+                },
+                feedback);
+            return;
+        case local_install:
+            start_local_work(
+                local_install, tr("Reading package…"),
+                [root = local_root(local_target_), path = local_target_](LocalResult &result)
+                {
+                    auto &job = result.package;
+                    job.path = path;
+                    job.entry.path = path.substr(path.rfind('/') + 1);
+                    if (orion::local_path(root, path))
+                        job.local = orion::local_package(path, &job.entry.size);
+                    if (job.local)
+                    {
+                        auto file = job.local(nullptr);
+                        std::string head(orion::kPackageHead, '\0');
+                        const auto bytes = file->read(0, head.data(), head.size());
+                        if (bytes > 0)
+                        {
+                            head.resize(static_cast<std::size_t>(bytes));
+                            if (!orion::read_package(head, &job.id) && orion::is_ps5_package(head))
+                            {
+                                head.resize(orion::kPs5HeaderSize);
+                                const auto n =
+                                    file->read(orion::kPs5Header, head.data(), head.size());
+                                if (n > 0)
+                                    orion::read_ps5_header(std::string_view(head).substr(0, n),
+                                                           &job.id);
+                            }
+                        }
+                    }
+                    if (job.id.kind != orion::PackageKind::ps4 &&
+                        job.id.kind != orion::PackageKind::ps5)
+                        result.error = "Choose a readable, single-file PS4 or PS5 PKG.";
+                },
+                feedback);
+            return;
+        default:
+            if (tag < local_entry)
+                break;
+            const auto index = static_cast<std::size_t>(tag - local_entry);
+            if (local_dir_.empty() && index < local_roots_.size())
+                local_dir_ = local_roots_[index];
+            else if (index < local_entries_.size() && local_entries_[index].directory)
+                local_dir_ += "/" + local_entries_[index].name;
+            else
+            {
+                if (index < local_entries_.size())
+                    local_entry_actions(static_cast<int>(index), feedback);
+                return;
+            }
+            local_page_ = 0;
+            list_local_files(feedback);
+            return;
+        }
+        show_note(false, tr("The entry is in use."));
+        show_local_files(feedback);
+    }
 
     PackageJob package_job(const sys::SmbEntry &entry) const
     {
@@ -6179,7 +6645,7 @@ class Library final : public app::Concept
             return refuse(trf("{0} is already installed", {name}));
         if (package_busy(job))
             return refuse(trf("{0} is already on its way to the installer", {name}));
-        if (package_server_.running())
+        if (package_server_.running() || !uninstall_token_.empty())
         {
             package_queue_.push_back(std::move(job));
             if (quiet)
@@ -6209,10 +6675,15 @@ class Library final : public app::Concept
         std::string elf;
         if (!sys::on_console() || !save::read_file(kPkgInstallPath, &elf, 8u << 20) || elf.empty())
             return refuse(tr("Packages are installed on the console"));
-        const sys::SmbLogin login = orion::share_login(job.share, context_.library.state_dir);
+        auto source = job.local;
+        if (!source)
+        {
+            const sys::SmbLogin login = orion::share_login(job.share, context_.library.state_dir);
+            source = [login, path = job.path](std::string *error)
+            { return orion::open_share_package(login, path, error); };
+        }
         const std::string token = "p" + std::to_string(static_cast<long long>(std::time(nullptr)));
-        if (!package_server_.start(token, entry.size, [login, path = job.path](std::string *error)
-                                   { return orion::open_share_package(login, path, error); }))
+        if (!package_server_.start(token, entry.size, std::move(source)))
             return refuse(tr("Could not start the package server"));
         install_browsing_ = false;
         package_job_ = job;
@@ -6222,8 +6693,18 @@ class Library final : public app::Concept
         package_answered_ = false;
         const std::string &state = context_.library.state_dir;
         std::remove((state + "/pkg-install-result.txt").c_str());
-        save::write_atomic(state + "/pkg-install.txt",
-                           token + "\t" + package_server_.url() + "\t" + entry.path + "\n");
+        std::string name = entry.path;
+        for (char &ch : name)
+            if (ch == '\t' || ch == '\n' || ch == '\r')
+                ch = ' ';
+        if (!save::write_atomic(state + "/pkg-install.txt",
+                                token + "\t" + package_server_.url() + "\t" + name + "\n")
+                 .empty())
+        {
+            package_server_.stop();
+            package_job_ = {};
+            return refuse(tr("Could not save the installation request"));
+        }
         orion::log_share(state, "package " + entry.path + " (" + job.id.content_id + "): asked");
         std::thread([elf = std::move(elf)]() { sys::send_payload(elf, kLoaderPort); }).detach();
         // The status line under the header shows how far it is: Settings,
@@ -6295,6 +6776,7 @@ class Library final : public app::Concept
         feedback.play(ok ? audio::Cue::erase : audio::Cue::error);
         uninstall_token_.clear();
         next_uninstall(feedback);
+        next_package(feedback);
     }
 
     // The next package waiting, if one can start.
@@ -6320,6 +6802,7 @@ class Library final : public app::Concept
         const auto finish = [&](bool ok, std::string note)
         {
             package_server_.stop();
+            package_job_.local = {};
             const std::vector<std::string> requests = package_server_.requests();
             if (requests.empty())
                 orion::log_share(state, "  package server: nothing was asked for");
@@ -6881,6 +7364,9 @@ class Library final : public app::Concept
         case orion::SettingsPanel::Change::install_game:
             browse_share(settings_.share_id(), feedback);
             break;
+        case orion::SettingsPanel::Change::file_manager:
+            open_local_files(feedback);
+            break;
         case orion::SettingsPanel::Change::stop_install:
             game_install_.cancel();
             settings_.set_installing("");
@@ -7087,7 +7573,8 @@ class Library final : public app::Concept
                        typing == Typing::grid_key || typing == Typing::romm_url ||
                        typing == Typing::romm_code || typing == Typing::share_address ||
                        typing == Typing::share_user || typing == Typing::share_password ||
-                       typing == Typing::console_user || typing == Typing::console_password
+                       typing == Typing::console_user || typing == Typing::console_password ||
+                       typing == Typing::local_name
                    ? kMaxPath
                : typing == Typing::rename_title || typing == Typing::art_name ? orion::kMaxTitleName
                                                                               : kMaxName;
@@ -7129,6 +7616,14 @@ class Library final : public app::Concept
         const Typing typing = typing_;
         typing_ = Typing::none;
         feedback.play(audio::Cue::modal_close);
+        if (typing == Typing::local_name)
+        {
+            if (event == ui::Event::activated)
+                save_local_name(feedback);
+            else
+                show_local_files(feedback);
+            return;
+        }
         // Back keeps a search but abandons a name.
         if (event == ui::Event::cancelled || typing == Typing::search)
         {
@@ -9864,6 +10359,36 @@ class Library final : public app::Concept
 
     void update_menu(const InputFrame &input, app::Feedback &feedback)
     {
+        if (local_open_)
+        {
+            if (local_work_)
+                return;
+            if (input.is_pressed(Action::back))
+            {
+                if (local_actions_)
+                    show_local_files(feedback);
+                else if (!local_dir_.empty())
+                    activate_local_item(local_up, feedback);
+                else
+                {
+                    local_open_ = false;
+                    menu_.close(feedback);
+                    menu_.style.width = 420.0f;
+                }
+                return;
+            }
+            const int tag = menu_.items()[static_cast<std::size_t>(menu_.focus())].tag;
+            if (!local_actions_ && !local_dir_.empty() && tag >= local_entry &&
+                input.is_pressed(Action::west))
+            {
+                local_entry_actions(tag - local_entry, feedback);
+                return;
+            }
+            if (menu_.handle(input, feedback) == ui::Event::activated)
+                activate_local_item(menu_.items()[static_cast<std::size_t>(menu_.focus())].tag,
+                                    feedback);
+            return;
+        }
         if (menu_.handle(input, feedback) != ui::Event::activated)
         {
             // Backed out of the emulator question: the game does not start.
@@ -13875,6 +14400,7 @@ class Library final : public app::Concept
             : typing_ == Typing::share_password   ? tr("Its password")
             : typing_ == Typing::console_user     ? tr("The user name Windows will ask for")
             : typing_ == Typing::console_password ? tr("A password Windows will ask for")
+            : typing_ == Typing::local_name       ? tr("Enter a file or folder name")
             : typing_ == Typing::new_label || typing_ == Typing::new_label_for_title
                 ? tr("Name the new label")
                 : tr("Name the new tab");
@@ -14167,6 +14693,17 @@ class Library final : public app::Concept
     orion::GameInstall game_install_{sys::copy_game};
     // A package going to the console's installer, streamed from its drive.
     orion::PackageServer package_server_;
+    bool local_open_ = false;
+    float background_video_check_ = 0.0f;
+    bool local_actions_ = false;
+    bool local_cut_ = false;
+    bool local_renaming_ = false;
+    int local_page_ = 0;
+    int local_pending_ = 0;
+    std::string local_dir_, local_target_, local_clipboard_;
+    std::vector<std::string> local_roots_;
+    std::vector<save::DirectoryEntry> local_entries_;
+    std::shared_ptr<LocalResult> local_work_;
     std::string package_token_;
     std::string package_name_;
     float package_asked_ = 0.0f;

@@ -12,13 +12,54 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace hui::orion
 {
+
+PackageOpener local_package(const std::string &path, std::uint64_t *size)
+{
+    struct File
+    {
+        int fd;
+        ~File()
+        {
+            if (fd >= 0)
+                ::close(fd);
+        }
+    };
+    struct Source final : PackageSource
+    {
+        std::shared_ptr<File> file;
+        long long read(std::uint64_t offset, void *buffer, std::size_t count) override
+        {
+            ssize_t bytes;
+            do
+            {
+                bytes = ::pread(file->fd, buffer, count, static_cast<off_t>(offset));
+            } while (bytes < 0 && errno == EINTR);
+            return bytes;
+        }
+    };
+    auto file =
+        std::shared_ptr<File>(new File{::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK)});
+    struct stat info = {};
+    if (file->fd < 0 || ::fstat(file->fd, &info) != 0 || !S_ISREG(info.st_mode) ||
+        info.st_size <= 0)
+        return {};
+    *size = static_cast<std::uint64_t>(info.st_size);
+    return [file](std::string *)
+    {
+        auto source = std::make_unique<Source>();
+        source->file = file;
+        return source;
+    };
+}
 
 namespace
 {

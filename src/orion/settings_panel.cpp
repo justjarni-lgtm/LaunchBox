@@ -97,6 +97,7 @@ enum : int
     kGridKey,
     kGridShape,
     kArtFolder,
+    kFileManager,
     kAddRomFolder,
     kBackdropsInfo,
     kBackdropsAgain,
@@ -1465,6 +1466,8 @@ void SettingsPanel::build_sound(const LibraryPrefs &prefs)
 
 void SettingsPanel::build_storage(const LibraryPrefs &prefs)
 {
+    form_.add_action(kFileManager, tr("File Manager")).description =
+        tr("Browse local drives, manage files and folders, and install packages");
     if (!drives_.empty())
     {
         form_.add_header(tr("Drives"));
@@ -1939,6 +1942,8 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
         }
         if (id == kBackdropsAgain)
             return Change::copy_backdrops;
+        if (id == kFileManager)
+            return Change::file_manager;
         if (id == kNextSong)
             return Change::skip_song;
         if (id == kRunSetup)

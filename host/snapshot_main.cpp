@@ -574,7 +574,8 @@ int main(int argc, char **argv)
     const bool cheat_pages = std::getenv("HUI_ORION_CHEATS") != nullptr;
     const bool payload_page = std::getenv("HUI_ORION_PAYLOADS") != nullptr;
     const bool focus_motion = std::getenv("HUI_ORION_FOCUS") != nullptr;
-    if (focus_motion || cheat_pages || payload_page ||
+    const bool file_manager = std::getenv("HUI_ORION_FILES") != nullptr;
+    if (focus_motion || cheat_pages || payload_page || file_manager ||
         std::getenv("HUI_ORION_PLATFORM_SWEEP") != nullptr)
     {
         shell.show(0, false);
@@ -604,6 +605,26 @@ int main(int argc, char **argv)
         constexpr auto back = hui::action_bit(hui::Action::back);
         using hui::Direction;
         step(Direction::none, 0, 85);
+        if (file_manager)
+        {
+            hui::save::ensure_directory(data_root + "/Games");
+            hui::save::ensure_directory(data_root + "/Packages");
+            hui::save::write_atomic(data_root + "/Packages/Example.pkg", "fixture");
+            step(Direction::none, hui::action_bit(hui::Action::r3));
+            step(Direction::down);
+            step(Direction::right);
+            step(Direction::none, cross);
+            render("file-manager-drives");
+            step(Direction::none, cross, 45);
+            render("file-manager-folder");
+            step(Direction::down);
+            step(Direction::down);
+            step(Direction::none, cross, 45);
+            step(Direction::down);
+            step(Direction::none, cross);
+            render("file-manager-package");
+            return ok ? 0 : 1;
+        }
         if (focus_motion)
         {
             step(Direction::right, 0, 1);
