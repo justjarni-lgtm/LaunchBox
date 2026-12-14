@@ -12,6 +12,9 @@
 #include <cctype>
 #include <cstdio>
 #include <utility>
+#if !defined(__PROSPERO__)
+#include <sys/stat.h>
+#endif
 
 namespace hui::orion
 {
@@ -862,11 +865,14 @@ LibraryPrefs load_prefs(const std::string &state_dir)
         bool valid_path = valid_art_dir(folder.path);
 #if !defined(__PROSPERO__)
         // Host libraries can live outside the console's storage mounts.
-        if (!valid_path && folder.path.starts_with('/') && folder.path.size() < 156)
-            valid_path = valid_art_dir("/data" + folder.path);
+        if (!valid_path && folder.path.starts_with('/') && valid_art_dir("/data" + folder.path))
+        {
+            struct stat info{};
+            valid_path = ::stat(folder.path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
+        }
 #endif
-        if (valid_path && folder.system.size() <= 80 &&
-            folder.emulator.size() <= 16 && prefs.rom_folders.size() < 16)
+        if (valid_path && folder.system.size() <= 80 && folder.emulator.size() <= 16 &&
+            prefs.rom_folders.size() < 16)
             prefs.rom_folders.push_back(std::move(folder));
     }
     const std::string art_dir = root["art_dir"].string_or("");
