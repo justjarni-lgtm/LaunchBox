@@ -669,10 +669,7 @@ int main(int argc, char **argv)
             step(Direction::none, cross);
             step(Direction::none, hui::action_bit(hui::Action::jump_next));
             render("payload-favourites");
-            step(Direction::right);
-            for (int i = 0; i < 5; ++i)
-                step(Direction::right);
-            step(Direction::none, cross);
+            step(Direction::none, hui::action_bit(hui::Action::north));
             render("payload-downloads");
             return ok ? 0 : 1;
         }

@@ -292,7 +292,9 @@ void Shell::update_video_preview(const std::string &path, float dt, float seek, 
     {
         if (audio)
             audio->set_paused(true);
-        if (!background)
+        if (background)
+            context_.background_video_failed = false;
+        else
             context_.gameplay_preview_failed = false;
         const std::lock_guard<std::mutex> lock(video.mutex);
         video.frames.clear();
@@ -337,7 +339,9 @@ void Shell::update_video_preview(const std::string &path, float dt, float seek, 
             context_.gameplay_preview_elapsed = video.position;
         }
     }
-    if (!background)
+    if (background)
+        context_.background_video_failed = !video.restart && video.failed.load();
+    else
         context_.gameplay_preview_failed = !video.restart && video.failed.load();
     if (audio)
         audio->set_paused(video.restart || video.presented_end == 0.0f || paused);

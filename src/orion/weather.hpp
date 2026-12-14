@@ -31,6 +31,10 @@ class Weather
         snow,
         rain,
         fireflies,
+        lightning,
+        clouds,
+        rainbow,
+        fire,
     };
 
     // A new kind scatters its particles over the whole screen at once: the

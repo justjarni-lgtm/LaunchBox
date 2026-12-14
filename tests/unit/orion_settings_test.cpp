@@ -40,8 +40,8 @@ TEST_F(OrionSettings, HubSettingsOnlyExposeTheRequestedSections)
     SettingsPanel panel;
     panel.set_hub_navigation(true);
     panel.open(look_, prefs_, feedback_);
-    for (const auto section :
-         {Section::emulators, Section::storage, Section::system, Section::about})
+    for (const auto section : {Section::emulators, Section::storage, Section::appearance,
+                               Section::system, Section::about})
     {
         EXPECT_EQ(panel.section(), section);
         send_to(panel, press(Action::page_next));
@@ -231,13 +231,13 @@ TEST_F(OrionSettings, ABackgroundPictureIsChosenAndTakenAway)
         {
             EXPECT_EQ(send_to(panel, press(Action::confirm)),
                       SettingsPanel::Change::clear_background);
-            // Effect over your picture, just above: right picks the next one.
-            send_to(panel, nav(Direction::up));
-            EXPECT_EQ(prefs_.picture_effect, "none");
-            EXPECT_EQ(send_to(panel, nav(Direction::right)), SettingsPanel::Change::prefs);
-            EXPECT_EQ(prefs_.picture_effect, "snow");
             send_to(panel, nav(Direction::up));
         }
+        prefs_.picture_effect = "none";
+        panel.refresh(look_, prefs_);
+        EXPECT_EQ(send_to(panel, nav(Direction::right)), SettingsPanel::Change::prefs);
+        EXPECT_EQ(prefs_.picture_effect, "snow");
+        send_to(panel, nav(Direction::up));
         EXPECT_EQ(send_to(panel, press(Action::confirm)), SettingsPanel::Change::choose_background);
     }
 }

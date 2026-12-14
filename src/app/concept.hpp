@@ -141,6 +141,7 @@ struct Context
     float gameplay_preview_seek = 0.0f;
     std::string background_video_path = {};
     std::uint32_t background_video_texture = 0;
+    bool background_video_failed = false;
     float background_video_aspect = 16.0f / 9.0f;
 };
 

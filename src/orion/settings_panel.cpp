@@ -465,8 +465,7 @@ void SettingsPanel::build_nav()
     if (emulator_ != nullptr && !emulator_->systems.empty())
         sections_.push_back(Section::art);
     sections_.push_back(Section::storage);
-    if (!hub_navigation_)
-        sections_.push_back(Section::appearance);
+    sections_.push_back(Section::appearance);
     if (app_settings_ != nullptr)
         sections_.push_back(Section::sound);
     sections_.push_back(Section::system);
@@ -475,7 +474,7 @@ void SettingsPanel::build_nav()
     for (Section section : sections_)
     {
         ui::NavEntry entry;
-        entry.label = tr(section_name(section));
+        entry.label = section == Section::appearance ? "Theme Options" : tr(section_name(section));
         entries.push_back(std::move(entry));
     }
     nav_.set_entries(std::move(entries));
@@ -1571,7 +1570,7 @@ std::vector<std::string> SettingsPanel::theme_names() const
 
 void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs)
 {
-    form_.add_header(tr("Appearance"));
+    form_.add_header("Theme Options");
     std::vector<std::string> style_names = theme_names();
     int base = 0;
     for (std::size_t i = 0; themes_ != nullptr && i < themes_->size(); ++i)
@@ -1658,14 +1657,11 @@ void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs
     picture.text = own_background_ ? tr("Your picture") : tr("None");
     picture.description = tr("A PNG, JPEG or WebP of your own behind the library, in place of the "
                              "drawn sky; a GIF or WebP that moves plays over and over");
+    form_.add_choice(kPictureEffect, "Theme Effects",
+                     i18n::tr_range(kPictureEffectNames, kPictureEffectNames + kPictureEffectCount),
+                     picture_effect_index(prefs.picture_effect));
     if (own_background_)
     {
-        form_
-            .add_choice(
-                kPictureEffect, tr("Effect over your picture"),
-                i18n::tr_range(kPictureEffectNames, kPictureEffectNames + kPictureEffectCount),
-                picture_effect_index(prefs.picture_effect))
-            .description = tr("Snow, rain or fireflies drifting over your background picture");
         form_.add_action(kClearBackground, tr("Use the sky")).description =
             tr("Your picture goes; game backgrounds still show over the sky");
     }

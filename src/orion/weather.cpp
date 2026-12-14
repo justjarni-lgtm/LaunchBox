@@ -44,7 +44,11 @@ int Weather::count(Kind kind)
         return 200;
     case Kind::fireflies:
         return 42;
-    case Kind::none:
+    case Kind::fire:
+        return 54;
+    case Kind::clouds:
+        return 9;
+    default:
         break;
     }
     return 0;
@@ -119,6 +123,15 @@ void Weather::update(float dt, bool still)
                     std::sin(clock_ * 0.63f + p.phase) * 7.0f - 3.0f) *
                    dt;
             break;
+        case Kind::clouds:
+            p.x += (8.0f + d * 18.0f) * dt;
+            break;
+        case Kind::fire:
+            p.y -= (45.0f + d * 120.0f) * dt;
+            p.x += std::sin(clock_ * 2.0f + p.phase) * 24.0f * dt;
+            break;
+        case Kind::lightning:
+        case Kind::rainbow:
         case Kind::none:
             break;
         }
@@ -141,6 +154,27 @@ void Weather::update(float dt, bool still)
 
 void Weather::draw(gfx::DrawList &list) const
 {
+    if (kind_ == Kind::lightning && !still_)
+    {
+        const float phase = std::fmod(clock_, 6.7f);
+        const float intensity = std::max(0.0f, 1.0f - phase * 3.5f);
+        if (intensity > 0.0f)
+        {
+            constexpr float x[] = {1080, 1140, 1090, 1205, 1165, 1278};
+            for (int i = 1; i < 6; ++i)
+                list.line(x[i - 1], (i - 1) * 65.0f, x[i], i * 65.0f, 4,
+                          Color::rgb(0xb5e5ff, intensity * 0.7f));
+        }
+    }
+    if (kind_ == Kind::rainbow)
+    {
+        constexpr std::uint32_t bands[] = {0xff5f65, 0xffb44d, 0xffe771,
+                                           0x74d6aa, 0x7298ff, 0xba8bff};
+        const float shift = still_ ? 0.0f : std::sin(clock_ * 0.25f) * 25.0f;
+        for (int i = 0; i < 6; ++i)
+            list.arc(1480 + shift, 650, 525 - i * 13, 12, -3.0f, -0.12f,
+                     Color::rgb(bands[i], 0.24f));
+    }
     const float sway_amount = still_ ? 0.0f : 1.0f;
     for (const Particle &p : particles_)
     {
@@ -207,6 +241,18 @@ void Weather::draw(gfx::DrawList &list) const
             list.circle(p.x, p.y, 1.8f + 1.6f * d, Color::rgb(0xfff4b0, 0.4f + 0.6f * glow));
             break;
         }
+        case Kind::clouds:
+        {
+            const float width = 260.0f + 275.0f * d;
+            list.shadow({p.x - width / 2, p.y, width, 64 + 60 * d}, 33, 54,
+                        Color::rgb(0xb7d5ff, 0.10f + d * 0.08f));
+            break;
+        }
+        case Kind::fire:
+            list.circle(p.x, p.y, 1.1f + 3.1f * d, Color::rgb(0xff6b26, 0.20f + 0.52f * d));
+            break;
+        case Kind::rainbow:
+        case Kind::lightning:
         case Kind::none:
             break;
         }

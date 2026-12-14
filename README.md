@@ -12,8 +12,8 @@ bug reports: the [ORION Discord](https://discord.gg/SS7N7ukzQv).
 
 ### Platform library controls
 
-Every platform uses the same library. Press Right from the game list to reach
-its actions. Square opens the selected game's in-ORION settings when supported.
+Every platform uses the same library. Use the controller shortcuts in the footer.
+Cross launches a selected game and Square opens supported game settings.
 L1 cycles storage filters and R1 reverses the alphabetical sort. On a native
 PS4 or PS5 game, R2 opens **Cheats & Patches**. Use Left and Right to switch
 between the two lists, and Cross to toggle an entry or queue its collection
@@ -27,19 +27,25 @@ uninstall service. For local games, the dialog shows the file or verified
 dedicated game folder it will erase.
 
 Gameplay clips play automatically when ORION finds a local file for the game.
-From the action row, press Up to focus the preview. Press Cross to play or pause,
+From the game list, press Right to focus an available preview. Press Cross to play or pause,
 Left or Right to seek five seconds, Square for fullscreen, and Circle to return.
 Local MP4 previews play with audio and fill the preview panel.
 ORION loops a separate, silent background video behind the interface. To use
 your own, place an H.264 MP4 at `/data/orion/background.mp4` and reopen ORION.
-Reduced Motion uses the still background.
+Uppercase `.MP4` and the `/data/orion/videos` folder are also accepted. Use
+8-bit H.264 at up to 1920×1080. If a file cannot be decoded, Limitless shows
+a message and falls back to another background. Reduced Motion uses a still
+background. **Settings → Theme Options** controls colours and effects.
 
 For PS5SX3 folder games, create the game's tile with **Add to Home Screen**
 in PS5SX3, then rescan in ORION. ORION uses the existing tile when its title ID,
 PS3 serial and game path match. Keep the PS5SX3 installation that the tile
 references. Games without a matched tile still offer **Open Emulator**.
 
-The Home screen's **Recently Played** row shows games with play history.
+The **Recomp Games** tab reads `/data/orion/recomp-games.txt`. Put one installed
+title ID on each line. Lines starting with `#` are comments. Reopen the tab to
+reload the list. The **UTOR Downloader** tile finds an installed app named
+`UTOR` or `UTOR Downloader`.
 The **Media** shortcut opens installed streaming apps. Install additional
 media apps through the PS5 Media home. **Homebrew** collects the apps and
 local ELF files ORION detects. In Media and Homebrew, use **Cross** to launch,
@@ -47,18 +53,16 @@ local ELF files ORION detects. In Media and Homebrew, use **Cross** to launch,
 controls and never takes focus. Use the **Settings** shortcut or **R3** to
 open Settings. From Home, press **Options** to open Manage Games.
 
-**Payloads** lists local ELF files and shows active transfers. Select a file and
-press Cross to run it, or L2 to open its delete confirmation. Press Square or
-choose **Import USB** to copy ELF files from a USB drive's root or `payloads`
-folder to `/data/orion/payloads`. Imports preserve existing files with the same
-filename and report the result. Press R2 to star or unstar the selected
-payload and Options to switch between all payloads and favourites. The
-catalogue shows each file's location and the selected file's size. **Update
-from USB** replaces a selected file in ORION's payload folder after
-confirmation. Put one replacement with the same filename on the USB drive.
-Normal USB imports keep existing files. **Downloads** offers pinned official releases of
-CheatRunner and FTPServ for PS5. ORION checks the SHA-256 before installing
-or updating the managed copy, and downloads never start a payload.
+**Payloads** shows installed ELF files, the Payload Manager catalog and active
+transfers. Cross runs the selected local file. Square imports from USB, L2
+opens deletion, R2 toggles favourites, and R3 updates a local file from USB.
+
+Triangle opens the [Payload Manager catalog](https://github.com/itsPLK/ps5-payloads-mirror).
+The bundled catalog can be refreshed online. Limitless checks the advertised
+SHA-256 and ELF header before saving a download. Press **L1** on a verified
+catalog download to queue it once for the next app launch. Press L1 again to
+remove it from that queue. Replacing a queued file invalidates its saved
+checksum, so the replacement must be queued again.
 
 **Settings (R3) → System → Launcher Lock Mode** disables ORION's hold-to-exit
 shortcut and requests return-to-ORION after supported launches. Hold L1 and

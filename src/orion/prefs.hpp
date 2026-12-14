@@ -37,11 +37,17 @@ inline constexpr const char *kSortNames[kSortCount] = {
 
 // The weather that can fall over the player's own background picture: the
 // keys library.json keeps, and their names.
-inline constexpr int kPictureEffectCount = 4;
-inline constexpr const char *kPictureEffects[kPictureEffectCount] = {"none", "snow", "rain",
-                                                                     "fireflies"};
-inline constexpr const char *kPictureEffectNames[kPictureEffectCount] = {
-    i18n::marked("None"), i18n::marked("Snow"), i18n::marked("Rain"), i18n::marked("Fireflies")};
+inline constexpr int kPictureEffectCount = 8;
+inline constexpr const char *kPictureEffects[kPictureEffectCount] = {
+    "none", "snow", "rain", "fireflies", "lightning", "clouds", "rainbow", "fire"};
+inline constexpr const char *kPictureEffectNames[kPictureEffectCount] = {i18n::marked("None"),
+                                                                         i18n::marked("Snow"),
+                                                                         i18n::marked("Rain"),
+                                                                         i18n::marked("Fireflies"),
+                                                                         "Lightning",
+                                                                         "Clouds",
+                                                                         "Rainbow",
+                                                                         "Fire"};
 
 // The place of a kPictureEffects key; 0 (none) for one not there.
 inline int picture_effect_index(std::string_view key)

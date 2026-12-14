@@ -233,15 +233,11 @@ TEST_F(LibraryDesign, PayloadFavouritesPersistAndFilterTheLocalCatalogue)
     send(*design, press(hui::Action::menu));
     send(*design, press(hui::Action::jump_next));
     EXPECT_TRUE(played(Cue::favorite_on));
-    send(*design, nav(Direction::right));
-    for (int i = 0; i < 4; ++i)
-        send(*design, nav(Direction::right));
-    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::r3));
     EXPECT_TRUE(played(Cue::modal_open));
     send(*design, press(hui::Action::back));
     EXPECT_TRUE(played(Cue::modal_close));
-    send(*design, nav(Direction::right));
-    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::north));
     EXPECT_TRUE(played(Cue::modal_open));
     expect_drawable(*design);
     send(*design, press(hui::Action::back));
