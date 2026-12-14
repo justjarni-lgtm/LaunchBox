@@ -4259,8 +4259,8 @@ class Library final : public app::Concept
                 ui::text(list, fonts.semibold, tile.label, card.x + 38, card.y + 39, 17, ink);
             }
             else if (!draw_platform_logo(list, tile, logo, ink))
-                ui::text(list, fonts.semibold, tile.label, card.cx(), card.y + 42, 20, ink,
-                         gfx::Align::center);
+                ui::text(list, fonts.semibold, tile.label, card.cx(),
+                         card.y + (hardware ? 23.0f : 42.0f), 20, ink, gfx::Align::center);
             if (hardware)
                 draw_platform_image(list, *hardware, {card.x + 12, card.y + 27, card.w - 24, 44},
                                     Color::rgb(0xffffff));
