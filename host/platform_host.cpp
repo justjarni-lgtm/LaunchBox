@@ -203,6 +203,12 @@ bool smb_shares(const SmbLogin &login, std::vector<std::string> *shares, std::st
     return false;
 }
 
+bool unpack_local_archive(const std::string &, const std::string &, std::string *error)
+{
+    *error = "Archive extraction is available on the console.";
+    return false;
+}
+
 bool unpack_ps2_textures(const std::string &, const std::string &, const std::string &,
                          std::string *error)
 {

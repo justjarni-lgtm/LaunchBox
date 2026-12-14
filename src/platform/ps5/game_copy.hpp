@@ -40,6 +40,9 @@ struct CopyProgress
     std::function<void(const std::string &line)> note;
 };
 
+// Extract a local archive into a new directory. Existing files and links are refused.
+bool unpack_local_archive(const std::string &file, const std::string &into, std::string *error);
+
 // Extract a single PS2 game's loose replacement textures from a local archive.
 bool unpack_ps2_textures(const std::string &file, const std::string &serial,
                          const std::string &into, std::string *error);

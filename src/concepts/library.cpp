@@ -1689,11 +1689,19 @@ class Library final : public app::Concept
         const std::string bundled =
             slash == std::string::npos ? "" : themes.substr(0, slash) + "/background.mp4";
         const auto &state = context_.library.state_dir;
-        const std::array<std::string, 5> paths{
+        std::string chosen;
+        if (!state.empty())
+            save::read_file(state + "/background-video-path.txt", &chosen, 1024);
+        if (!chosen.starts_with('/') || chosen.find_first_of("\r\n") != std::string::npos ||
+            !(chosen.ends_with(".mp4") || chosen.ends_with(".MP4")))
+            chosen.clear();
+        const std::array<std::string, 6> paths{
+            chosen,
             state.empty() ? "" : state + "/background.mp4",
             state.empty() ? "" : state + "/background.MP4",
             state.empty() ? "" : state + "/videos/background.mp4",
-            state.empty() ? "" : state + "/videos/background.MP4", bundled};
+            state.empty() ? "" : state + "/videos/background.MP4",
+            bundled};
         for (const auto &path : paths)
         {
             struct stat info = {};
@@ -2652,11 +2660,25 @@ class Library final : public app::Concept
     static bool supports_game_profile(std::string_view key)
     {
         return key == "ps5sx2" || key == "ps5sx3" || key == "psp5" || key == "porpoise" ||
-               key == "swanstationps5" || key == "genesisplusgx" || key == "xpsemu";
+               key == "swanstationps5" || key == "genesisplusgx" || key == "xpsemu" ||
+               key == "eglantineps5" || key == "ecam";
     }
 
     std::span<const GameSettingsSection> game_settings_sections() const
     {
+        static constexpr GameSettingsSection eglantine[] = {
+            {SettingsCategory::performance, "Performance"},
+            {SettingsCategory::advanced, "Advanced Settings"}};
+        static constexpr GameSettingsSection ecam[] = {
+            {SettingsCategory::graphics, "Graphics"},
+            {SettingsCategory::performance, "Performance"},
+            {SettingsCategory::audio, "Audio"},
+            {SettingsCategory::advanced, "Advanced Settings"}};
+        if (game_profile_.engine() == orion::ProfileEngine::ecam_wiiu ||
+            game_profile_.engine() == orion::ProfileEngine::ecam_3ds)
+            return ecam;
+        if (game_profile_.engine() == orion::ProfileEngine::eglantine)
+            return eglantine;
         if (game_profile_.is_psp5())
             return kPspSettingsSections;
         if (game_profile_.engine() == orion::ProfileEngine::porpoise)
@@ -2690,12 +2712,23 @@ class Library final : public app::Concept
         const bool swan = app->key == "swanstationps5";
         const bool genesis = app->key == "genesisplusgx";
         const bool xps = app->key == "xpsemu";
+        const bool eglantine = app->key == "eglantineps5";
+        const bool ecam = app->key == "ecam";
+        if (ecam && title.system != "Nintendo - Wii U" && title.system != "Nintendo - Nintendo 3DS")
+            return false;
         constexpr const char *swan_data = "/data/SwanStationPS5";
         const auto disc =
-            psp    ? library::psp5_disc_id(title.path)
-            : swan ? orion::GameProfile::swanstation_disc(swan_data, title.path, title.rom)
-            : xps  ? library::xbox_title_id(title.path)
-                   : title.serial;
+            eglantine ? orion::GameProfile::eglantine_title_id(title.path)
+            : psp     ? library::psp5_disc_id(title.path)
+            : swan    ? orion::GameProfile::swanstation_disc(swan_data, title.path, title.rom)
+            : xps     ? library::xbox_title_id(title.path)
+                      : title.serial;
+        if (eglantine && disc.empty())
+        {
+            show_note(false, "Eglantine needs the game's title ID in brackets in its filename.");
+            feedback.play(audio::Cue::error);
+            return true;
+        }
         if (xps && disc.empty())
         {
             show_note(false, "XPSemu settings need the Xbox title ID from a readable ISO.");
@@ -2757,11 +2790,15 @@ class Library final : public app::Concept
                                                     disc, context_.library.state_dir)
             : genesis ? game_profile_.open_genesis("/data/genplus", title.system, title.path,
                                                    context_.library.state_dir)
-            : xps     ? game_profile_.open_xpsemu("/data/xpsemu", disc, context_.library.state_dir)
-                      : game_profile_.open(app->root, title.serial, context_.library.state_dir);
+            : ecam
+                ? game_profile_.open_ecam(library::kEcamData, app->root, title.path, title.system)
+            : eglantine ? game_profile_.open_eglantine("/data/eglantineps5", disc)
+            : xps ? game_profile_.open_xpsemu("/data/xpsemu", disc, context_.library.state_dir)
+                  : game_profile_.open(app->root, title.serial, context_.library.state_dir);
         if (!loaded)
         {
-            show_note(false, "Could not read this game's emulator configuration");
+            show_note(false, ecam ? "Scan this game in PS5-ECAM first so its title ID is available."
+                                  : "Could not read this game's emulator configuration");
             feedback.play(audio::Cue::error);
             return true;
         }
@@ -6219,6 +6256,8 @@ class Library final : public app::Concept
         local_delete,
         local_confirm_delete,
         local_install,
+        local_extract,
+        local_background,
         local_return,
         local_new_folder,
         local_rename,
@@ -6396,6 +6435,16 @@ class Library final : public app::Concept
             if (local_page_ >= static_cast<int>(local_entries_.size()))
                 local_page_ = 0;
         }
+        if (action == local_background && result->error.empty())
+        {
+            failed_background_path_.clear();
+            context_.background_video_path.clear();
+            background_video_check_ = 0.1f;
+            show_note(true, "Background video selected.");
+            feedback.play(audio::Cue::saved);
+            show_local_files(feedback);
+            return;
+        }
         if (action == local_install && result->error.empty())
         {
             local_open_ = false;
@@ -6450,6 +6499,13 @@ class Library final : public app::Concept
             ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         if (extension == ".pkg" && !entry.directory)
             items.push_back(local_item(tr("Install package"), local_install));
+        const auto name = folded(entry.name);
+        if (!entry.directory &&
+            (extension == ".zip" || extension == ".rar" || extension == ".tar" ||
+             name.ends_with(".7z") || name.ends_with(".tar.gz") || name.ends_with(".tar.xz")))
+            items.push_back(local_item("Extract archive", local_extract));
+        if (!entry.directory && (entry.name.ends_with(".mp4") || entry.name.ends_with(".MP4")))
+            items.push_back(local_item("Use as background video", local_background));
         items.push_back(local_item(tr("Select for copy"), local_copy));
         if (local_mutable(local_target_))
         {
@@ -6568,6 +6624,38 @@ class Library final : public app::Concept
                     result.error = root != path && orion::local_path(root, path)
                                        ? orion::erase_local(path)
                                        : "The entry is unavailable.";
+                },
+                feedback);
+            return;
+        case local_background:
+            start_local_work(
+                local_background, "Selecting video…",
+                [root = local_root(local_target_), path = local_target_,
+                 state = context_.library.state_dir](LocalResult &result)
+                {
+                    if (state.empty() || path.find_first_of("\r\n") != std::string::npos ||
+                        !orion::local_path(root, path))
+                        result.error = "The selected video is unavailable.";
+                    else
+                        result.error =
+                            save::write_atomic(state + "/background-video-path.txt", path);
+                },
+                feedback);
+            return;
+        case local_extract:
+            start_local_work(
+                local_extract, "Extracting archive…",
+                [root = local_root(local_target_), path = local_target_](LocalResult &result)
+                {
+                    if (!orion::local_path(root, path))
+                    {
+                        result.error = "The archive is unavailable.";
+                        return;
+                    }
+                    auto stem = path.substr(0, path.rfind('.'));
+                    if (folded(stem).ends_with(".tar"))
+                        stem.resize(stem.size() - 4);
+                    sys::unpack_local_archive(path, stem, &result.error);
                 },
                 feedback);
             return;

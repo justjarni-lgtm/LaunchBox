@@ -439,6 +439,63 @@ TEST(OrionPsp5, SavesOnlyTheSelectedDiscsVerifiedSettings)
     EXPECT_FALSE(profile.open_psp5(root, "../escape", root));
 }
 
+TEST(OrionEglantine, SavesOnlyTheSelectedTitlesPerformanceOverrides)
+{
+    const auto root = fresh_dir("orion-eglantine-profile");
+    ASSERT_TRUE(save::ensure_directory(root + "/config"));
+    const auto path = root + "/config/eglantineps5.json";
+    ASSERT_TRUE(
+        save::write_atomic(
+            path,
+            R"({"big":18446744073709551615,"performance":{"fast_gpu":true},"games":{"0100000000010000":{"video":{"renderer":"unknown"},"performance":{"other":24}},"0100000000020000":{"performance":{"fast_gpu":true}}}})")
+            .empty());
+    const auto title = orion::GameProfile::eglantine_title_id("/data/Game [0100000000010000].nsp");
+    EXPECT_EQ(title, "0100000000010000");
+    EXPECT_TRUE(
+        orion::GameProfile::eglantine_title_id("Game [0100000000010000][0100000000020000].nsp")
+            .empty());
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_eglantine(root, title));
+    EXPECT_EQ(profile.settings()[2].value, "@global");
+    ASSERT_TRUE(profile.change(2, 1));
+    EXPECT_TRUE(profile.save().empty());
+    std::string text;
+    ASSERT_TRUE(save::read_file(path, &text));
+    EXPECT_NE(text.find(R"("big":18446744073709551615)"), std::string::npos);
+    EXPECT_NE(text.find(R"("performance":{"other":24,"fast_gpu":false})"), std::string::npos);
+    EXPECT_NE(text.find(R"("0100000000020000":{"performance":{"fast_gpu":true}})"),
+              std::string::npos);
+    EXPECT_TRUE(profile.use_emulator_defaults().empty());
+    ASSERT_TRUE(save::read_file(path, &text));
+    EXPECT_NE(text.find(R"("video":{"renderer":"unknown"},"performance":{"other":24})"),
+              std::string::npos);
+}
+
+TEST(OrionEcam, FindsTheExactCachedGameAndPreservesOtherSettings)
+{
+    const auto root = fresh_dir("orion-ecam-profile");
+    ASSERT_TRUE(save::write_atomic(
+                    root + "/library.json",
+                    R"({"3ds":[{"path":"/app0/roms/Game.3ds","titleId":"000400000012AB00"}]})")
+                    .empty());
+    const auto path = root + "/ps5cemu.json";
+    ASSERT_TRUE(
+        save::write_atomic(
+            path,
+            R"({"games":{"3ds:000400000012ab00":{"layout":2},"wiiu:0005000010123400":{"volume":73}}})")
+            .empty());
+    orion::GameProfile profile;
+    EXPECT_FALSE(profile.open_ecam(root, "/app", "/app/roms/Other.3ds", "Nintendo - Nintendo 3DS"));
+    ASSERT_TRUE(profile.open_ecam(root, "/app", "/app/roms/Game.3ds", "Nintendo - Nintendo 3DS"));
+    ASSERT_TRUE(profile.change(0, 1));
+    EXPECT_TRUE(profile.save().empty());
+    std::string text;
+    ASSERT_TRUE(save::read_file(path, &text));
+    EXPECT_NE(text.find(R"("3ds:000400000012ab00":{"layout":2,"resolution":1})"),
+              std::string::npos);
+    EXPECT_NE(text.find(R"("wiiu:0005000010123400":{"volume":73})"), std::string::npos);
+}
+
 TEST(OrionPorpoise, UsesSelectedStorageAndPreservesUnrelatedSettings)
 {
     const auto root = fresh_dir("orion-porpoise-profiles");

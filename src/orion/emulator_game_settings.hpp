@@ -76,7 +76,10 @@ enum class ProfileEngine
     porpoise,
     swanstation,
     genesis,
-    xpsemu
+    xpsemu,
+    eglantine,
+    ecam_wiiu,
+    ecam_3ds
 };
 
 // Stages changes to one installed title. An empty string returned by an action means success.
@@ -86,6 +89,11 @@ class GameProfile
     bool open(const std::string &root, const std::string &serial, const std::string &state_dir);
     bool open_ps5sx2(const std::string &data, const std::string &game,
                      const std::string &state_dir);
+    bool open_ecam(const std::string &data, const std::string &app, const std::string &path,
+                   std::string_view system);
+    bool uses_shared_json() const;
+    bool open_eglantine(const std::string &data, const std::string &title_id);
+    static std::string eglantine_title_id(std::string_view path);
     bool open_psp5(const std::string &root, const std::string &disc, const std::string &state_dir);
     bool open_porpoise(const std::string &data, const std::string &disc,
                        const std::string &state_dir);
@@ -146,6 +154,8 @@ class GameProfile
 
   private:
     void build_settings();
+    std::string save_shared_json();
+    std::string json_game_key_;
     std::string stage_values(const std::string &text, bool copying);
     bool load_current(std::string &text, bool &exists) const;
     std::string write_profile(const std::string &text);

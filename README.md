@@ -31,7 +31,8 @@ From the game list, press Right to focus an available preview. Press Cross to pl
 Left or Right to seek five seconds, Square for fullscreen, and Circle to return.
 Local MP4 previews play with audio and fill the preview panel.
 ORION loops a separate, silent background video behind the interface. To use
-your own, place an H.264 MP4 at `/data/orion/background.mp4` and reopen ORION.
+your own, choose **Use as background video** on an MP4 in the File Manager,
+or place the file at `/data/orion/background.mp4` and reopen ORION.
 Uppercase `.MP4` and the `/data/orion/videos` folder are also accepted. Use
 8-bit H.264 at up to 1920×1080. If a file cannot be decoded, Limitless shows
 a message and falls back to another background. Reduced Motion uses a still
@@ -63,6 +64,14 @@ SHA-256 and ELF header before saving a download. Press **L1** on a verified
 catalog download to queue it once for the next app launch. Press L1 again to
 remove it from that queue. Replacing a queued file invalidates its saved
 checksum, so the replacement must be queued again.
+
+**EglantinePS5** per-game performance overrides use its own
+`config/eglantineps5.json`. Include the game's 16-digit title ID in square
+brackets in its filename if it is not already the complete filename stem.
+**PS5-ECAM** Wii U and 3DS profiles use the title ID in the emulator's
+`library.json` and save to `ps5cemu.json`. Scan the game in PS5-ECAM once
+before editing its settings. Both integrations update only the selected
+game's supported fields and keep the other game's settings.
 
 **Settings (R3) → System → Launcher Lock Mode** disables ORION's hold-to-exit
 shortcut and requests return-to-ORION after supported launches. Hold L1 and
@@ -436,7 +445,9 @@ extended storage, or a mounted USB drive. **Cross** opens a folder or the
 selected file's actions. **Square** opens a folder's actions. Use **Select for
 copy** or **Select for move**, go to the destination, then choose **Paste here**
 or **Move here**. The file manager also supports creating folders, renaming
-entries and confirming permanent deletion. It refuses name collisions.
+entries and confirming permanent deletion. Select **Extract archive** on a
+ZIP, 7z, RAR, TAR, or supported compressed TAR to unpack into a new folder.
+Extraction rejects links, unsafe paths, and existing destinations.
 The select-and-paste workflow follows the
 [PS5 Web File Manager](https://github.com/owendswang/ps5-web-file-manager).
 

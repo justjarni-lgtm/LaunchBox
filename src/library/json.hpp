@@ -36,6 +36,11 @@ class Value
     {
         return type_;
     }
+    std::string_view source(std::string_view document) const
+    {
+        return end_ <= document.size() ? document.substr(start_, end_ - start_)
+                                       : std::string_view{};
+    }
     bool is_object() const
     {
         return type_ == Type::object;
@@ -73,6 +78,7 @@ class Value
 
   private:
     friend class Parser;
+    std::size_t start_ = 0, end_ = 0;
     Type type_ = Type::null;
     bool boolean_ = false;
     double number_ = 0.0;

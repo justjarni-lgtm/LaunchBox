@@ -4,12 +4,16 @@
 
 #include "orion/emulator_game_settings.hpp"
 
+#include "library/json.hpp"
+
 #include "core/save_file.hpp"
 #include "library/library.hpp"
 
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cctype>
+#include <utility>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -1203,6 +1207,199 @@ constexpr ProfileField kXpsFields[] = {
      "Default|Low|Medium|High"},
 };
 
+constexpr ProfileField kEglantineFields[] = {
+    {Category::performance,
+     "Compile ahead",
+     "Precompiles cached CPU blocks during startup.",
+     {},
+     "block_list",
+     "@global|false|true",
+     "@global"},
+    {Category::performance,
+     "Asynchronous shaders",
+     "Compiles shaders in the background on Vulkan.",
+     {},
+     "async_shaders",
+     "@global|false|true",
+     "@global"},
+    {Category::performance,
+     "Faster GPU emulation",
+     "Reduces GPU accuracy for speed.",
+     {},
+     "fast_gpu",
+     "@global|false|true",
+     "@global"},
+    {Category::performance,
+     "Faster CPU emulation",
+     "Uses less exact floating-point arithmetic.",
+     {},
+     "unsafe_cpu",
+     "@global|false|true",
+     "@global"},
+    {Category::performance,
+     "Faster DMA",
+     "Reduces GPU transfer checks.",
+     {},
+     "unsafe_dma",
+     "@global|false|true",
+     "@global"},
+    {Category::performance,
+     "Reactive flushing",
+     "Keeps GPU memory readbacks accurate.",
+     {},
+     "reactive_flushing",
+     "@global|false|true",
+     "@global"},
+    {Category::performance,
+     "Skip CPU invalidation",
+     "Skips some GPU memory invalidation checks.",
+     {},
+     "skip_invalidation",
+     "@global|false|true",
+     "@global"},
+    {Category::performance,
+     "Swap file",
+     "Allows the emulator to use its disk swap store.",
+     {},
+     "swap_file",
+     "@global|false|true",
+     "@global"},
+    {Category::performance,
+     "GPU clock",
+     "Changes the time reported to the emulated game.",
+     {},
+     "gpu_clock",
+     "@global|normal|boost|overclock|fixed",
+     "@global"},
+};
+
+constexpr ProfileField kEcamWiiUFields[] = {
+    {Category::graphics,
+     "Upscaling filter",
+     "Scales the Wii U image to the display.",
+     {},
+     "upscaleFilter",
+     "@global|0|1|2|3|4",
+     "@global",
+     {},
+     "Default|Bilinear|Bicubic|Bicubic Hermite|Nearest|AMD FSR 1"},
+    {Category::graphics,
+     "ReShade",
+     "Toggles the display shader.",
+     {},
+     "reshade",
+     "@global|0|1",
+     "@global",
+     {},
+     "Default|Off|On"},
+    {Category::performance,
+     "High frame rate",
+     "Uses the emulator's higher frame-rate mode.",
+     {},
+     "highFrameRate",
+     "@global|0|1",
+     "@global",
+     {},
+     "Default|Off|On"},
+    {Category::performance,
+     "Frame pacing",
+     "Controls how the emulator paces frame delivery.",
+     {},
+     "framePacing",
+     "@global|1|2|3",
+     "@global"},
+    {Category::performance,
+     "Frame generation",
+     "Toggles generated frames.",
+     {},
+     "frameGeneration",
+     "@global|0|1",
+     "@global",
+     {},
+     "Default|Off|On"},
+    {Category::performance,
+     "Asynchronous shaders",
+     "Compiles shaders asynchronously.",
+     {},
+     "asyncShaders",
+     "@global|0|1",
+     "@global",
+     {},
+     "Default|Off|On"},
+    {Category::audio,
+     "Volume",
+     "Sets this game's output volume.",
+     {},
+     "volume",
+     "@global|0|10|20|30|40|50|60|70|80|90|100",
+     "@global",
+     "%"},
+};
+
+constexpr ProfileField kEcam3dsFields[] = {
+    {Category::graphics,
+     "Internal resolution",
+     "Multiplies the game resolution.",
+     {},
+     "resolution",
+     "@global|1|2|3|4|5|6|7|8|9|10",
+     "@global",
+     "×"},
+    {Category::graphics,
+     "Texture filter",
+     "Controls how upscaled textures are sampled.",
+     {},
+     "textureFilter",
+     "@global|0|2|3|4|5",
+     "@global",
+     {},
+     "Default|None|Bicubic|ScaleForce|xBRZ|MMPX"},
+    {Category::graphics,
+     "Custom textures",
+     "Loads replacements installed in the emulator.",
+     {},
+     "customTextures",
+     "@global|0|1",
+     "@global",
+     {},
+     "Default|Off|On"},
+    {Category::performance,
+     "Asynchronous shaders",
+     "Compiles shaders asynchronously.",
+     {},
+     "asyncShaderCompilation",
+     "@global|0|1",
+     "@global",
+     {},
+     "Default|Off|On"},
+    {Category::performance,
+     "Hardware shaders",
+     "Controls the emulator's hardware shader option.",
+     {},
+     "hwShaders",
+     "@global|0|1",
+     "@global",
+     {},
+     "Default|Off|On"},
+    {Category::performance,
+     "Frame generation",
+     "Toggles generated frames.",
+     {},
+     "frameGeneration",
+     "@global|0|1",
+     "@global",
+     {},
+     "Default|Off|On"},
+    {Category::audio,
+     "Volume",
+     "Sets this game's output volume.",
+     {},
+     "volume",
+     "@global|0|10|20|30|40|50|60|70|80|90|100",
+     "@global",
+     "%"},
+};
+
 std::span<const ProfileField> profile_fields(ProfileEngine engine)
 {
     switch (engine)
@@ -1219,6 +1416,12 @@ std::span<const ProfileField> profile_fields(ProfileEngine engine)
         return kGenesisFields;
     case ProfileEngine::xpsemu:
         return kXpsFields;
+    case ProfileEngine::eglantine:
+        return kEglantineFields;
+    case ProfileEngine::ecam_wiiu:
+        return kEcamWiiUFields;
+    case ProfileEngine::ecam_3ds:
+        return kEcam3dsFields;
     case ProfileEngine::ps5sx3:
         return kProfileFields;
     }
@@ -1613,6 +1816,110 @@ bool GameProfile::open_ps5sx2(const std::string &data, const std::string &game,
     return true;
 }
 
+std::string GameProfile::eglantine_title_id(std::string_view path)
+{
+    const auto slash = path.rfind('/');
+    auto name = path.substr(slash == std::string_view::npos ? 0 : slash + 1);
+    const auto valid = [](std::string_view text)
+    {
+        return text.size() == 16 && (text.starts_with("0100") || text.starts_with("0400")) &&
+               text.find_first_not_of("0123456789abcdefABCDEF") == std::string_view::npos;
+    };
+    auto id = name.substr(0, name.rfind('.'));
+    if (!valid(id))
+    {
+        id = {};
+        for (std::size_t pos = 0; pos + 18 <= name.size(); ++pos)
+        {
+            if (name[pos] != '[' || name[pos + 17] != ']' || !valid(name.substr(pos + 1, 16)))
+                continue;
+            if (!id.empty())
+                return {};
+            id = name.substr(pos + 1, 16);
+        }
+    }
+    if (!valid(id))
+        return {};
+    std::string upper(id);
+    for (char &ch : upper)
+        ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    return upper;
+}
+
+bool GameProfile::uses_shared_json() const
+{
+    return engine_ == ProfileEngine::eglantine || engine_ == ProfileEngine::ecam_wiiu ||
+           engine_ == ProfileEngine::ecam_3ds;
+}
+
+bool GameProfile::open_ecam(const std::string &data, const std::string &app,
+                            const std::string &path, std::string_view system)
+{
+    *this = GameProfile{};
+    const bool wiiu = system == "Nintendo - Wii U";
+    if (!wiiu && system != "Nintendo - Nintendo 3DS")
+        return false;
+    const std::string side = wiiu ? "wiiu" : "3ds";
+    json::Value library;
+    std::string bytes;
+    if (!save::read_file(data + "/library.json", &bytes, 8u << 20) || !json::parse(bytes, &library))
+        return false;
+    std::string id;
+    for (const auto &entry : library[side].elements())
+    {
+        auto saved_path = entry["path"].string_or("");
+        if (saved_path.starts_with("/app0/"))
+            saved_path = app + saved_path.substr(5);
+        if (saved_path != path)
+            continue;
+        const auto value = entry["titleId"].string_or("");
+        if (!id.empty() && id != value)
+            return false;
+        id = value;
+    }
+    if (id.size() != 16 || id == "0000000000000000" ||
+        id.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+        return false;
+    for (char &ch : id)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    engine_ = wiiu ? ProfileEngine::ecam_wiiu : ProfileEngine::ecam_3ds;
+    directory_ = data;
+    path_ = directory_ + "/ps5cemu.json";
+    json_game_key_ = side + ":" + id;
+    json::Value root;
+    if (!load_current(baseline_, custom_) || !custom_ || !json::parse(baseline_, &root) ||
+        !root.is_object())
+        return false;
+    build_settings();
+    return true;
+}
+
+bool GameProfile::open_eglantine(const std::string &data, const std::string &title_id)
+{
+    *this = GameProfile{};
+    if (data.empty() || data.front() != '/' || title_id.empty() ||
+        eglantine_title_id(title_id) != title_id)
+        return false;
+    engine_ = ProfileEngine::eglantine;
+    json_game_key_ = title_id;
+    directory_ = data + "/config";
+    path_ = directory_ + "/eglantineps5.json";
+    json::Value root;
+    if (!load_current(baseline_, custom_) || !custom_ || !json::parse(baseline_, &root) ||
+        !root.is_object())
+        return false;
+    for (const auto &entry : root["games"].members())
+    {
+        if (eglantine_title_id(entry.first) == title_id)
+        {
+            json_game_key_ = entry.first;
+            break;
+        }
+    }
+    build_settings();
+    return true;
+}
+
 bool GameProfile::open_psp5(const std::string &root, const std::string &disc,
                             const std::string &state_dir)
 {
@@ -1887,6 +2194,32 @@ bool GameProfile::load_current(std::string &text, bool &exists) const
 void GameProfile::build_settings()
 {
     settings_.clear();
+    if (uses_shared_json())
+    {
+        json::Value root;
+        if (!json::parse(baseline_, &root))
+            return;
+        const bool eglantine = engine_ == ProfileEngine::eglantine;
+        const auto &game = root["games"][json_game_key_];
+        const auto &overrides = eglantine ? game["performance"] : game;
+        for (const auto &field : profile_fields(engine_))
+        {
+            const auto &entry = overrides[field.key];
+            auto value = entry.string_or(entry.source(baseline_));
+            if (value.empty())
+                value = "@global";
+            else if (!eglantine && (value == "true" || value == "false"))
+                value = value == "true" ? "1" : "0";
+            const auto labels = !eglantine                 ? field.labels
+                                : field.key == "gpu_clock" ? "Default|Normal|Boost|Overclock|Fixed"
+                                                           : "Default|Off|On";
+            settings_.push_back({field.category, field.label, field.description, value, value, "",
+                                 field.options, !editable_value(field, value), field.unit, labels,
+                                 false});
+        }
+        return;
+    }
+
     for (auto f : profile_fields(engine_))
     {
         const bool card = card_field(f);
@@ -2063,6 +2396,8 @@ void GameProfile::reset_category(GameSettingsCategory category)
 
 std::string GameProfile::import_values()
 {
+    if (uses_shared_json())
+        return "Import is unavailable for the emulator's shared configuration.";
     std::string text;
     if (exchange_.empty() || !save::read_file(exchange_, &text, kProfileLimit))
         return "No readable import file for this title";
@@ -2071,6 +2406,8 @@ std::string GameProfile::import_values()
 
 std::vector<std::string> GameProfile::copy_sources() const
 {
+    if (uses_shared_json())
+        return {};
     const std::string_view suffix = engine_ == ProfileEngine::ps5sx3   ? ".yml"
                                     : engine_ == ProfileEngine::xpsemu ? ".txt"
                                     : is_psp5()                        ? "_ppsspp.ini"
@@ -2181,10 +2518,87 @@ std::string GameProfile::write_profile(const std::string &text)
     return {};
 }
 
+std::string GameProfile::save_shared_json()
+{
+    json::Value root;
+    if (!json::parse(baseline_, &root) || !root.is_object())
+        return "The emulator configuration is invalid.";
+    const auto &games = root["games"];
+    const auto &game = games[json_game_key_];
+    const bool eglantine = engine_ == ProfileEngine::eglantine;
+    const auto &performance = eglantine ? game["performance"] : game;
+    const auto fields = profile_fields(engine_);
+    for (const auto &field : fields)
+        if (std::count_if(performance.members().begin(), performance.members().end(),
+                          [&](const auto &member) { return member.first == field.key; }) > 1)
+            return "A per-game setting was listed twice.";
+
+    const auto replace = [&](const json::Value &object, std::string_view key, std::string_view raw)
+    {
+        std::string result = "{";
+        bool found = false;
+        for (const auto &[name, value] : object.members())
+        {
+            const auto item = name == key ? raw : value.source(baseline_);
+            if (name == key && std::exchange(found, true))
+                return std::string{};
+            if (!item.empty())
+            {
+                if (result.size() > 1)
+                    result += ",";
+                result += json::quote(name) + ":" + std::string(item);
+            }
+        }
+        if (!found && !raw.empty())
+        {
+            if (result.size() > 1)
+                result += ",";
+            result += json::quote(key) + ":" + std::string(raw);
+        }
+        return result + "}";
+    };
+    for (const auto *entry : {&games, &game, &performance})
+        if (!entry->source(baseline_).empty() && !entry->is_object())
+            return "The emulator's per-game settings have an unexpected layout.";
+    std::string profile = "{";
+    const auto add = [&](std::string_view key, std::string_view raw)
+    {
+        if (profile.size() > 1)
+            profile += ",";
+        profile += json::quote(key) + ":" + std::string(raw);
+    };
+    for (const auto &[key, value] : performance.members())
+    {
+        const auto field = std::find_if(fields.begin(), fields.end(),
+                                        [&](const auto &entry) { return entry.key == key; });
+        if (field == fields.end() ||
+            settings_[field - fields.begin()].original == settings_[field - fields.begin()].value)
+            add(key, value.source(baseline_));
+    }
+    for (std::size_t i = 0; i < settings_.size(); ++i)
+    {
+        const auto &row = settings_[i];
+        if (row.value == row.original || row.value == "@global")
+            continue;
+        const auto key = fields[i].key;
+        add(key, key == "gpu_clock" ? json::quote(row.value) : row.value);
+    }
+    const auto game_text = eglantine ? replace(game, "performance", profile + "}") : profile + "}";
+    if (game_text.empty())
+        return "More than one performance object was found.";
+    const auto games_text = replace(games, json_game_key_, game_text);
+    if (games_text.empty())
+        return "More than one matching game profile was found.";
+    const auto text = replace(root, "games", games_text);
+    return text.empty() ? "More than one games object was found." : write_profile(text + "\n");
+}
+
 std::string GameProfile::save()
 {
     if (!dirty())
         return {};
+    if (uses_shared_json())
+        return save_shared_json();
     auto next = baseline_;
     for (std::size_t i = 0; i < settings_.size(); ++i)
     {
@@ -2246,6 +2660,8 @@ std::string GameProfile::save()
 
 std::string GameProfile::restore()
 {
+    if (uses_shared_json())
+        return "This configuration is shared. Restore its backup while the emulator is closed.";
     std::string text;
     if (!save::read_file(path_ + ".orion.bak", &text, kProfileLimit))
         return "No local backup for this title";
@@ -2277,6 +2693,11 @@ std::string GameProfile::enable_custom()
 
 std::string GameProfile::use_emulator_defaults()
 {
+    if (uses_shared_json())
+    {
+        reset_defaults();
+        return save();
+    }
     std::string current;
     bool exists = false;
     if (!load_current(current, exists) || exists != custom_ || current != baseline_)
