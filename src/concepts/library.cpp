@@ -571,6 +571,7 @@ class Library final : public app::Concept
           sizes_(orion::read_sizes(context.library.state_dir))
     {
         tabs_.style.kind = ui::TabKind::pill;
+        tabs_.style.focus_zoom = 0.04f;
         tabs_.style.height = 52.0f;
         tabs_.style.text_size = 21.0f;
         tabs_.style.badge_size = 16.0f;
@@ -581,6 +582,7 @@ class Library final : public app::Concept
         tabs_.set_bounds({kMargin + kTabEdge, kTabsTop, kTabsWidth, 56.0f});
         // The systems, when they share the Emulators tab: a lighter row.
         subtabs_.style.kind = ui::TabKind::underline;
+        subtabs_.style.focus_zoom = 0.04f;
         subtabs_.style.track = false;
         subtabs_.style.height = 42.0f;
         subtabs_.style.text_size = 19.0f;
@@ -1036,6 +1038,7 @@ class Library final : public app::Concept
         poll_preview(feedback);
         poll_cheat_runner(feedback);
         activity_.set_jobs(jobs());
+        const auto focus = hub_focus();
         if (!hub_launch_id_.empty())
         {
             if (input.is_pressed(Action::back))
@@ -1089,12 +1092,7 @@ class Library final : public app::Concept
         else if (settings_.is_open())
             update_settings(input, feedback);
         else if (hub_mode_ != -2)
-        {
-            const auto focus = hub_focus();
             update_hub(input, dt, feedback);
-            if (focus != hub_focus())
-                hub_focus_age_ = 0.0f;
-        }
         else if (input.is_pressed(Action::back) && query_.empty() && !selecting_ && !arranging_ &&
                  !header_focus_ && !sort_.is_open() && !view_pick_.is_open())
         {
@@ -1104,11 +1102,12 @@ class Library final : public app::Concept
         else
             update_browse(input, feedback);
         hub_open_ = std::min(1.0f, hub_open_ + dt * 4.5f);
-        hub_focus_age_ = std::min(0.3f, hub_focus_age_ + dt);
+        hub_focus_age_ = focus != hub_focus() ? 0.0f : std::min(0.24f, hub_focus_age_ + dt);
         update_payload_import();
         update_gameplay_preview(dt);
         update_game_description(hub_mode_ >= 0 && hub_mode_ != kHubManage &&
-                                        hub_mode_ != kHubMedia && hub_mode_ != kHubPayloads
+                                        hub_mode_ != kHubMedia && hub_mode_ != kHubPayloads &&
+                                        hub_mode_ != kHubHomebrew
                                     ? hub_title()
                                     : nullptr);
         if (hub_mode_ >= 0 && hub_mode_ != kHubManage)
@@ -1319,7 +1318,7 @@ class Library final : public app::Concept
                 }
                 frame.scene.gradient_rect({0, 0, 1920, 95}, 0, Color::rgb(0x030b20, 0.85f),
                                           Color::rgb(0x030b20, 0.0f));
-                if (hub_mode_ == -1)
+                if (game)
                     frame.scene.rounded_rect({0, 100, 715, 260}, 10, Color::rgb(0x030b20, 0.48f));
             }
             frame.scene.arc(930 + wave * 90, 1740, 1070, 4, -3.05f, -0.12f,
@@ -1476,6 +1475,7 @@ class Library final : public app::Concept
     static constexpr int kHubManage = kHubSearch + 3;
     static constexpr int kHubPayloads = kHubSearch + 4;
     static constexpr int kHubRecent = kHubSearch + 5;
+    static constexpr int kHubHomebrew = kHubSearch + 6;
     static constexpr std::array<const char *, 8> kManageActions = {"Browse games",
                                                                    "Rescan library",
                                                                    "Download artwork",
@@ -1488,8 +1488,8 @@ class Library final : public app::Concept
 
     static constexpr float kStartupSeconds = 1.05f;
     static constexpr int kPlatformColumns = 9;
-    static constexpr std::array<const char *, 4> kHomeShortcuts = {"Payloads", "Recently Played",
-                                                                   "Manage Games", "Game Settings"};
+    static constexpr std::array<const char *, 4> kHomeShortcuts = {"Payloads", "Media",
+                                                                   "Manage Games", "Homebrew"};
 
     bool starting_up() const
     {
@@ -1649,7 +1649,8 @@ class Library final : public app::Concept
     void update_gameplay_preview(float dt)
     {
         const Title *title = hub_mode_ >= 0 && hub_mode_ != kHubManage && hub_mode_ != kHubMedia &&
-                                     hub_mode_ != kHubPayloads && cheat_page_title_.empty() &&
+                                     hub_mode_ != kHubPayloads && hub_mode_ != kHubHomebrew &&
+                                     cheat_page_title_.empty() &&
                                      !context_.settings.reduced_motion && !settings_.is_open() &&
                                      !details_.is_open() && !setup_.is_open() &&
                                      game_profile_id_.empty() && typing_ == Typing::none &&
@@ -1720,20 +1721,23 @@ class Library final : public app::Concept
                                     !prefs_.title_hidden(title.id) &&
                                     (title.remote.empty() || file_exists(title.path)) &&
                                     (title.is_rom() || category >= 0);
-            const bool in = hub_mode_ >= 0 && hub_mode_ < kHubSearch ? category == hub_mode_
-                            : hub_mode_ == kHubSearch                ? local_game
-                            : hub_mode_ == kHubPayloads
-                                ? title.source == library::Source::payload &&
-                                      removed_ids_.count(title.id) == 0 &&
-                                      !prefs_.title_hidden(title.id) &&
-                                      (!payload_favourites_only_ || favourite_of(title.id))
-                            : hub_mode_ == kHubFavourites ? local_game && favourite_of(title.id)
-                            : hub_mode_ == kHubMedia ? title.category == library::Category::media &&
-                                                           removed_ids_.count(title.id) == 0 &&
-                                                           !prefs_.title_hidden(title.id)
-                            : hub_mode_ == -1 || hub_mode_ == kHubRecent
-                                ? local_game && played(title).sessions > 0
-                                : false;
+            const bool in =
+                hub_mode_ >= 0 && hub_mode_ < kHubSearch ? category == hub_mode_
+                : hub_mode_ == kHubSearch                ? local_game
+                : hub_mode_ == kHubPayloads
+                    ? title.source == library::Source::payload &&
+                          removed_ids_.count(title.id) == 0 && !prefs_.title_hidden(title.id) &&
+                          (!payload_favourites_only_ || favourite_of(title.id))
+                : hub_mode_ == kHubFavourites ? local_game && favourite_of(title.id)
+                : hub_mode_ == kHubMedia
+                    ? title.category == library::Category::media &&
+                          removed_ids_.count(title.id) == 0 && !prefs_.title_hidden(title.id)
+                : hub_mode_ == kHubHomebrew
+                    ? library::shelf_of(title) == library::Shelf::homebrew &&
+                          removed_ids_.count(title.id) == 0 && !prefs_.title_hidden(title.id)
+                : hub_mode_ == -1 || hub_mode_ == kHubRecent
+                    ? local_game && played(title).sessions > 0
+                    : false;
             if (!in || (hub_storage_ != 0 && hub_storage_ != hub_storage_of(title)))
                 continue;
             auto name = folded(title.name);
@@ -1951,7 +1955,7 @@ class Library final : public app::Concept
                         return;
                     else if (action > 0 || hub_mode_ == kHubSearch ||
                              (!query_.empty() && hub_mode_ != kHubMedia &&
-                              hub_mode_ != kHubPayloads))
+                              hub_mode_ != kHubPayloads && hub_mode_ != kHubHomebrew))
                         open_details(title->id, feedback,
                                      action == 4   ? orion::TitleDetails::Page::details
                                      : action >= 2 ? orion::TitleDetails::Page::content
@@ -2215,11 +2219,8 @@ class Library final : public app::Concept
 
     void open_home_shortcut(int shortcut, app::Feedback &feedback)
     {
-        constexpr int collections[] = {kHubPayloads, kHubRecent, kHubManage};
-        if (shortcut < static_cast<int>(std::size(collections)))
-            open_hub(collections[shortcut], feedback);
-        else
-            open_settings(feedback, orion::SettingsPanel::Section::system);
+        constexpr int collections[] = {kHubPayloads, kHubMedia, kHubManage, kHubHomebrew};
+        open_hub(collections[shortcut], feedback);
     }
 
     void update_home(const InputFrame &input, app::Feedback &feedback)
@@ -2930,10 +2931,15 @@ class Library final : public app::Concept
         {
             const Rect rect{185, 247.0f + i * step, 390, step - 6};
             const bool selected = i == game_profile_category_;
+            const bool focused = selected && !game_profile_edit_;
+            if (focused)
+                push_hub_focus(list, rect, 0.035f);
             if (selected || !game_profile_edit_)
                 hub_panel(list, rect, selected && !game_profile_edit_, violet);
             ui::text(list, fonts.semibold, sections[i].name, 205, rect.y + rect.h * 0.71f, 22,
                      selected ? ink : muted);
+            if (focused)
+                list.pop_transform();
         }
 
         const auto rows = game_settings_rows();
@@ -2957,7 +2963,10 @@ class Library final : public app::Concept
         for (int i = first; i < std::min(count, first + visible); ++i)
         {
             const Rect rect{610, 310.0f + (i - first) * 52.0f, 1110, 45};
-            hub_panel(list, rect, game_profile_edit_ && game_profile_row_ == i, violet);
+            const bool focused = game_profile_edit_ && game_profile_row_ == i;
+            if (focused)
+                push_hub_focus(list, rect, 0.025f);
+            hub_panel(list, rect, focused, violet);
             const auto *option =
                 !actions && i < options ? &game_profile_.settings()[rows[i]] : nullptr;
             const char *label =
@@ -2974,6 +2983,8 @@ class Library final : public app::Concept
                 ui::text(list, fonts.regular, value.c_str(), 1698, rect.y + 31, 23,
                          option->locked ? muted : ink, gfx::Align::right);
             }
+            if (focused)
+                list.pop_transform();
         }
         if (count == 0)
             ui::text(list, fonts.regular, "No verified per-game controls in this category", 630,
@@ -2987,10 +2998,15 @@ class Library final : public app::Concept
                           630, 334.0f + std::min(visible, count) * 52.0f, 23, 1050, 27, muted, 2);
         }
         const Rect save{610, 806, 1110, 64};
-        hub_panel(list, save, game_profile_edit_ && game_profile_row_ == count, violet);
+        const bool save_focused = game_profile_edit_ && game_profile_row_ == count;
+        if (save_focused)
+            push_hub_focus(list, save, 0.025f);
+        hub_panel(list, save, save_focused, violet);
         ui::text(list, fonts.semibold,
                  game_profile_.dirty() ? "Save Game Settings *" : "Save Game Settings", save.cx(),
                  847, 25, ink, gfx::Align::center);
+        if (save_focused)
+            list.pop_transform();
         const std::string status =
             ps2_content_ && ps2_content_->title == game_profile_id_ ? "Downloading PS5SX2 content…"
             : game_profile_message_.empty()
@@ -3489,7 +3505,7 @@ class Library final : public app::Concept
             if (end != std::string::npos &&
                 std::sscanf(line.data() + (versioned ? 3 : 0), "%d %d %d", &saved_mode,
                             &saved_storage, &saved_reverse) == 3 &&
-                saved_mode >= -1 && saved_mode <= kHubRecent && saved_mode != kHubManage &&
+                saved_mode >= -1 && saved_mode <= kHubHomebrew && saved_mode != kHubManage &&
                 saved_storage >= 0 && saved_storage < static_cast<int>(kHubStorage.size()) &&
                 (saved_mode != kHubMedia || title->category == library::Category::media))
             {
@@ -3643,16 +3659,31 @@ class Library final : public app::Concept
                            accent.with_alpha(focused ? 1.0f : 0.55f));
     }
 
-    std::tuple<int, HubPane, int, int, int, int, bool, bool> hub_focus() const
+    std::array<int, 17> hub_focus() const
     {
-        return std::tuple(hub_mode_, hub_pane_, hub_row_, hub_platform_, hub_action_,
-                          home_shortcut_, home_shortcuts_focused_, home_recent_focused_);
+        return {hub_mode_,
+                static_cast<int>(hub_pane_),
+                hub_row_,
+                hub_platform_,
+                hub_action_,
+                home_shortcut_,
+                home_shortcuts_focused_,
+                home_recent_focused_,
+                hero_action_,
+                !game_profile_id_.empty(),
+                game_profile_edit_,
+                game_profile_category_,
+                game_profile_row_,
+                !cheat_page_title_.empty(),
+                cheat_page_column_,
+                cheat_page_cursor_[cheat_page_column_],
+                manage_focus_};
     }
 
-    void push_hub_focus(gfx::DrawList &list, const Rect &card) const
+    void push_hub_focus(gfx::DrawList &list, const Rect &card, float amount = 0.04f) const
     {
-        const float settled = tween::cubic_out(hub_focus_age_ / 0.24f);
-        const float scale = context_.settings.reduced_motion ? 1.0f : 0.975f + 0.025f * settled;
+        const float scale =
+            ui::focus_zoom_scale(hub_focus_age_, amount, context_.settings.reduced_motion);
         list.push_transform(scale, card.cx(), card.cy(), 0.0f, 0.0f);
     }
 
@@ -3835,9 +3866,10 @@ class Library final : public app::Concept
             }
             else if (i == 1)
             {
-                list.ring(x, y, 20, 4, icon);
-                list.line(x, y - 11, x, y, 3.5f, icon);
-                list.line(x, y, x + 10, y + 5, 3.5f, icon);
+                list.bordered_rect({x - 23, y - 17, 46, 34}, 8, icon.with_alpha(0.1f), 3, icon);
+                list.line(x - 5, y - 8, x - 5, y + 8, 3, icon);
+                list.line(x - 5, y - 8, x + 8, y, 3, icon);
+                list.line(x + 8, y, x - 5, y + 8, 3, icon);
             }
             else if (i == 2)
             {
@@ -3848,8 +3880,10 @@ class Library final : public app::Concept
             }
             else
             {
-                list.line(x - 15, y + 15, x + 7, y - 7, 8, icon);
-                list.arc(x + 8, y - 8, 12, 4, 0.1f, 4.7f, icon);
+                for (int row : {-1, 1})
+                    for (int col : {-1, 1})
+                        list.bordered_rect({x + col * 11 - 8.0f, y + row * 11 - 8.0f, 16, 16}, 4,
+                                           icon.with_alpha(0.18f), 2, icon);
             }
             ui::text(list, fonts.semibold, kHomeShortcuts[i], card.x + 155, card.y + 43, 31, ink);
             if (focused)
@@ -3866,7 +3900,6 @@ class Library final : public app::Concept
     {
         const auto &fonts = context_.fonts;
         const Color ink = Color::rgb(0xf0f5ff);
-        const Color muted = Color::rgb(0xa7bbd7);
         const Color cyan = Color::rgb(0x42bfff);
         if (const auto *title = hub_title())
         {
@@ -3891,12 +3924,6 @@ class Library final : public app::Concept
             ui::text(list, fonts.semibold, "···", more.cx(), more.y + 35, 29, ink,
                      gfx::Align::center);
         }
-        else
-        {
-            ui::text(list, fonts.display, "ORION", 70, 180, 73, ink);
-            ui::text(list, fonts.regular, "Choose a platform to open your library.", 74, 223, 25,
-                     muted);
-        }
 
         ui::text(list, fonts.semibold, "Recently Played", 55, 396, 34, ink);
         constexpr int visible = 8;
@@ -3909,6 +3936,9 @@ class Library final : public app::Concept
                 continue;
             const Rect card{47.0f + (i - first) * 230.0f, 418, 219, 180};
             const bool selected = hub_row_ == i;
+            const bool focused = selected && home_recent_focused_ && hero_action_ < 0;
+            if (focused)
+                push_hub_focus(list, card, 0.035f);
             hub_panel(list, card, selected, cyan);
             const auto art = title->texture != 0 ? title->texture : title->sharp_texture;
             if (art != 0)
@@ -3923,6 +3953,8 @@ class Library final : public app::Concept
                      gfx::Align::center);
             if (selected)
                 list.bordered_rect(card, 10, Color::rgb(0x000000, 0), 3, cyan);
+            if (focused)
+                list.pop_transform();
         }
         ui::text(list, fonts.semibold, "Emulator Hub", 55, 635, 34, ink);
         list.line(35, 645, 1885, 645, 5, cyan.with_alpha(0.30f));
@@ -4013,9 +4045,14 @@ class Library final : public app::Concept
             const Rect button{38.0f + i * 309.0f, 951, 298, 77};
             const bool available =
                 i == 1 || i == 5 || (selected && (i != 4 || managed_payload(*selected)));
-            hub_panel(list, button, hub_pane_ == HubPane::actions && hub_action_ == i, cyan);
+            const bool focused = hub_pane_ == HubPane::actions && hub_action_ == i;
+            if (focused)
+                push_hub_focus(list, button);
+            hub_panel(list, button, focused, cyan);
             ui::text(list, fonts.semibold, actions[i], button.cx(), button.y + 48, 28,
                      available ? ink : muted, gfx::Align::center);
+            if (focused)
+                list.pop_transform();
         }
     }
 
@@ -4094,11 +4131,16 @@ class Library final : public app::Concept
             for (int i = 0; i < actions; ++i)
             {
                 const Rect r{x + 17, 200.0f + i * 44, 868, 40};
-                hub_panel(list, r, cheat_page_column_ == side && cursor == i, accent);
+                const bool focused = cheat_page_column_ == side && cursor == i;
+                if (focused)
+                    push_hub_focus(list, r, 0.025f);
+                hub_panel(list, r, focused, accent);
                 const char *label = i == 0 ? (side == 0 ? "Download Cheats" : "Download Patches")
                                     : i == actions - 1 ? "Save Active Entries to Autoload"
                                                        : cheat_download_label(extra);
                 ui::text(list, fonts.semibold, label, r.x + 14, r.y + 28, 22, ink);
+                if (focused)
+                    list.pop_transform();
             }
             if (entries.empty())
             {
@@ -4115,7 +4157,10 @@ class Library final : public app::Concept
                 const Rect r{x + 17, 337.0f + (i - start) * 49, 868, 45};
                 const bool focused = cheat_page_column_ == side && cursor == actions + i;
                 if (focused)
+                {
+                    push_hub_focus(list, r, 0.025f);
                     hub_panel(list, r, true, accent);
+                }
                 else
                     list.line(r.x + 4, r.y + r.h, r.x + r.w - 4, r.y + r.h, 1,
                               accent.with_alpha(0.25f));
@@ -4131,6 +4176,8 @@ class Library final : public app::Concept
                                    enabled ? green : muted.with_alpha(0.5f));
                 ui::text(list, fonts.semibold, state, toggle.cx(), toggle.y + 23, 19,
                          enabled ? green : muted, gfx::Align::center);
+                if (focused)
+                    list.pop_transform();
             }
             if (!entries.empty())
             {
@@ -4317,8 +4364,13 @@ class Library final : public app::Concept
             for (int i = 0; i < static_cast<int>(kManageActions.size()); ++i)
             {
                 const Rect row{95, 241.0f + i * 86.0f, 760, 73};
-                hub_panel(list, row, manage_focus_ == i, Color::rgb(0xa477ff));
+                const bool focused = manage_focus_ == i;
+                if (focused)
+                    push_hub_focus(list, row, 0.035f);
+                hub_panel(list, row, focused, Color::rgb(0xa477ff));
                 ui::text(list, fonts.semibold, kManageActions[i], 125, row.y + 48, 28, ink);
+                if (focused)
+                    list.pop_transform();
             }
             const ui::Hint hints[] = {{confirm, "Open"}, {back, "Back"}};
             ui::draw_hints(list, fonts, ui::GlyphStyle::dark(), hints, std::size(hints), 1824, true,
@@ -4328,12 +4380,15 @@ class Library final : public app::Concept
 
         const bool media = hub_mode_ == kHubMedia;
         const bool payloads = hub_mode_ == kHubPayloads;
+        const bool homebrew = hub_mode_ == kHubHomebrew;
+        const bool apps = media || homebrew;
         const std::string heading = hub_mode_ == 2 ? "PlayStation 3 Games"
                                     : hub_mode_ < kHubSearch
                                         ? std::string(kHubTiles[hub_mode_].label) + " Games"
                                     : hub_mode_ == kHubSearch     ? "Search all games"
                                     : hub_mode_ == kHubFavourites ? "Favourites"
                                     : payloads                    ? "Payloads"
+                                    : homebrew                    ? "Homebrew"
                                     : hub_mode_ == kHubRecent     ? "Recently Played"
                                                                   : "Media";
         const float shown = context_.settings.reduced_motion ? 1.0f : tween::cubic_out(hub_open_);
@@ -4352,9 +4407,10 @@ class Library final : public app::Concept
         const std::string label = fonts.display.font->fit(heading, 30, 438);
         ui::text(list, fonts.display, label.c_str(), 70, 205, 30, ink);
         const std::string summary = std::to_string(hub_rows_.size()) +
-                                    (payloads ? " payloads"
-                                     : media  ? " installed apps"
-                                              : " games") +
+                                    (payloads   ? " payloads"
+                                     : media    ? " installed apps"
+                                     : homebrew ? " items"
+                                                : " games") +
                                     (query_.empty() ? "" : "  /  " + query_);
         const std::string fitted = fonts.regular.font->fit(summary, 18, 380);
         ui::text(list, fonts.regular, fitted.c_str(), 72, 228, 18, muted);
@@ -4377,7 +4433,7 @@ class Library final : public app::Concept
             const bool focus = i == hub_row_ && hub_pane_ == HubPane::games;
             if (focus)
             {
-                push_hub_focus(list, row);
+                push_hub_focus(list, row, 0.035f);
                 hub_panel(list, row, true, cyan);
                 draw_hub_electricity(list, row);
             }
@@ -4440,6 +4496,7 @@ class Library final : public app::Concept
                      unavailable ? "Scanner not integrated"
                      : payloads  ? "No payloads found"
                      : media     ? "No installed media apps found"
+                     : homebrew  ? "No homebrew found"
                                  : "No games found",
                      115, 249, 23, muted);
         }
@@ -4451,7 +4508,7 @@ class Library final : public app::Concept
             list.pop_opacity();
             return;
         }
-        const bool results = hub_mode_ == kHubSearch || (!media && !query_.empty());
+        const bool results = hub_mode_ == kHubSearch || (!apps && !query_.empty());
         const Title *title = hub_title();
         frame(kHubVideo);
         hub_panel(list, kHubDetails, false, violet);
@@ -4466,14 +4523,14 @@ class Library final : public app::Concept
             {
                 draw_hub_video(list, art);
             }
-            else if (artwork != 0 && media)
+            else if (artwork != 0 && apps)
             {
                 const float width = std::min(art.w - 40, (art.h - 40) * artwork_aspect);
                 const float height = width / artwork_aspect;
                 list.image(artwork, {art.cx() - width / 2, art.cy() - height / 2, width, height},
                            gfx::kFullUv, ink, 8);
             }
-            else if (!media && !payloads && title->wide_texture && title->wide_height > 0)
+            else if (!apps && !payloads && title->wide_texture && title->wide_height > 0)
             {
                 const auto aspect = static_cast<float>(title->wide_width) / title->wide_height;
                 list.image(title->wide_texture, fit_artwork(art, aspect), gfx::kFullUv, ink, 12);
@@ -4486,21 +4543,22 @@ class Library final : public app::Concept
             }
             else
                 ui::text(list, fonts.regular,
-                         media                              ? "Media app"
-                         : payloads                         ? "Local ELF file"
+                         media                                       ? "Media app"
+                         : title->source == library::Source::payload ? "Local ELF file"
+                         : homebrew                                  ? "Homebrew app"
                          : context_.gameplay_preview_failed ? "MP4 found but could not be decoded"
                                                             : "No gameplay clip available",
                          art.cx(), art.cy(), 26, muted, gfx::Align::center);
 
             const Rect cover{746, 646, 270, 302};
-            if (!media && !payloads)
+            if (!apps && !payloads)
             {
                 frame(cover);
                 if (artwork)
                     list.image(artwork, fit_artwork(cover.inset(9), artwork_aspect), gfx::kFullUv,
                                ink, 10);
             }
-            const float title_x = media || payloads ? 771.0f : 1043.0f;
+            const float title_x = apps || payloads ? 771.0f : 1043.0f;
             const float text_width = 1866.0f - title_x;
             const std::string name = fonts.display.font->fit(title->name, 42, text_width);
             ui::text(list, fonts.display, name.c_str(), title_x, 690, 42, ink);
@@ -4559,9 +4617,9 @@ class Library final : public app::Concept
                          : std::to_string(dlc) + " items",
                      Color::rgb(0x30e8a7));
             }
-            fact(media || payloads ? "Size" : "Game Size",
+            fact(apps || payloads ? "Size" : "Game Size",
                  hub_title_bytes_ > 0 ? orion::format_bytes(hub_title_bytes_) : "Unknown", cyan);
-            if (media || payloads)
+            if (apps || payloads)
                 fact("Storage", hub_storage_name(hub_storage_of(*title)), Color::rgb(0x30e8a7));
             else if (hub_opens_emulator(*title))
                 fact("Status", "Emulator menu", cyan);
@@ -4585,18 +4643,20 @@ class Library final : public app::Concept
                 ui::text(list, fonts.semibold, patches.c_str(), title_x + 290, 939, 19,
                          mod_colour(hub_native_mods_.patches));
             }
-            const char *action = results                      ? "Game Details"
-                                 : media                      ? "Open App"
+            const char *action = results ? "Game Details"
+                                 : homebrew && title->source == library::Source::payload
+                                     ? "Run Payload"
+                                 : apps                       ? "Open App"
                                  : payloads                   ? "Run Payload"
                                  : hub_opens_emulator(*title) ? "Open Emulator"
                                  : hub_can_play(*title)       ? "Launch Game"
                                                               : "Play Unavailable";
-            const char *actions[] = {action, media ? "Options" : "Game Settings", "Manage DLC",
-                                     media ? "Files"
+            const char *actions[] = {action, apps ? "Options" : "Game Settings", "Manage DLC",
+                                     apps ? "Files"
                                      : orion::cheatrunner::supports(*title)
                                          ? "Cheats & Patches · R2"
                                          : "Manage Patches",
-                                     media ? "App Info" : "Game Info"};
+                                     apps ? "App Info" : "Game Info"};
             const bool dlc = shows_installed_content(*title);
             int slot = 0;
             for (int i = 0; i < kHubActionCount; ++i)
@@ -4620,6 +4680,7 @@ class Library final : public app::Concept
         else
             ui::text(list, fonts.regular,
                      media      ? "Install streaming apps from the PS5 Media home"
+                     : homebrew ? "No homebrew apps or ELF files found"
                      : payloads ? "Press Square to import ELF files from USB"
                                 : "No game selected",
                      kHubDetails.cx(), kHubDetails.cy(), 26, muted, gfx::Align::center);
@@ -4674,8 +4735,9 @@ class Library final : public app::Concept
         continue_.style.card.radius = shown_.corners;
         continue_.style.card.ring = !aurora;
         continue_.style.card.glow = !aurora;
-        tabs_.style.reduced_motion = grid_.style.reduced_motion = keys_.style.reduced_motion =
-            menu_.style.reduced_motion = continue_.style.reduced_motion = reduced_;
+        tabs_.style.reduced_motion = subtabs_.style.reduced_motion = grid_.style.reduced_motion =
+            keys_.style.reduced_motion = menu_.style.reduced_motion =
+                continue_.style.reduced_motion = reduced_;
         settings_.set_theme(theme_, reduced_);
         setup_.set_theme(theme_, reduced_);
         details_.set_theme(theme_, reduced_);

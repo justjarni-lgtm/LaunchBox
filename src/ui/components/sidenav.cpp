@@ -239,6 +239,7 @@ Event SideNav::handle(const InputFrame &input, Feedback &feedback)
 void SideNav::update(float dt)
 {
     age_ += dt;
+    focus_zoom_.update(focused_ ? focus_ : -1, dt);
     width_.target = target_width();
     if (!sized_)
     {
@@ -375,7 +376,9 @@ void SideNav::draw(Canvas &canvas) const
         const bool clip = overflow && !pinned(focus_);
         if (clip)
             list.push_clip(window);
-        list.push_transform(1.0f, 0.0f, 0.0f, inner_x, top - scroll);
+        const Rect plate = highlight_.rect(canvas.time);
+        const float zoom = focus_zoom_.scale(style.focus_zoom, style.reduced_motion || !focused_);
+        list.push_transform(zoom, plate.cx(), plate.cy(), inner_x, top - scroll);
         HighlightStyle look = style.highlight;
         look.grow -= 2.0f * press_.value; // a press pushes it in for a moment
         highlight_.draw(canvas, style, look, focus_amount_.value * entrance(focus_));
@@ -425,6 +428,9 @@ void SideNav::draw(Canvas &canvas) const
         if (at.alpha <= 0.0f)
             continue;
         list.push_opacity(at.alpha);
+        const float zoom =
+            focus_zoom_.scale(style.focus_zoom, style.reduced_motion || !focused_ || i != focus_);
+        list.push_transform(zoom, at.row.cx(), at.row.cy(), 0.0f, 0.0f);
         const float shift = at.row.x - inner_x;
         const Rect box{icon_cx + shift - style.icon_size * 0.5f,
                        at.row.cy() - style.icon_size * 0.5f, style.icon_size, style.icon_size};
@@ -443,6 +449,7 @@ void SideNav::draw(Canvas &canvas) const
         if (!entry.badge.empty() && expand < 0.99f)
             list.circle(box.x + box.w - 1.0f, box.y + 2.0f, 5.5f,
                         theme.accent.with_alpha(1.0f - expand));
+        list.pop_transform();
         list.pop_opacity();
     }
     if (overflow && !pinned(count - 1))
@@ -466,6 +473,9 @@ void SideNav::draw(Canvas &canvas) const
         if (at.alpha <= 0.0f)
             continue;
         list.push_opacity(at.alpha * expand);
+        const float zoom =
+            focus_zoom_.scale(style.focus_zoom, style.reduced_motion || !focused_ || i != focus_);
+        list.push_transform(zoom, at.row.cx(), at.row.cy(), 0.0f, 0.0f);
         const float shift = at.row.x - inner_x;
         // Measured against the expanded width, so a label is cut the same
         // way while the rail is still opening.
@@ -492,6 +502,7 @@ void SideNav::draw(Canvas &canvas) const
         paint.label(fit_label(paint, entry.label, style.text_size, std::max(room, 40.0f)),
                     label_x + shift, at.row.cy() + style.text_size * 0.35f, style.text_size,
                     at.ink);
+        list.pop_transform();
         list.pop_opacity();
     }
     list.pop_clip();

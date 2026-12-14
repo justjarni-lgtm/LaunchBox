@@ -33,9 +33,10 @@ in PS5SX3, then rescan in ORION. ORION uses the existing tile when its title ID,
 PS3 serial and game path match. Keep the PS5SX3 installation that the tile
 references. Games without a matched tile still offer **Open Emulator**.
 
-The **Recently Played** shortcut opens the full history. Open **Manage Games →
-Media** for installed streaming apps. Install additional media apps through the
-PS5 Media home.
+The Home screen's **Recently Played** row shows games with play history.
+The **Media** shortcut opens installed streaming apps. Install additional
+media apps through the PS5 Media home. **Homebrew** collects the apps and
+local ELF files ORION detects. Press **R3** to open Settings.
 
 **Payloads** lists local ELF files and shows active transfers. Select a file and
 press Cross to run it, or L2 to open its delete confirmation. Press Square or
@@ -50,7 +51,7 @@ Normal USB imports keep existing files. **Downloads** offers pinned official rel
 CheatRunner and FTPServ for PS5. ORION checks the SHA-256 before installing
 or updating the managed copy, and downloads never start a payload.
 
-**Game Settings → System → Launcher Lock Mode** disables ORION's hold-to-exit
+**Settings (R3) → System → Launcher Lock Mode** disables ORION's hold-to-exit
 shortcut and requests return-to-ORION after supported launches. Hold L1 and
 R1 together while confirming that setting to turn it off. If controller access
 is unavailable, set `launcher_lock` to `false` in `/data/orion/library.json`

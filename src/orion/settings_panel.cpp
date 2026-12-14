@@ -304,12 +304,14 @@ SettingsPanel::SettingsPanel()
 
     nav_.style.expanded_width = 320.0f;
     nav_.style.row_height = 66.0f;
+    nav_.style.focus_zoom = 0.035f;
     nav_.style.text_size = 26.0f;
     nav_.style.icon_size = 0.0f; // words only
     nav_.style.label_gap = 0.0f;
     nav_.style.panel = false; // the sheet is the panel
 
     form_.style.on_page = false;
+    form_.style.focus_zoom = 0.025f;
     form_.style.row_height = 72.0f;
     form_.style.header_height = 58.0f;
     form_.style.label_size = 25.0f;

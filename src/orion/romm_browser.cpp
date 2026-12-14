@@ -119,6 +119,7 @@ RommBrowser::RommBrowser()
     sheet_.style.size = 1320.0f;
     sheet_.style.title_size = 34.0f;
     sheet_.set_title("RomM");
+    tabs_.style.focus_zoom = 0.04f;
     sheet_.content = [this](ui::Canvas &canvas, const gfx::Rect &area, float opacity)
     { draw_content(canvas, area, opacity); };
     list_.style.leading_width = kCheckWidth;

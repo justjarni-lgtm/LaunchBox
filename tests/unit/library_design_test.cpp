@@ -117,6 +117,32 @@ TEST_F(LibraryDesign, PlatformTabExpandsAndCollapsesThePs5Library)
     EXPECT_TRUE(played(Cue::modal_open));
 }
 
+TEST_F(LibraryDesign, HomeShortcutsOpenMediaAndHomebrewLibraries)
+{
+    auto design = with_fixture(false);
+    for (const int shortcut : {1, 3})
+    {
+        send(*design, nav(Direction::down));
+        send(*design, nav(Direction::down));
+        for (int i = 0; i < shortcut; ++i)
+            send(*design, nav(Direction::right));
+        send(*design, press(hui::Action::confirm));
+        EXPECT_TRUE(played(Cue::select));
+        expect_drawable(*design);
+        // Both fixtures have a launchable title on these shelves.
+        send(*design, press(hui::Action::confirm), 0.0f);
+        EXPECT_TRUE(played(Cue::select));
+        send(*design, press(hui::Action::back)); // cancel the launch animation
+        send(*design, press(hui::Action::back)); // return to Home
+        send(*design, nav(Direction::down));
+        send(*design, nav(Direction::down));
+        for (int i = 0; i < shortcut; ++i)
+            send(*design, nav(Direction::left));
+        send(*design, nav(Direction::up));
+        send(*design, nav(Direction::up));
+    }
+}
+
 TEST_F(LibraryDesign, PayloadFavouritesPersistAndFilterTheLocalCatalogue)
 {
     library_.state_dir = ::testing::TempDir() + "orion-payload-favourites";

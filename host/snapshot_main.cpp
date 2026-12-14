@@ -573,7 +573,9 @@ int main(int argc, char **argv)
 
     const bool cheat_pages = std::getenv("HUI_ORION_CHEATS") != nullptr;
     const bool payload_page = std::getenv("HUI_ORION_PAYLOADS") != nullptr;
-    if (cheat_pages || payload_page || std::getenv("HUI_ORION_PLATFORM_SWEEP") != nullptr)
+    const bool focus_motion = std::getenv("HUI_ORION_FOCUS") != nullptr;
+    if (focus_motion || cheat_pages || payload_page ||
+        std::getenv("HUI_ORION_PLATFORM_SWEEP") != nullptr)
     {
         shell.show(0, false);
         shell.hide_banner();
@@ -602,6 +604,38 @@ int main(int argc, char **argv)
         constexpr auto back = hui::action_bit(hui::Action::back);
         using hui::Direction;
         step(Direction::none, 0, 85);
+        if (focus_motion)
+        {
+            step(Direction::right, 0, 1);
+            render("platform-focus-arrival");
+            step(Direction::none, 0, 20);
+            render("platform-focus-settled");
+            step(Direction::left);
+            step(Direction::none, cross);
+            step(Direction::down, 0, 1);
+            render("game-focus-arrival");
+            step(Direction::none, 0, 20);
+            render("game-focus-settled");
+            step(Direction::none, back);
+            step(Direction::down);
+            step(Direction::down);
+            step(Direction::right);
+            step(Direction::none, cross);
+            render("media-shortcut");
+            step(Direction::none, back);
+            step(Direction::down);
+            step(Direction::down);
+            step(Direction::right);
+            step(Direction::right);
+            step(Direction::none, cross);
+            render("homebrew-shortcut");
+            step(Direction::none, hui::action_bit(hui::Action::r3), 20);
+            step(Direction::down, 0, 1);
+            render("settings-focus-arrival");
+            step(Direction::none, 0, 20);
+            render("settings-focus-settled");
+            return ok ? 0 : 1;
+        }
         if (payload_page)
         {
             step(Direction::down);
