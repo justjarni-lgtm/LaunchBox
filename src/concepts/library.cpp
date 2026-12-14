@@ -1680,7 +1680,7 @@ class Library final : public app::Concept
                     if (stem->empty() || *stem == "." || *stem == ".." ||
                         stem->find_first_of("/\\\r\n") != std::string::npos)
                         continue;
-                    for (const char *ext : {".mp4", ".webp", ".gif", ".url"})
+                    for (const char *ext : {".mp4", ".MP4", ".webp", ".gif", ".url"})
                     {
                         if (remote != (std::string_view(ext) == ".url"))
                             continue;
@@ -4033,8 +4033,8 @@ class Library final : public app::Concept
         const Color cyan = Color::rgb(0x38c8ff);
         const bool focused = hub_pane_ == HubPane::video;
         const Rect picture{bounds.x, bounds.y, bounds.w, bounds.h - 57};
-        list.image(context_.gameplay_preview_texture,
-                   fit_artwork(picture, context_.gameplay_preview_aspect), gfx::kFullUv, ink, 10);
+        list.image(context_.gameplay_preview_texture, picture,
+                   fill_uv(context_.gameplay_preview_aspect, picture.w / picture.h), ink, 10);
         const Rect bar{bounds.x, bounds.y + bounds.h - 57, bounds.w, 57};
         hub_panel(list, bar, focused, cyan);
         const auto stamp = [](float seconds)
@@ -4479,14 +4479,17 @@ class Library final : public app::Concept
                 list.image(title->wide_texture, fit_artwork(art, aspect), gfx::kFullUv, ink, 12);
                 list.rounded_rect({art.x, art.y + art.h - 38, art.w, 38}, 8,
                                   Color::rgb(0x030818, 0.82f));
-                ui::text(list, fonts.semibold, "No gameplay clip available", art.x + 18,
-                         art.y + art.h - 12, 21, ink);
+                ui::text(list, fonts.semibold,
+                         context_.gameplay_preview_failed ? "MP4 found but could not be decoded"
+                                                          : "No gameplay clip available",
+                         art.x + 18, art.y + art.h - 12, 21, ink);
             }
             else
                 ui::text(list, fonts.regular,
-                         media      ? "Media app"
-                         : payloads ? "Local ELF file"
-                                    : "No gameplay clip available",
+                         media                              ? "Media app"
+                         : payloads                         ? "Local ELF file"
+                         : context_.gameplay_preview_failed ? "MP4 found but could not be decoded"
+                                                            : "No gameplay clip available",
                          art.cx(), art.cy(), 26, muted, gfx::Align::center);
 
             const Rect cover{746, 646, 270, 302};

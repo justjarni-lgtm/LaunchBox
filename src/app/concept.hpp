@@ -129,12 +129,13 @@ struct Context
     int wallpaper_version = 0;
     std::uint32_t wallpaper_texture = 0;
     float wallpaper_aspect = 16.0f / 9.0f;
-    // Muted gameplay clip requested by the active design.
+    // Gameplay clip requested by the active design.
     std::string gameplay_preview_path = {};
     std::string gameplay_preview_shown = {};
     std::uint32_t gameplay_preview_texture = 0;
     float gameplay_preview_aspect = 16.0f / 9.0f;
     bool gameplay_preview_paused = false;
+    bool gameplay_preview_failed = false;
     float gameplay_preview_elapsed = 0.0f;
     float gameplay_preview_duration = 0.0f;
     float gameplay_preview_seek = 0.0f;

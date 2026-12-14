@@ -5,6 +5,7 @@
 #pragma once
 
 #include "app/concept.hpp"
+#include "audio/stream_ring.hpp"
 #include "core/tween.hpp"
 
 #include "library/animation.hpp"
@@ -138,6 +139,11 @@ class Shell
     {
         return telemetry_;
     }
+    void set_preview_audio(audio::StreamRing &ring)
+    {
+        preview_audio_ = &ring;
+    }
+
     void set_version(std::string version)
     {
         version_ = std::move(version);
@@ -224,6 +230,7 @@ class Shell
         std::thread worker;
         std::atomic<bool> busy{false};
         std::atomic<bool> cancel{false};
+        std::atomic<bool> failed{false};
         std::mutex mutex;
         std::deque<VideoFrame> frames;
         float duration = 0.0f; // protected by mutex
@@ -268,6 +275,7 @@ class Shell
     PictureLoad wallpaper_;
     PictureLoad gameplay_preview_;
     VideoPlayback video_preview_;
+    audio::StreamRing *preview_audio_ = nullptr;
 };
 
 } // namespace hui::app

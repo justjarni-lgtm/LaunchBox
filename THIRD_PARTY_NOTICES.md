@@ -139,7 +139,7 @@ linked third-party library retain their upstream licenses; applications must
 review those terms before redistribution.
 
 ORION links these ports statically (`PACBREW_PACKAGES=libcurl libwebp
-libwebpdemux libsmb2 libarchive libavformat libswscale` in the Makefile) to download box art over
+libwebpdemux libsmb2 libarchive libavformat libswscale libswresample` in the Makefile) to download box art over
 HTTPS, to read WebP pictures (still and moving), to read games off SMB shares,
 to unpack PS5 games from archives, and to decode local MP4 previews:
 

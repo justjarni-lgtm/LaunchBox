@@ -51,10 +51,25 @@ class StreamRing
         return count;
     }
 
+    void set_paused(bool paused)
+    {
+        paused_.store(paused, std::memory_order_release);
+    }
+
+    // The producer has stopped. The consumer skips old samples before its next read.
+    void discard_buffered()
+    {
+        discard_through_.store(head_.load(std::memory_order_acquire), std::memory_order_release);
+    }
+
     // Consumer: copies up to frames stereo frames; returns how many were there.
     std::size_t read(float *stereo, std::size_t frames)
     {
-        const std::size_t tail = tail_.load(std::memory_order_relaxed);
+        const std::size_t tail = std::max(tail_.load(std::memory_order_relaxed),
+                                          discard_through_.load(std::memory_order_acquire));
+        tail_.store(tail, std::memory_order_release);
+        if (paused_.load(std::memory_order_acquire))
+            return 0;
         const std::size_t head = head_.load(std::memory_order_acquire);
         const std::size_t count = std::min(frames, head - tail);
         for (std::size_t i = 0; i < count; ++i)
@@ -77,6 +92,8 @@ class StreamRing
     std::vector<float> samples_;
     std::size_t capacity_;
     std::atomic<std::size_t> head_{0}; // frames written, ever
+    std::atomic<bool> paused_{false};
+    std::atomic<std::size_t> discard_through_{0};
     std::atomic<std::size_t> tail_{0}; // frames read, ever
 };
 

@@ -6,6 +6,10 @@
 
 #include "third_party/stb/image.h"
 
+#if defined(HUI_FFMPEG_PREVIEW_AUDIO)
+#include "audio/stream_ring.hpp"
+#endif
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -17,6 +21,9 @@ extern "C"
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libswscale/swscale.h>
+#if defined(HUI_FFMPEG_PREVIEW_AUDIO)
+#include <libswresample/swresample.h>
+#endif
 }
 #endif
 
@@ -293,8 +300,86 @@ struct VideoPreviewDecoder::State
     std::int64_t next_ms = 0;
     const std::atomic<bool> *cancel = nullptr;
 
+#if defined(HUI_FFMPEG_PREVIEW_AUDIO)
+    int audio_stream = -1;
+    AVCodecContext *audio_codec = nullptr;
+    AVFrame *audio_frame = nullptr;
+    SwrContext *resampler = nullptr;
+    audio::StreamRing *audio_ring = nullptr;
+    std::vector<float> audio_samples;
+    float seek_seconds = 0.0f;
+
+    void open_audio(audio::StreamRing *ring, float start)
+    {
+        if (ring == nullptr)
+            return;
+        const AVCodec *decoder = nullptr;
+        const int index = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, stream, &decoder, 0);
+        if (index < 0 || decoder == nullptr)
+            return;
+        const auto *params = format->streams[index]->codecpar;
+        if (params->sample_rate < 8000 || params->sample_rate > 192000 ||
+            params->ch_layout.nb_channels < 1 || params->ch_layout.nb_channels > 8)
+            return;
+        audio_codec = avcodec_alloc_context3(decoder);
+        audio_frame = av_frame_alloc();
+        if (audio_codec == nullptr || audio_frame == nullptr ||
+            avcodec_parameters_to_context(audio_codec, params) < 0)
+            return;
+        audio_codec->thread_count = 1;
+        if (avcodec_open2(audio_codec, decoder, nullptr) < 0)
+            return;
+        AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+        if (swr_alloc_set_opts2(&resampler, &stereo, AV_SAMPLE_FMT_FLT, 48000,
+                                &audio_codec->ch_layout, audio_codec->sample_fmt,
+                                audio_codec->sample_rate, 0, nullptr) < 0 ||
+            swr_init(resampler) < 0)
+            return;
+        audio_stream = index;
+        audio_ring = ring;
+        seek_seconds = start;
+    }
+
+    void decode_audio()
+    {
+        if (avcodec_send_packet(audio_codec, packet) < 0)
+            return;
+        while (!cancel->load() && avcodec_receive_frame(audio_codec, audio_frame) == 0)
+        {
+            const int capacity = swr_get_out_samples(resampler, audio_frame->nb_samples);
+            if (capacity <= 0 || capacity > 32768)
+                continue;
+            audio_samples.resize(static_cast<std::size_t>(capacity) * 2);
+            auto *out = reinterpret_cast<std::uint8_t *>(audio_samples.data());
+            const int samples =
+                swr_convert(resampler, &out, capacity,
+                            const_cast<const std::uint8_t **>(audio_frame->extended_data),
+                            audio_frame->nb_samples);
+            if (samples <= 0)
+                continue;
+            int skip = 0;
+            if (seek_seconds > 0.0f && audio_frame->best_effort_timestamp != AV_NOPTS_VALUE)
+            {
+                const auto pts = av_rescale_q(audio_frame->best_effort_timestamp,
+                                              format->streams[audio_stream]->time_base, {1, 1000});
+                const double seconds =
+                    (static_cast<double>(pts) - (start_ms == AV_NOPTS_VALUE ? 0.0 : start_ms)) /
+                    1000.0;
+                skip = static_cast<int>(std::clamp((seek_seconds - seconds) * 48000.0, 0.0,
+                                                   static_cast<double>(samples)));
+            }
+            audio_ring->write(audio_samples.data() + skip * 2, samples - skip);
+        }
+    }
+#endif
+
     ~State()
     {
+#if defined(HUI_FFMPEG_PREVIEW_AUDIO)
+        swr_free(&resampler);
+        av_frame_free(&audio_frame);
+        avcodec_free_context(&audio_codec);
+#endif
         sws_freeContext(scale);
         av_frame_free(&decoded);
         av_packet_free(&packet);
@@ -321,6 +406,10 @@ struct VideoPreviewDecoder::State
                         return false;
                     break;
                 }
+#if defined(HUI_FFMPEG_PREVIEW_AUDIO)
+                if (packet->stream_index == audio_stream)
+                    decode_audio();
+#endif
                 const bool video = packet->stream_index == stream;
                 const int sent = video ? avcodec_send_packet(codec, packet) : 0;
                 av_packet_unref(packet);
@@ -339,16 +428,18 @@ VideoPreviewDecoder::VideoPreviewDecoder() = default;
 VideoPreviewDecoder::~VideoPreviewDecoder() = default;
 
 bool VideoPreviewDecoder::open(const std::string &path, const std::atomic<bool> &cancel,
-                               float start)
+                               float start, audio::StreamRing *audio)
 {
+    (void)audio;
     state_.reset();
 #if defined(HUI_FFMPEG_PREVIEWS)
     struct stat file
     {
     };
-    constexpr int max_file = 256 << 20;
-    if (!path.starts_with('/') || !path.ends_with(".mp4") || ::stat(path.c_str(), &file) != 0 ||
-        !S_ISREG(file.st_mode) || file.st_size <= 0 || file.st_size > max_file || cancel.load())
+    constexpr std::int64_t max_file = 2LL << 30;
+    if (!path.starts_with('/') || (!path.ends_with(".mp4") && !path.ends_with(".MP4")) ||
+        ::stat(path.c_str(), &file) != 0 || !S_ISREG(file.st_mode) || file.st_size <= 0 ||
+        file.st_size > max_file || cancel.load())
         return false;
     auto state = std::make_unique<State>();
     state->cancel = &cancel;
@@ -385,7 +476,9 @@ bool VideoPreviewDecoder::open(const std::string &path, const std::atomic<bool> 
         avcodec_parameters_to_context(state->codec, params) < 0)
         return false;
     state->codec->thread_count = 1;
-    state->codec->max_pixels = 1920 * 1088;
+    // FFmpeg checks internally padded coded dimensions here. The visible frame
+    // remains subject to kAnimationCanvas both before and after decoding.
+    state->codec->max_pixels = 2176 * 1280;
     if (avcodec_open2(state->codec, decoder, nullptr) < 0)
         return false;
     const AVRational rate = av_guess_frame_rate(state->format, stream, nullptr);
@@ -408,6 +501,9 @@ bool VideoPreviewDecoder::open(const std::string &path, const std::atomic<bool> 
         if (state->start_ms == AV_NOPTS_VALUE)
             state->start_ms = 0;
     }
+#if defined(HUI_FFMPEG_PREVIEW_AUDIO)
+    state->open_audio(audio, start);
+#endif
     state_ = std::move(state);
     return true;
 #else
@@ -457,9 +553,13 @@ bool VideoPreviewDecoder::next(Image *frame, int *delay_ms, float *timestamp)
             if (elapsed + 12 < state.next_ms)
                 continue;
         }
-        const int longest = std::max({video->width, video->height, side});
-        const int width = std::max(1, video->width * side / longest);
-        const int height = std::max(1, video->height * side / longest);
+        const auto sar = av_guess_sample_aspect_ratio(
+            state.format, state.format->streams[state.stream], state.decoded);
+        const double display_width =
+            video->width * (sar.num > 0 && sar.den > 0 ? av_q2d(sar) : 1.0);
+        const double longest = std::max({display_width, double(video->height), double(side)});
+        const int width = std::max(1, static_cast<int>(display_width * side / longest + 0.5));
+        const int height = std::max(1, static_cast<int>(video->height * side / longest + 0.5));
         state.scale = sws_getCachedContext(
             state.scale, video->width, video->height, static_cast<AVPixelFormat>(video->format),
             width, height, AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr);

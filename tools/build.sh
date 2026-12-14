@@ -155,6 +155,9 @@ fi
 if [[ " ${pacbrew_packages[*]} " == *" libavformat "* &&
       " ${pacbrew_packages[*]} " == *" libswscale "* ]]; then
     definitions+=(HUI_FFMPEG_PREVIEWS)
+    if [[ " ${pacbrew_packages[*]} " == *" libswresample "* ]]; then
+        definitions+=(HUI_FFMPEG_PREVIEW_AUDIO)
+    fi
 fi
 
 objects=()

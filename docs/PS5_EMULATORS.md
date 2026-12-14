@@ -408,11 +408,12 @@ when the return setting is enabled.
 Copy a local clip into `/data/orion/media` using FTP or a file manager.
 The original `/data/orion/videos` folder is also searched. Name it after the
 displayed title or ID, such as `PPSA90101.mp4`. The PS5 app plays the
-full MP4 on a muted loop after the selection settles. Playback stops when
+full MP4 with its audio on a loop after the selection settles. Playback stops when
 you change selection. Reduced motion disables autoplay.
 
 The PS5 build accepts local H.264, HEVC and MPEG-4 video in MP4 up to 1080p
-and 256 MiB. It decodes on a worker and downsamples previews to a maximum
+and 2 GiB. The video is centre-cropped to fill the preview. ORION decodes
+on a worker and downsamples previews to a maximum
 of 320 pixels on the longest side and 10 frames per second. It keeps up
 to eight decoded frames queued and releases frames after display. Animated
 GIF and WebP still work. The `.url` option accepts an HTTPS address for a

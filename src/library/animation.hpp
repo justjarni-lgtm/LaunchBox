@@ -13,6 +13,11 @@
 #include <string_view>
 #include <vector>
 
+namespace hui::audio
+{
+class StreamRing;
+}
+
 namespace hui::library
 {
 
@@ -85,7 +90,7 @@ class AnimationDecoder
     std::unique_ptr<State> state_;
 };
 
-// Muted previews from a player's local MP4. On platforms without the
+// Gameplay previews from a player's local MP4. On platforms without the
 // video dependencies open() fails and the library can show its usual artwork.
 class VideoPreviewDecoder
 {
@@ -94,7 +99,8 @@ class VideoPreviewDecoder
     ~VideoPreviewDecoder();
     VideoPreviewDecoder(const VideoPreviewDecoder &) = delete;
     VideoPreviewDecoder &operator=(const VideoPreviewDecoder &) = delete;
-    bool open(const std::string &path, const std::atomic<bool> &cancel, float start = 0.0f);
+    bool open(const std::string &path, const std::atomic<bool> &cancel, float start = 0.0f,
+              audio::StreamRing *audio = nullptr);
     bool next(Image *frame, int *delay_ms, float *timestamp);
     float duration() const;
 

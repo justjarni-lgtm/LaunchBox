@@ -26,7 +26,7 @@ games**, press L2 on a game to open its delete confirmation.
 Gameplay clips play automatically when ORION finds a local file for the game.
 From the action row, press Up to focus the preview. Press Cross to play or pause,
 Left or Right to seek five seconds, Square for fullscreen, and Circle to return.
-Previews are muted.
+Local MP4 previews play with audio and fill the preview panel.
 
 For PS5SX3 folder games, create the game's tile with **Add to Home Screen**
 in PS5SX3, then rescan in ORION. ORION uses the existing tile when its title ID,

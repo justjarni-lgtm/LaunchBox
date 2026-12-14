@@ -522,6 +522,10 @@ int main()
     // step the same curve as the other volumes.
     const auto title_scale = [](int volume) { return 2.0f * Settings::gain(volume); };
 
+    audio::StreamRing preview_audio;
+    preview_audio.set_paused(true);
+    mixer.attach_stream(audio::Mixer::kPreviewStream, &preview_audio, false);
+    mixer.set_stream_gain(audio::Mixer::kPreviewStream, 0.7f, 0.0f);
     ps5::AudioOut audio_out;
     audio_out.start(mixer);
     audio::SoundBank sounds;
@@ -533,6 +537,7 @@ int main()
     boot_step("audio");
     app::Shell shell(fonts, catalog, titles, kDataRoot, renderer.glass_texture(),
                      app::orion_registry());
+    shell.set_preview_audio(preview_audio);
     boot_step("screen built");
     const std::string version = read_content_version("/app0/sce_sys/param.json");
     shell.set_version(version);
