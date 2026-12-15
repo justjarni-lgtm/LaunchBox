@@ -250,6 +250,14 @@ std::string porpoise_arguments(const std::string &title_id, const std::string &d
 // PS5X360's: the game is its first argument, with no title ID before it as
 // Porpoise's has (PS5X360 takes its first argument for the game and opens its
 // list when that is no file).
+// Verified NCCH header metadata for raw NCCH and NCSD images.
+struct ThreeDsImage
+{
+    std::string program_id;
+    bool encrypted = false;
+};
+ThreeDsImage inspect_3ds_image(const std::string &path);
+
 std::string game_arguments(const std::string &game);
 // An Xbox 360 game's title ID ("454107D9", what XboxUnity knows its covers
 // by), from its default.xex: the file itself, or the one on a disc image

@@ -154,7 +154,8 @@ constexpr std::time_t kFixedModified = 1735689600; // 2025-01-01
 
 } // namespace
 
-std::string submit_etahen_package(const std::string &url)
+std::string submit_etahen_package(const std::string &url, const std::string &name,
+                                  const std::string &content_id)
 {
     const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0)
@@ -168,7 +169,12 @@ std::string submit_etahen_package(const std::string &url)
     {
         if (::connect(fd, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) != 0)
             return "etaHEN's Direct PKG Installer is unavailable on port 9090.";
-        const std::string request = "{\"url\":" + json::quote(url) + "}";
+        std::string fields = "{\"url\":" + json::quote(url);
+        if (!content_id.empty())
+            fields += ",\"content_id\":" + json::quote(content_id);
+        const auto named = fields + ",\"content_name\":" + json::quote(name) + "}";
+        // The original service reads its request in one 1024-byte buffer.
+        const std::string request = named.size() < 1024 ? named : fields + "}";
         if (!send_all(fd, request.data(), request.size()))
             return "Could not send the package to etaHEN.";
 
@@ -192,7 +198,11 @@ std::string submit_etahen_package(const std::string &url)
             {
                 if (result["res"].string_or("") == "0" || result["res"].number_or(-1) == 0)
                     return {};
-                return "etaHEN refused the package.";
+                const auto code = result["res"].string_or("");
+                return code.empty() || code.size() > 20 ||
+                               code.find_first_not_of("0123456789-") != std::string::npos
+                           ? "etaHEN refused the package."
+                           : "etaHEN refused the package (code " + code + ").";
             }
         }
         return "etaHEN returned an invalid installer response.";

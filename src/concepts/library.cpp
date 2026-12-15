@@ -792,7 +792,8 @@ class Library final : public app::Concept
                     ? ""
                     : themes.substr(0, slash) + (returning ? "/boot.mp4" : "/splash.mp4");
             for (const auto &path :
-                 {state.empty() ? "" : state + (returning ? "/bootafter.mp4" : "/first boot.mp4"),
+                 {selected_video(returning ? "launch" : "startup"),
+                  state.empty() ? "" : state + (returning ? "/bootafter.mp4" : "/first boot.mp4"),
                   state.empty() ? "" : state + (returning ? "/boot.mp4" : "/splash.mp4"),
                   returning ? media : bundled})
                 if (!path.empty() && file_exists(path))
@@ -1752,6 +1753,18 @@ class Library final : public app::Concept
                 request->done.store(true);
             })
             .detach();
+    }
+
+    std::string selected_video(const char *role) const
+    {
+        std::string path;
+        const auto &state = context_.library.state_dir;
+        if (state.empty() ||
+            !save::read_file(state + "/" + role + "-video-path.txt", &path, 1024) ||
+            !path.starts_with('/') || path.find_first_of("\r\n") != std::string::npos ||
+            path.find('\0') != std::string::npos || !folded(path).ends_with(".mp4"))
+            return {};
+        return path;
     }
 
     void update_background_video(float dt)
@@ -4127,6 +4140,17 @@ class Library final : public app::Concept
             feedback.play(audio::Cue::error);
             return;
         }
+        if (const auto *title = find_title(id); title && title->system == "Nintendo - Nintendo 3DS")
+        {
+            const auto info = library::inspect_3ds_image(title->path);
+            if (!info.program_id.empty() && info.encrypted)
+            {
+                show_note(false, "This file's NCCH header reports encrypted content. PS5-ECAM "
+                                 "needs a decrypted export.");
+                feedback.play(audio::Cue::error);
+                return;
+            }
+        }
         hub_launch_id_ = id;
         hub_launch_time_ = context_.settings.reduced_motion ? 0.15f : 0.8f;
         if (!context_.settings.reduced_motion)
@@ -4136,9 +4160,10 @@ class Library final : public app::Concept
             const auto slash = themes.rfind('/');
             const std::string bundled =
                 slash == std::string::npos ? "" : themes.substr(0, slash) + "/boot.mp4";
-            for (const auto &path : {state.empty() ? "" : state + "/bootafter.mp4",
-                                     state.empty() ? "" : state + "/LIMITLESS-Boot.mp4",
-                                     state.empty() ? "" : state + "/boot.mp4", bundled})
+            for (const auto &path :
+                 {selected_video("launch"), state.empty() ? "" : state + "/bootafter.mp4",
+                  state.empty() ? "" : state + "/LIMITLESS-Boot.mp4",
+                  state.empty() ? "" : state + "/boot.mp4", bundled})
                 if (!path.empty() && file_exists(path))
                 {
                     hub_launch_video_ = true;
@@ -6699,6 +6724,8 @@ class Library final : public app::Concept
         local_install_etahen,
         local_extract,
         local_background,
+        local_startup_video,
+        local_launch_video,
         local_return,
         local_new_folder,
         local_rename,
@@ -6885,12 +6912,16 @@ class Library final : public app::Concept
             if (local_page_ >= static_cast<int>(local_entries_.size()))
                 local_page_ = 0;
         }
-        if (action == local_background && result->error.empty())
+        if ((action == local_background || action == local_startup_video ||
+             action == local_launch_video) &&
+            result->error.empty())
         {
             failed_background_path_.clear();
             context_.background_video_path.clear();
             background_video_check_ = 0.1f;
-            show_note(true, "Background video selected.");
+            show_note(true, action == local_startup_video  ? "Startup video selected."
+                            : action == local_launch_video ? "Launch and return video selected."
+                                                           : "Background video selected.");
             feedback.play(audio::Cue::saved);
             show_local_files(feedback);
             return;
@@ -6957,8 +6988,12 @@ class Library final : public app::Concept
             (extension == ".zip" || extension == ".rar" || extension == ".tar" ||
              name.ends_with(".7z") || name.ends_with(".tar.gz") || name.ends_with(".tar.xz")))
             items.push_back(local_item("Extract archive", local_extract));
-        if (!entry.directory && (entry.name.ends_with(".mp4") || entry.name.ends_with(".MP4")))
+        if (!entry.directory && name.ends_with(".mp4"))
+        {
             items.push_back(local_item("Use as background video", local_background));
+            items.push_back(local_item("Use as startup video", local_startup_video));
+            items.push_back(local_item("Use as launch and return video", local_launch_video));
+        }
         items.push_back(local_item(tr("Select for copy"), local_copy));
         if (local_mutable(local_target_))
         {
@@ -7081,17 +7116,24 @@ class Library final : public app::Concept
                 feedback);
             return;
         case local_background:
+        case local_startup_video:
+        case local_launch_video:
             start_local_work(
-                local_background, "Selecting video…",
+                tag, "Selecting video…",
                 [root = local_root(local_target_), path = local_target_,
-                 state = context_.library.state_dir](LocalResult &result)
+                 state = context_.library.state_dir, tag](LocalResult &result)
                 {
                     if (state.empty() || path.find_first_of("\r\n") != std::string::npos ||
                         !orion::local_path(root, path))
                         result.error = "The selected video is unavailable.";
                     else
+                    {
+                        const char *role = tag == local_startup_video  ? "startup"
+                                           : tag == local_launch_video ? "launch"
+                                                                       : "background";
                         result.error =
-                            save::write_atomic(state + "/background-video-path.txt", path);
+                            save::write_atomic(state + "/" + role + "-video-path.txt", path);
+                    }
                 },
                 feedback);
             return;
@@ -7314,9 +7356,10 @@ class Library final : public app::Concept
         {
             package_etahen_ = std::make_shared<EtaHenPackage>();
             std::thread(
-                [result = package_etahen_, url = package_server_.url()]
+                [result = package_etahen_, url = package_server_.url(), name = package_name_,
+                 content_id = job.id.content_id]
                 {
-                    result->error = orion::submit_etahen_package(url);
+                    result->error = orion::submit_etahen_package(url, name, content_id);
                     result->done.store(true);
                 })
                 .detach();

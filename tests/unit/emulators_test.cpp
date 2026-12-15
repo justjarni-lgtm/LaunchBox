@@ -1133,6 +1133,38 @@ TEST(Emulators, MatchesInstalledPs5sx3TilesByFolderAndSerial)
     EXPECT_TRUE(hui::library::ps5sx3_game_tiles(library).empty());
 }
 
+TEST(Emulators, Reads3dsProgramIdAndEncryptionFlagFromRawImages)
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::path(::testing::TempDir()) / "limitless-3ds-image-header";
+    fs::remove_all(root);
+    std::string ncch(0x200, '\0');
+    ncch.replace(0x100, 4, "NCCH");
+    put_little(ncch, 0x118, 0x0012ab00, 4);
+    put_little(ncch, 0x11c, 0x00040000, 4);
+    ncch[0x18f] = 4;
+    const auto decrypted = root / "decrypted.cxi";
+    write_file(decrypted, ncch);
+    const auto plain = library::inspect_3ds_image(decrypted.string());
+    EXPECT_EQ(plain.program_id, "000400000012ab00");
+    EXPECT_FALSE(plain.encrypted);
+
+    std::string ncsd(0x400, '\0');
+    ncsd.replace(0x100, 4, "NCSD");
+    put_little(ncsd, 0x120, 2, 4);
+    ncch[0x18f] = 0;
+    ncsd += ncch;
+    const auto encrypted = root / "encrypted.3ds";
+    write_file(encrypted, ncsd);
+    const auto wrapped = library::inspect_3ds_image(encrypted.string());
+    EXPECT_EQ(wrapped.program_id, plain.program_id);
+    EXPECT_TRUE(wrapped.encrypted);
+    ncsd.resize(0x400);
+    write_file(encrypted, ncsd);
+    EXPECT_TRUE(library::inspect_3ds_image(encrypted.string()).program_id.empty());
+    fs::remove_all(root);
+}
+
 TEST(Emulators, DiscoversPs3AndTrinityWithoutAddingUnverifiedPlayers)
 {
     namespace fs = std::filesystem;

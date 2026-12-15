@@ -8,6 +8,7 @@
 
 #include "core/save_file.hpp"
 #include "library/library.hpp"
+#include "library/emulators.hpp"
 
 #include <algorithm>
 #include <array>
@@ -2394,12 +2395,13 @@ bool GameProfile::open_ecam(const std::string &data, const std::string &app,
     if (!wiiu && system != "Nintendo - Nintendo 3DS")
         return false;
     const std::string side = wiiu ? "wiiu" : "3ds";
-    json::Value library;
+    json::Value catalogue;
     std::string bytes;
-    if (!save::read_file(data + "/library.json", &bytes, 8u << 20) || !json::parse(bytes, &library))
+    if (save::read_file(data + "/library.json", &bytes, 8u << 20) &&
+        !json::parse(bytes, &catalogue))
         return false;
     std::string id;
-    for (const auto &entry : library[side].elements())
+    for (const auto &entry : catalogue[side].elements())
     {
         auto saved_path = entry["path"].string_or("");
         if (saved_path.starts_with("/app0/"))
@@ -2411,6 +2413,8 @@ bool GameProfile::open_ecam(const std::string &data, const std::string &app,
             return false;
         id = value;
     }
+    if (!wiiu && (id.empty() || id == "0000000000000000"))
+        id = library::inspect_3ds_image(path).program_id;
     if (id.size() != 16 || id == "0000000000000000" ||
         id.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
         return false;

@@ -77,6 +77,8 @@ at packaging time.
 
 Put the startup clip at `/data/orion/first boot.mp4` and the launch and return
 clip at `/data/orion/bootafter.mp4`. Both use H.264 MP4. The clips play once.
+You can also select an MP4 in **Manage Games → File Manager** and assign it
+as the startup clip or as the launch and return clip.
 Cross or Circle skips the startup clip, and Circle cancels a pending launch. Select **Theme Options
 → Background picture** to choose a custom still or animated image.
 
@@ -102,7 +104,10 @@ launch interface can be verified.
 brackets in its filename if it is not already the complete filename stem.
 **PS5-ECAM** Wii U and 3DS profiles use the title ID in the emulator's
 `library.json` and save to `ps5cemu.json`. Scan the game in PS5-ECAM once
-before editing its settings. Both integrations update only the selected
+before editing Wii U or compressed 3DS settings. Raw 3DS cartridge and
+content images can also supply the program ID directly from their headers.
+If that header still reports encryption, Limitless shows the reason before
+launch. Both integrations update only the selected
 game's supported fields and keep the other game's settings.
 
 **Settings (R3) → System → Launcher Lock Mode** disables ORION's hold-to-exit
@@ -490,7 +495,8 @@ connected and the existing ORION installer service available throughout the
 transfer. **L3 Activity** shows installation progress and queued packages.
 Choose **Install with etaHEN** to send the local PKG to etaHEN's Direct PKG
 Installer instead. Enable the service on port 9090 in etaHEN first. Limitless
-serves the selected package over loopback and reports whether etaHEN accepted it.
+serves the selected package over loopback, supplies its package name and content
+ID, and reports the installer status.
 
 
 ### Installing PS5 games from a network drive

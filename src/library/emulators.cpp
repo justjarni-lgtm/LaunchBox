@@ -11,6 +11,9 @@
 #include "third_party/stb/image.h"
 
 #include <algorithm>
+#include <array>
+#include <fcntl.h>
+#include <unistd.h>
 #include <memory>
 #include <cctype>
 #include <cstdint>
@@ -2093,6 +2096,43 @@ std::string porpoise_arguments(const std::string &title_id, const std::string &d
 {
     // Its own tiles pass the title ID first, as a program's name.
     return title_id + "\n--rom\n" + disc + "\n" + (exit_after_game ? "--exit-after-game\n" : "");
+}
+
+ThreeDsImage inspect_3ds_image(const std::string &path)
+{
+    const int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK);
+    if (fd < 0)
+        return {};
+    std::array<unsigned char, 0x200> header{};
+    const auto read = [&](off_t offset)
+    {
+        return ::pread(fd, header.data(), header.size(), offset) ==
+               static_cast<ssize_t>(header.size());
+    };
+    const auto magic = [&](std::string_view tag)
+    { return std::equal(tag.begin(), tag.end(), header.begin() + 0x100); };
+    struct stat info
+    {
+    };
+    bool valid = ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && read(0);
+    if (valid && magic("NCSD"))
+    {
+        const std::uint64_t sector = static_cast<std::uint32_t>(header[0x120]) |
+                                     (static_cast<std::uint32_t>(header[0x121]) << 8) |
+                                     (static_cast<std::uint32_t>(header[0x122]) << 16) |
+                                     (static_cast<std::uint32_t>(header[0x123]) << 24);
+        valid = sector != 0 && read(static_cast<off_t>(sector * header.size()));
+    }
+    ::close(fd);
+    if (!valid || !magic("NCCH"))
+        return {};
+    std::uint64_t program = 0;
+    for (int i = 0; i < 8; ++i)
+        program |= static_cast<std::uint64_t>(header[0x118 + i]) << (8 * i);
+    char id[17] = {};
+    if (program != 0)
+        std::snprintf(id, sizeof(id), "%016llx", static_cast<unsigned long long>(program));
+    return {id, (header[0x18f] & 4) == 0};
 }
 
 std::string game_arguments(const std::string &game)
