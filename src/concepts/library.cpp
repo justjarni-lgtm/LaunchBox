@@ -290,6 +290,7 @@ enum : int
     kItemCheatRunnerEntry = 15000,
     kItemCopyGameSettings = 16000,
     kItemPs2ModGroup = 17000,
+    kItemRetroOption = 18000,
     kItemCopy = 13000, // + the tab's index: shown there too (or not any more)
 };
 
@@ -781,6 +782,8 @@ class Library final : public app::Concept
         }
         if (prefs_.game_backgrounds && sys::on_console())
             request_backdrops();
+        if (sys::on_console())
+            save::ensure_directory("/data/LIMITLESS");
         if (hub_mode_ != -2 && !context_.settings.reduced_motion)
         {
             const auto &themes = context_.library.themes_dir;
@@ -1539,9 +1542,9 @@ class Library final : public app::Concept
         {"SEGA Genesis", "Sega - Mega Drive - Genesis", true, "genesis"},
         {"Recomp Games", "", true, "recomp"},
         {"RetroArch", "", true, "retroarch"},
-        {"2DS", "", true, "2ds"},
-        {"Game Boy Color", "Nintendo - Game Boy Color", true, "gbc"},
-        {"Game Boy", "Nintendo - Game Boy", true, "gb"},
+        {"Nintendo 2DS", "", true, "2ds"},
+        {"Game Boy Colour", "Nintendo - Game Boy Color", true, "gbc"},
+        {"Game Boy Original", "Nintendo - Game Boy", true, "gb"},
         {"Game Boy Advance", "Nintendo - Game Boy Advance", true, "gba"},
         {"Nintendo Entertainment System", "Nintendo - Nintendo Entertainment System", true, "nes"},
         {"Super Nintendo", "Nintendo - Super Nintendo Entertainment System", true, "snes"},
@@ -1561,8 +1564,8 @@ class Library final : public app::Concept
     static constexpr int kHubRetroarch = 17;
     static constexpr int kHub2ds = 18;
     static constexpr int kHubMame = 31;
-    static constexpr std::array<int, 14> kRetroPlatforms{20, 21, 19, 31, 25, 26, 22,
-                                                         30, 32, 28, 29, 27, 23, 33};
+    static constexpr std::array<int, 17> kRetroPlatforms{20, 21, 19, 31, 25, 26, 18, 24, 22,
+                                                         30, 32, 28, 15, 29, 27, 23, 33};
     static bool retro_platform(int mode)
     {
         return std::find(kRetroPlatforms.begin(), kRetroPlatforms.end(), mode) !=
@@ -1759,12 +1762,18 @@ class Library final : public app::Concept
     {
         std::string path;
         const auto &state = context_.library.state_dir;
-        if (state.empty() ||
-            !save::read_file(state + "/" + role + "-video-path.txt", &path, 1024) ||
-            !path.starts_with('/') || path.find_first_of("\r\n") != std::string::npos ||
-            path.find('\0') != std::string::npos || !folded(path).ends_with(".mp4"))
+        if (!state.empty() &&
+            save::read_file(state + "/" + role + "-video-path.txt", &path, 1024) &&
+            path.starts_with('/') && path.find_first_of("\r\n") == std::string::npos &&
+            path.find('\0') == std::string::npos && folded(path).ends_with(".mp4") &&
+            file_exists(path))
+            return path;
+        if (!sys::on_console())
             return {};
-        return path;
+        const std::string_view kind(role);
+        return kind == "startup"  ? "/data/LIMITLESS/first boot.mp4"
+               : kind == "launch" ? "/data/LIMITLESS/bootafter.mp4"
+                                  : "/data/LIMITLESS/background.mp4";
     }
 
     void update_background_video(float dt)
@@ -1793,14 +1802,8 @@ class Library final : public app::Concept
         const std::string bundled =
             slash == std::string::npos ? "" : themes.substr(0, slash) + "/background.mp4";
         const auto &state = context_.library.state_dir;
-        std::string chosen;
-        if (!state.empty())
-            save::read_file(state + "/background-video-path.txt", &chosen, 1024);
-        if (!chosen.starts_with('/') || chosen.find_first_of("\r\n") != std::string::npos ||
-            !(chosen.ends_with(".mp4") || chosen.ends_with(".MP4")))
-            chosen.clear();
         const std::array<std::string, 6> paths{
-            chosen,
+            selected_video("background"),
             state.empty() ? "" : state + "/background.mp4",
             state.empty() ? "" : state + "/background.MP4",
             state.empty() ? "" : state + "/videos/background.mp4",
@@ -2913,8 +2916,64 @@ class Library final : public app::Concept
         "Restore Configuration",          "Enable Custom Game Settings",
         "Copy Settings from Another Game"};
 
+    struct RetroOption
+    {
+        const char *label;
+        const char *key;
+    };
+    static constexpr RetroOption kRetroOptions[] = {
+        {"Bilinear filtering", "video_smooth"},
+        {"Integer scaling", "video_scale_integer"},
+        {"Vertical sync", "video_vsync"},
+        {"Audio mute", "audio_mute_enable"},
+    };
+
+    std::string retro_settings_path(const Title &title) const
+    {
+        const auto &state = context_.library.state_dir;
+        return state.empty() || !library::is_item_id(title.id)
+                   ? std::string()
+                   : state + "/retro-settings/" + title.id + ".txt";
+    }
+
+    std::string retro_settings(const Title &title) const
+    {
+        std::string values;
+        if (!save::read_file(retro_settings_path(title), &values, 32) ||
+            values.size() != std::size(kRetroOptions) ||
+            values.find_first_not_of("-01") != std::string::npos)
+            values.assign(std::size(kRetroOptions), '-');
+        return values;
+    }
+
+    void open_retro_settings(const Title &title, app::Feedback &feedback)
+    {
+        const auto values = retro_settings(title);
+        menu_title_ = title.id;
+        std::vector<ui::MenuItem> items;
+        auto heading = menu_item(title.name + " · RetroArch settings");
+        heading.disabled = true;
+        items.push_back(std::move(heading));
+        for (std::size_t i = 0; i < std::size(kRetroOptions); ++i)
+        {
+            auto item = menu_item(std::string(kRetroOptions[i].label) + "   ·   " +
+                                  (values[i] == '-'   ? "Default"
+                                   : values[i] == '1' ? "On"
+                                                      : "Off"));
+            item.tag = kItemRetroOption + static_cast<int>(i);
+            items.push_back(std::move(item));
+        }
+        menu_.set_items(std::move(items));
+        menu_.open(hub_action_button(1), feedback);
+    }
+
     bool open_game_settings(const Title &title, app::Feedback &feedback)
     {
+        if (retro_platform(hub_mode_) && title.is_rom())
+        {
+            open_retro_settings(title, feedback);
+            return true;
+        }
         const auto *app = game_emulator(title);
         if (app == nullptr || !supports_game_profile(app->key))
             return false;
@@ -4373,7 +4432,9 @@ class Library final : public app::Concept
         const int shown = std::min(count - start, kPlatformPageSize);
         const int rows = (shown + kPlatformColumns - 1) / kPlatformColumns;
         const float top = hub_mode_ == kHubRetroarch ? 234.0f : 574.0f;
-        const float height = rows == 0 ? 0.0f : (906.0f - top + 9) / rows - 9;
+        const float height = rows == 0 ? 0.0f
+                                       : std::min(hub_mode_ == kHubRetroarch ? 148.0f : 332.0f,
+                                                  (906.0f - top + 9) / rows - 9);
         for (int slot = 0; slot < shown; ++slot)
         {
             const int i = platforms[start + slot];
@@ -4381,7 +4442,7 @@ class Library final : public app::Concept
             const int columns = std::min(kPlatformColumns, shown - row * kPlatformColumns);
             const float width = (1844.0f + 9) / columns - 9;
             const Rect card{38.0f + (width + 9) * (slot % kPlatformColumns),
-                            top + (height + 9) * row, width, height};
+                            top + (height + 9) * row, width, std::min(height, width * 0.60f)};
             const HubTile &tile = kHubTiles[i];
             const bool focused =
                 hub_pane_ == HubPane::platforms && !home_shortcuts_focused_ && hub_platform_ == i;
@@ -4403,49 +4464,30 @@ class Library final : public app::Concept
                                accent.with_alpha(focused ? 1.0f : 0.65f));
             if (focused)
                 draw_hub_electricity(list, card);
-            if (i == kHubRetroarch)
-            {
-                if (const auto *logo = platform_image(tile.logo))
-                    draw_platform_image(list, *logo, {card.x + 20, card.cy() - 33, 66, 66}, ink);
-                ui::text(list, fonts.semibold, tile.label, card.x + 96, card.cy() + 8, 24, ink);
-                if (focused)
-                    list.pop_transform();
-                continue;
-            }
             const auto *hardware = platform_image(std::string("hardware-") + tile.logo);
-            const Rect logo{card.x + 10, card.y + (hardware ? 4.0f : 12.0f), card.w - 20,
-                            hardware ? 22.0f : 27.0f};
-            if (!draw_platform_logo(list, tile, logo, ink))
-            {
-                const float label_x = hardware ? card.cx() : card.cx() + 16;
-                const auto label = fonts.semibold.font->fit(tile.label, 20, card.w - 86);
-                ui::text(list, fonts.semibold, label.c_str(), label_x,
-                         hardware ? card.y + 23.0f : card.cy() + 7.0f, 20, ink, gfx::Align::center);
-            }
-            if (hardware)
-                draw_platform_image(list, *hardware, {card.x + 12, card.y + 27, card.w - 24, 44},
-                                    Color::rgb(0xffffff));
-            else
-            {
-                const std::string_view key(tile.logo);
-                const bool handheld = key == "gb" || key == "gbc" || key == "gba" || key == "ngp" ||
-                                      key == "gamegear";
-                const float x = card.x + 40, y = card.cy();
-                const Rect shell{x - (handheld ? 13.0f : 22.0f), y - 16, handheld ? 26.0f : 44.0f,
-                                 32};
-                list.bordered_rect(shell, 5, accent.with_alpha(0.3f), 2, accent);
-                if (handheld)
-                    list.rounded_rect({x - 8, y - 11, 16, 12}, 2, ink);
-                else
-                    list.line(x - 10, y - 7, x + 11, y - 7, 2, muted);
-                list.line(x - 8, y + 8, x - 2, y + 8, 2, ink);
-                list.line(x - 5, y + 5, x - 5, y + 11, 2, ink);
-                list.circle(x + 6, y + 8, 2, ink);
-            }
+            const auto *art = hub_mode_ == kHubRetroarch
+                                  ? platform_image(std::string("retro-") + tile.logo)
+                                  : hardware;
+            if (art == nullptr)
+                art = hardware != nullptr ? hardware : platform_image(tile.logo);
+            if (i == kHub2ds && art == nullptr)
+                art = platform_image("hardware-n3ds");
+            const float title_size = std::clamp(card.h * 0.18f, 13.0f, 30.0f);
+            const auto label = fonts.semibold.font->fit(tile.label, title_size, card.w * 0.84f);
+            const Rect logo{card.x + card.w * 0.13f, card.y + card.h * 0.06f, card.w * 0.74f,
+                            card.h * 0.21f};
+            if (hub_mode_ == kHubRetroarch || hardware == nullptr ||
+                !draw_platform_logo(list, tile, logo, ink))
+                ui::text(list, fonts.semibold, label, card.cx(), card.y + card.h * 0.23f,
+                         title_size, ink, gfx::Align::center);
+            const Rect picture{card.x + card.w * 0.10f, card.y + card.h * 0.32f, card.w * 0.80f,
+                               card.h * 0.60f};
+            if (art)
+                draw_platform_image(list, *art, picture, Color::rgb(0xffffff));
             const std::string count =
                 tile.integrated || hub_counts_[i] > 0 ? std::to_string(hub_counts_[i]) : "—";
-            ui::text(list, fonts.semibold, count.c_str(), card.x + card.w - 12, card.y + 63, 16,
-                     muted, gfx::Align::right);
+            ui::text(list, fonts.semibold, count.c_str(), card.x + card.w - 12,
+                     card.y + card.h - 10, 16, muted, gfx::Align::right);
             if (focused)
                 list.pop_transform();
         }
@@ -9045,7 +9087,7 @@ class Library final : public app::Concept
     }
 
     bool stage_retroarch_config(const library::Player &player, bool continuing,
-                                std::string *request)
+                                std::string_view options, std::string *request)
     {
         std::string config;
         if (continuing)
@@ -9058,6 +9100,12 @@ class Library final : public app::Concept
                       "input_quit_gamepad_combo = \"3\"\n"
                       "config_save_on_exit = \"false\"\n";
         }
+        for (std::size_t i = 0; i < options.size(); ++i)
+            if (options[i] != '-')
+                config += std::string(kRetroOptions[i].key) +
+                          (options[i] == '1' ? " = \"true\"\n" : " = \"false\"\n");
+        if (options.find_first_of("01") != std::string_view::npos && !prefs_.retroarch_shortcuts)
+            config += "config_save_on_exit = \"false\"\n";
         const std::string staged = context_.library.state_dir + "/retroarch-continue.cfg";
         if (!write_shared(staged, config))
             return false;
@@ -11127,6 +11175,22 @@ class Library final : public app::Concept
         const int tag = menu_.items()[static_cast<std::size_t>(menu_.focus())].tag;
         if (menu_.is_open())
             menu_.close(feedback);
+        if (tag >= kItemRetroOption &&
+            tag < kItemRetroOption + static_cast<int>(std::size(kRetroOptions)))
+        {
+            if (const auto *title = find_title(menu_title_))
+            {
+                auto values = retro_settings(*title);
+                auto &option = values[tag - kItemRetroOption];
+                option = option == '-' ? '1' : option == '1' ? '0' : '-';
+                const auto path = retro_settings_path(*title);
+                if (path.empty() || !save::ensure_directory(path.substr(0, path.rfind('/'))) ||
+                    !save::write_atomic(path, values).empty())
+                    show_note(false, "Could not save RetroArch game settings.");
+                open_retro_settings(*title, feedback);
+            }
+            return;
+        }
         if (tag >= kItemPs2ModGroup && !game_profile_id_.empty())
         {
             const auto index = static_cast<std::size_t>(tag - kItemPs2ModGroup);
@@ -11747,7 +11811,10 @@ class Library final : public app::Concept
         const std::string &self_path = context_.library.self_path;
         if (!self_path.empty())
             request += "@record " + title->id + "\t" + self_path + "/play-log.txt\n";
-        const bool retroarch_config = retroarch && (continuing || prefs_.retroarch_shortcuts);
+        const auto retro_options = retroarch ? retro_settings(*title) : std::string();
+        const bool retroarch_config =
+            retroarch && (continuing || prefs_.retroarch_shortcuts ||
+                          retro_options.find_first_of("01") != std::string::npos);
         if (title->is_rom() && !shortcut_launch && app == nullptr)
             why = tr("the emulator for it is not installed (Settings, Emulators: Scan)");
         else if (retroarch && core.empty())
@@ -11766,7 +11833,8 @@ class Library final : public app::Concept
             why = trf("could not write {0}", {staged_args});
         else if (continuing && !prepare_continue(player))
             why = tr("its last save state could not be made ready");
-        else if (retroarch_config && !stage_retroarch_config(player, continuing, &request))
+        else if (retroarch_config &&
+                 !stage_retroarch_config(player, continuing, retro_options, &request))
             why = trf("could not write {0}", {kContinueConfig});
         else if (retroarch && !write_shared(staged_test_run, "ORION " + token + "\n"))
             why = trf("could not write {0}", {staged_test_run});

@@ -67,16 +67,19 @@ queue for eligible installed entries.
 **Settings → Display** controls which platform tiles appear. Visible tiles
 resize to fill their row. Open **RetroArch** to reach its alphabetical
 platform libraries, or open **Manage Games → TorBox Downloader** for TorBox.
-Retro libraries use installed RetroArch cores, and Switch and Switch 2 use
-EglantinePS5. PS5-ECAM reports a shared 3DS software family with no separate 2DS
+Retro libraries use installed RetroArch cores. Press **Square** on a retro
+game to set filtering, integer scaling, VSync, or mute for that title. Switch
+and Switch 2 use EglantinePS5. PS5-ECAM reports a shared 3DS software family with no separate 2DS
 catalog, so Limitless does not copy all 3DS titles into the 2DS tile.
 
 Payload catalog images match each entry's `icon_key` against the Payload Manager
 mirror's icon catalog. The bundled snapshot covers the matching icons available
-at packaging time.
+at packaging time, including the mirror's JPEG and SVG art converted to PNG.
+Retro system art comes from Libretro's RetroArch Assets Systematic theme.
 
-Put the startup clip at `/data/orion/first boot.mp4` and the launch and return
-clip at `/data/orion/bootafter.mp4`. Both use H.264 MP4. The clips play once.
+Put the startup clip at `/data/LIMITLESS/first boot.mp4` and the launch and return
+clip at `/data/LIMITLESS/bootafter.mp4`. Existing clips in `/data/orion` also
+work. Both use H.264 MP4. The clips play once.
 You can also select an MP4 in **Manage Games → File Manager** and assign it
 as the startup clip or as the launch and return clip.
 Cross or Circle skips the startup clip, and Circle cancels a pending launch. Select **Theme Options
