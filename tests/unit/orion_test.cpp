@@ -515,6 +515,8 @@ TEST(OrionPsp5, SavesOnlyTheSelectedDiscsVerifiedSettings)
 TEST(OrionVita, SavesAndClearsOverridesWithoutChangingNativeSettings)
 {
     const auto root = fresh_dir("limitless-vita-settings") + "/Vita3K";
+    const auto overrides = root + "/config/limitless_PCSE01234.ini";
+    std::remove(overrides.c_str());
     orion::GameProfile profile;
     EXPECT_FALSE(profile.open_vita3k(root, "../escape"));
     ASSERT_TRUE(profile.open_vita3k(root, "PCSE01234"));
@@ -523,7 +525,7 @@ TEST(OrionVita, SavesAndClearsOverridesWithoutChangingNativeSettings)
     ASSERT_TRUE(profile.change(0, 1));
     ASSERT_EQ(profile.save(), "");
     std::string text;
-    ASSERT_TRUE(save::read_file(root + "/config/limitless_PCSE01234.ini", &text));
+    ASSERT_TRUE(save::read_file(overrides, &text));
     EXPECT_EQ(text, "resolution-multiplier=1\n");
 
     const auto native = root + "/config/config_PCSE01234.xml";
@@ -532,7 +534,7 @@ TEST(OrionVita, SavesAndClearsOverridesWithoutChangingNativeSettings)
     EXPECT_EQ(profile.settings()[0].value, "1");
     ASSERT_TRUE(profile.change(0, -1));
     ASSERT_EQ(profile.save(), "");
-    ASSERT_TRUE(save::read_file(root + "/config/limitless_PCSE01234.ini", &text));
+    ASSERT_TRUE(save::read_file(overrides, &text));
     EXPECT_TRUE(text.empty());
     ASSERT_TRUE(save::read_file(native, &text));
     EXPECT_EQ(text, "<config><gpu resolution-multiplier=\"2\"/></config>");
@@ -544,7 +546,7 @@ TEST(OrionVita, SavesAndClearsOverridesWithoutChangingNativeSettings)
     ASSERT_TRUE(profile.change(static_cast<std::size_t>(keyboard - profile.settings().begin()),
                                1));
     ASSERT_EQ(profile.save(), "");
-    ASSERT_TRUE(save::read_file(root + "/config/limitless_PCSE01234.ini", &text));
+    ASSERT_TRUE(save::read_file(overrides, &text));
     EXPECT_EQ(text, "ime-language=1\n");
 }
 
