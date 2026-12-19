@@ -165,6 +165,7 @@ Event TabBar::handle(const InputFrame &input, Feedback &feedback)
 
 void TabBar::update(float dt)
 {
+    focus_zoom_.update(focused_ && !tabs_.empty() ? active_ : -1, dt);
     // The indicator must feel immediate whatever the theme's pace, and a hard
     // bounce between two tabs reads as a glitch: both are clamped.
     value_.update(dt, std::max(style.omega(), 16.0f), std::max(style.damping(), 0.72f));
@@ -276,8 +277,12 @@ void TabBar::draw(Canvas &canvas) const
     const Color text = bare ? paint.page_text() : theme.text;
     const Color muted = bare ? paint.page_text_muted() : theme.text_muted;
     const float nudge = shake(refusal_.value, canvas.time, 8.0f);
+    const float zoom = focus_zoom_.scale(style.focus_zoom, style.reduced_motion || !focused_);
     Rect indicator = at.indicator;
-    indicator.x += nudge;
+    indicator.x += nudge - indicator.w * (zoom - 1.0f) * 0.5f;
+    indicator.y -= indicator.h * (zoom - 1.0f) * 0.5f;
+    indicator.w *= zoom;
+    indicator.h *= zoom;
 
     if (at.overflow)
         list.push_clip({bounds_.x, at.row.y - 16.0f, bounds_.w, at.row.h + 32.0f});
@@ -424,6 +429,7 @@ void TabBar::draw(Canvas &canvas) const
         if (alpha <= 0.0f)
             continue;
         list.push_opacity(alpha);
+        list.push_transform(i == active_ ? zoom : 1.0f, tab.cx(), tab.cy(), 0.0f, 0.0f);
         const Color ink = inks[static_cast<std::size_t>(i)];
 
         const float room = tab.w - 2.0f * style.padding;
@@ -464,6 +470,7 @@ void TabBar::draw(Canvas &canvas) const
             paint.label(badge_text(item.badge), pill.cx(), pill.cy() + style.badge_size * 0.35f,
                         style.badge_size, Painter::on(body), gfx::Align::center);
         }
+        list.pop_transform();
         list.pop_opacity();
     }
 

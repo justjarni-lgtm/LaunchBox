@@ -1,0 +1,381 @@
+{
+  "payloads": [
+    {
+      "id": "ps5upload",
+      "name": "ps5upload",
+      "filename": "ps5upload_v13.1.38.elf",
+      "version": "v13.1.38",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ps5upload_v13.1.38.elf",
+      "checksum": "5db9d90a1a1e9fdcd681dc5aee755ccd72cca87ca2e36a8818b7727f078b0720",
+      "description": "Fast, reliable transfers from your computer to your PS5 (requires PC app)"
+    },
+    {
+      "id": "onionhen",
+      "name": "onionHEN",
+      "filename": "onionHEN_v1.0.0-beta7.elf",
+      "version": "v1.0.0-beta7",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/onionHEN_v1.0.0-beta7.elf",
+      "checksum": "7a3dcbaef129e78a1bac3a5b7044ba8ff1fcb03a1e762a00ef32ab5a638e993b",
+      "description": "A homebrew enabler and Toolbox for jailbroken PS5 consoles, built on etaHEN"
+    },
+    {
+      "id": "ps5-dump-forge",
+      "name": "ps5-dump-forge",
+      "filename": "ps5-dump-forge_v0.6.4.elf",
+      "version": "v0.6.4",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ps5-dump-forge_v0.6.4.elf",
+      "checksum": "033ae5e174f536ca416ab74c3bd0142d80bcc275fe9f128eaaf5c0a166795883",
+      "description": "A toolkit for working with PS5 game dumps"
+    },
+    {
+      "id": "ps5-exporter",
+      "name": "ps5-exporter",
+      "filename": "ps5-exporter_v0.3.2.elf",
+      "version": "v0.3.2",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ps5-exporter_v0.3.2.elf",
+      "checksum": "89f73c67fd9e3ed0c8239bafb9aac89e3c4e3359ed07a5ae8595e44e7883b131",
+      "description": "Prometheus exporter for a jailbroken PS5"
+    },
+    {
+      "id": "ps5-web-file-manager",
+      "name": "ps5-web-file-manager",
+      "filename": "ps5-web-file-manager_v1.16.elf",
+      "version": "v1.16",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ps5-web-file-manager_v1.16.elf",
+      "checksum": "ffbcb33767ff746a6a756b2b2835b27b08e58678b054cab6f46fcb0769f15471",
+      "description": "A file manager for PS5 with a web UI"
+    },
+    {
+      "id": "neoenabler",
+      "name": "NeoEnabler",
+      "filename": "NeoEnabler_v0.8.0.elf",
+      "version": "v0.8.0",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/NeoEnabler_v0.8.0.elf",
+      "checksum": "1004116f467bad96c75623f1992317cc55c6196db0cd72830a3a5369fa554852",
+      "description": "Allows PS4 games with no PS4 Support to receive patches via illusionyy's ps-patch-system that can unlock higher resolutions"
+    },
+    {
+      "id": "ps-patch-system",
+      "name": "ps-patch-system",
+      "filename": "ps-patch-system_48007192576.elf",
+      "version": "48007192576",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ps-patch-system_48007192576.elf",
+      "checksum": "9d0efb2f842ae820b378199269253a008cde8c303dd4494a15c9fc48ad9db489",
+      "description": "App patching system"
+    },
+    {
+      "id": "pswloader",
+      "name": "PSWloader",
+      "filename": "PSWloader_v1.3.31.elf",
+      "version": "v1.3.31",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/PSWloader_v1.3.31.elf",
+      "checksum": "60490f9822c626b1446deb38777fa032e4654d30b7043c27a87bdf2bc5b3636f",
+      "description": "Boots a custom UEFI to run Windows 11 natively on PS5"
+    },
+    {
+      "id": "webkit-autoloader-installer",
+      "name": "WebKit-Autoloader-Installer",
+      "filename": "WebKit-Autoloader-Installer_v0.9.0.elf",
+      "version": "v0.9.0",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/WebKit-Autoloader-Installer_v0.9.0.elf",
+      "checksum": "64a06c787918d2eb8822545e98a8a187dee3e3a21d5e2485c30512719300fdbe",
+      "description": "Installs WebKit Autoloader on homescreen (FW 7.00-13.60)"
+    },
+    {
+      "id": "pldmgr",
+      "name": "pldmgr",
+      "filename": "pldmgr_v0.6.6.elf",
+      "version": "v0.6.6",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/pldmgr_v0.6.6.elf",
+      "checksum": "43817f3d8bc7ab7fde0d38b042b16bd5593999ffca00cbcceef0d9efde087e43",
+      "description": "A modern, web-based dashboard to easily manage, import, and automatically load payloads on your PS5."
+    },
+    {
+      "id": "kstuff-ng",
+      "name": "kstuff-ng",
+      "filename": "kstuff-ng_v1.04.elf",
+      "version": "v1.04",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/kstuff-ng_v1.04.elf",
+      "checksum": "e026e08c000faba8a9efc22e37380f689f4978133ed2bfaff7f2f7d863bb0d00",
+      "description": "Next-generation kstuff with FPKG support (FW 1.00-13.60)"
+    },
+    {
+      "id": "ps5-disk-space-analyzer",
+      "name": "Disk Space Analyzer",
+      "filename": "ps5-disk-space-analyzer_v1.6.2.elf",
+      "version": "v1.6.2",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ps5-disk-space-analyzer_v1.6.2.elf",
+      "checksum": "06d94faabf2bebde1b6fd4733ecdb2cdca488717228a92a9b70f09acd6a906fc"
+    },
+    {
+      "id": "garlic-savemgr",
+      "name": "garlic-savemgr",
+      "filename": "garlic-savemgr_v2.0.4.elf",
+      "version": "v2.0.4",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/garlic-savemgr_v2.0.4.elf",
+      "checksum": "b2044181f43c3a5372796f56e2fffe866374b0523ecc985bc5edb9dcb488caf2",
+      "description": "PS5 save decrypt/encrypt/browse with embedded web UI."
+    },
+    {
+      "id": "ps5save",
+      "name": "PS5Save",
+      "filename": "PS5Save_v4.elf",
+      "version": "v4",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/PS5Save_v4.elf",
+      "checksum": "4ad1d8c60e62a0a8a1e55c5241116e9b5a6e7e14f7989e7fa3b62ef862e0e844",
+      "description": "USB save backup utility for jailbroken PS5’s"
+    },
+    {
+      "id": "ps5debug-ng",
+      "name": "ps5debug-NG",
+      "filename": "ps5debug-NG_1.3.3.elf",
+      "version": "1.3.3",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ps5debug-NG_1.3.3.elf",
+      "checksum": "f1e78d611ac432a495815a7ef7cd88f5dd9bcb60e229974acbf1d6eb4531fb4c",
+      "description": "PS5 debugger payload - userland TCP wire-protocol server hosted inside SceShellCore."
+    },
+    {
+      "id": "zftpd",
+      "name": "zftpd",
+      "filename": "zftpd_v1.7.1.elf",
+      "version": "v1.7.1",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/zftpd_v1.7.1.elf",
+      "checksum": "833adfc1f2274c63a0a1f60a274427ef6f1bc97d2077d13cbc8b91e62f0da6bf",
+      "description": "Zero-copy FTP/HTTP Server"
+    },
+    {
+      "id": "prefbar",
+      "name": "PrefBar",
+      "filename": "PrefBar_v0.3.1.elf",
+      "version": "v0.3.1",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/PrefBar_v0.3.1.elf",
+      "checksum": "b876836d4597e28e519ae6bc80df0eeceefde2e8648491c66d4983a779dff134",
+      "description": "On-screen performance overlay: FPS, CPU/GPU, temperatures, fan, memory"
+    },
+    {
+      "id": "elfldr",
+      "name": "elfldr",
+      "filename": "elfldr_v0.28.elf",
+      "version": "v0.28",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/elfldr_v0.28.elf",
+      "checksum": "66968bae6159d8fb06125fcd43fb99cf64d6bfdf730c70f37a6f5d056ff63458",
+      "description": "An ELF loader for jailbroken PS5s that accepts payloads on port 9021"
+    },
+    {
+      "id": "orbit-play-ps5",
+      "name": "orbit-play-ps5",
+      "filename": "orbit-play-ps5_v0.8.1.elf",
+      "version": "v0.8.1",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/orbit-play-ps5_v0.8.1.elf",
+      "checksum": "80147c2c50c68911dd69015785d1096778deefff605b22128a80e5da3213a3f5",
+      "description": "Remote Play helper for jailbroken PS5s (requires PC app)"
+    },
+    {
+      "id": "ps4mount",
+      "name": "ps4mount",
+      "filename": "ps4mount_v0.8.0.elf",
+      "version": "v0.8.0",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ps4mount_v0.8.0.elf",
+      "checksum": "2f7d548cdb5c2beba631299fa9f1e5c18cca65c648443f9f36ffab9940a6a5ac",
+      "description": "Play PS4 fake PKGs on a jailbroken PS5 straight from a USB drive, without installing them."
+    },
+    {
+      "id": "liveshell",
+      "name": "LiveShell",
+      "filename": "LiveShell_v1.7.0.elf",
+      "version": "v1.7.0",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/LiveShell_v1.7.0.elf",
+      "checksum": "c16ddbdf5e84698281a5a18b48be4b1d3d9e153e704bcb6b8eaabe2c27fe95eb",
+      "description": "Animated backgrounds for PS5 home screen."
+    },
+    {
+      "id": "ps5-web-browser-fullscreen",
+      "name": "ps5-web-browser-fullscreen",
+      "filename": "ps5-web-browser-fullscreen_v0.1b.elf",
+      "version": "v0.1b",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ps5-web-browser-fullscreen_v0.1b.elf",
+      "checksum": "520977607a22ecdf51c8d8b75360486026e0bd8780ded8026c3456fac7997a97",
+      "description": "Make PS5 web browser opens in fullscreen mode"
+    },
+    {
+      "id": "ftpsrv",
+      "name": "ftpsrv",
+      "filename": "ftpsrv_v0.22.elf",
+      "version": "v0.22",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ftpsrv_v0.22.elf",
+      "checksum": "41148c2c1cad1ea9e7cfde03e389fa918e3338e896d06167346de09adbdc8757",
+      "description": "A simple FTP server that accepts connections on port 2121"
+    },
+    {
+      "id": "shadowmountplus",
+      "name": "ShadowMountPlus",
+      "filename": "ShadowMountPlus_1.7beta12.elf",
+      "version": "1.7beta12",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ShadowMountPlus_1.7beta12.elf",
+      "checksum": "8755172ec9bef1bff5453ea75606e0caf7c41b5963f94f5a1087e7e8c6d9b1bd",
+      "description": "A fully automated, background 'Auto-Mounter' payload for Jailbroken PlayStation 5 consoles."
+    },
+    {
+      "id": "cheatrunner",
+      "name": "CheatRunner",
+      "filename": "CheatRunner_v0.18.1.elf",
+      "version": "v0.18.1",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/CheatRunner_v0.18.1.elf",
+      "checksum": "80535260027983f09fc9d131e11e13591de61ef5eeea458825598263862d2ce8",
+      "description": "Web-based game cheat trainer"
+    },
+    {
+      "id": "ps5-smbd",
+      "name": "ps5-smbd",
+      "filename": "ps5-smbd_v0.3.0.elf",
+      "version": "v0.3.0",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ps5-smbd_v0.3.0.elf",
+      "checksum": "577ae81e1e6214d74934b7de39a19bd515f30bf76cb0958233092b5d6dfa8dff",
+      "description": "SMB (Windows file sharing) server for /data and /mnt; login ps5/ps5"
+    },
+    {
+      "id": "welcomehubactivator",
+      "name": "WelcomeHubActivator",
+      "filename": "WelcomeHubActivator_v1.2.0.elf",
+      "version": "v1.2.0",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/WelcomeHubActivator_v1.2.0.elf",
+      "checksum": "f989cc412ef782a01f394fe80cf8fc237970884ba90ce4fe4baac165c0b5a2a6",
+      "description": "A PS5 ELF payload that enables the Welcome Hub."
+    },
+    {
+      "id": "ps5-homeassistant",
+      "name": "ps5-homeassistant",
+      "filename": "ps5-homeassistant_v0.3.0.elf",
+      "version": "v0.3.0",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ps5-homeassistant_v0.3.0.elf",
+      "checksum": "4716f2e9f13bce2f914b1603ec37b175a6e2505c02201037c5f36bbbfbddb6c2",
+      "description": "Makes your PS5 a Home Assistant device over MQTT: sensors, notifications, controls"
+    },
+    {
+      "id": "pkg-manager",
+      "name": "PKG-Manager",
+      "filename": "PKG-Manager_v1.5.1.elf",
+      "version": "v1.5.1",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/PKG-Manager_v1.5.1.elf",
+      "checksum": "82e3548edcc41419b644482cccaef65689334fc0315dc20247f48b90bf182dca",
+      "description": "Browse and install PKGs from USB, disc, or SMB shares directly on your PS5"
+    },
+    {
+      "id": "ps5-app-dumper",
+      "name": "ps5-app-dumper",
+      "filename": "ps5-app-dumper_v2.10.elf",
+      "version": "v2.10",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ps5-app-dumper_v2.10.elf",
+      "checksum": "c850f1df6f2787824d6ddeeed69ce4144e00569b32135973401c2985cfb0345b",
+      "description": "A small utility to dump PS5 application files from the console's pfsmnt to a connected USB storage device."
+    },
+    {
+      "id": "kstuff-lite",
+      "name": "kstuff-lite",
+      "filename": "kstuff-lite_v1.11.elf",
+      "version": "v1.11",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/kstuff-lite_v1.11.elf",
+      "checksum": "ab9a6cb4d3b1daf139d4d646e402b1cf569071acd64599c936d7a3a6164dc779",
+      "description": "Lite version of kstuff"
+    },
+    {
+      "id": "ftpsrv-drakmor",
+      "name": "ftpsrv-drakmor",
+      "filename": "ftpsrv-drakmor_1.16-ng-stable.elf",
+      "version": "1.16-ng-stable",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ftpsrv-drakmor_1.16-ng-stable.elf",
+      "checksum": "f19ae469b25453a7a4af4529527521d31f143100f18a2c6839666e7121c8bd32",
+      "description": "drakmor's fork of ftpsrv"
+    },
+    {
+      "id": "ps5-linux-loader",
+      "name": "ps5-linux-loader",
+      "filename": "ps5-linux-loader_v2.5.elf",
+      "version": "v2.5",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ps5-linux-loader_v2.5.elf",
+      "checksum": "9fc48733077145d1d204a4c9cdb879baaab1e711a604dd73af0dd4a807d6bc49",
+      "description": "Linux payload implementing HV exploits to run a custom bootloader"
+    },
+    {
+      "id": "ps5-date-time-sync",
+      "name": "ps5-date-time-sync",
+      "filename": "ps5-date-time-sync_v1.0.0.elf",
+      "version": "v1.0.0",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/ps5-date-time-sync_v1.0.0.elf",
+      "checksum": "91806229803845930b2173174e1afeadf509e4c171f6396788f929558fad6849",
+      "description": "Automatically restores the system date and time using public NTP servers"
+    },
+    {
+      "id": "bfpilot",
+      "name": "BFpilot",
+      "filename": "BFpilot_v0.4.4.elf",
+      "version": "v0.4.4",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/BFpilot_v0.4.4.elf",
+      "checksum": "5a8237630260026ad054d71fbbe661e433ac9ffa2cb4eea2785769c1eb7ee1c1",
+      "description": "Lightweight PS5 file manager, browser based"
+    },
+    {
+      "id": "nanodns",
+      "name": "nanoDNS",
+      "filename": "nanoDNS_0.4.elf",
+      "version": "0.4",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/nanoDNS_0.4.elf",
+      "checksum": "dcb845f3570771275b22b37534bf924a7f8ae219fb91ef00c6bccab85d1c2420",
+      "description": "Local DNS proxy server"
+    },
+    {
+      "id": "websrv",
+      "name": "websrv",
+      "filename": "websrv_v0.34.elf",
+      "version": "v0.34",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/websrv_v0.34.elf",
+      "checksum": "54730c867c6e1148536fdcb370e63a7762d989ea87b62488ad4caff64d43f263",
+      "description": "A simple web server that accepts connections on port 8080"
+    },
+    {
+      "id": "shsrv",
+      "name": "shsrv",
+      "filename": "shsrv_v0.20.elf",
+      "version": "v0.20",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/shsrv_v0.20.elf",
+      "checksum": "fa4ccb2587bb61be317df0d001f668b17ebf9b4aafad87acf691b1fb8da0bd2d",
+      "description": "A simple telnet-like shell server for jailbroken PS5s that accepts connections on port 2323"
+    },
+    {
+      "id": "klogsrv",
+      "name": "klogsrv",
+      "filename": "klogsrv_v0.9.elf",
+      "version": "v0.9",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/klogsrv_v0.9.elf",
+      "checksum": "e828ec144231f81547cb58bc7d2c396fa984be0c2295f31364b58017816dcceb",
+      "description": "A simple socket server that redirects /dev/klog to sockets connected on port 3232"
+    },
+    {
+      "id": "lapy-jb-daemon",
+      "name": "Lapy-JB-Daemon",
+      "filename": "Lapy-JB-Daemon_v1.2.elf",
+      "version": "v1.2",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/Lapy-JB-Daemon_v1.2.elf",
+      "checksum": "13559b858fc33cc7fa3dc89e10dccf139070d99ee5d378dd75c969293700799e",
+      "description": "Standalone homebrew jailbreak daemon for PS5. Mimics etaHEN's jailbreak-on-demand API."
+    },
+    {
+      "id": "backpork",
+      "name": "BackPork",
+      "filename": "BackPork_0.1.elf",
+      "version": "0.1",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/BackPork_0.1.elf",
+      "checksum": "d74e4cd119b2bb1fd423f2f5b1c9a7f096b3e588c753af1ab48b983d56216a52",
+      "description": "Lets you sideload system libraries into PS5 games"
+    },
+    {
+      "id": "etahen",
+      "name": "etaHEN",
+      "filename": "etaHEN_2.5B.bin",
+      "version": "2.5B",
+      "url": "https://github.com/itsPLK/ps5-payloads-mirror/releases/download/payloads-mirror/etaHEN_2.5B.bin",
+      "checksum": "4845cac45095361b8983b14d6690622183b0dcfbf6d7fda16e161aa91ff0531e",
+      "description": "AIO HEN payload"
+    }
+  ]
+}

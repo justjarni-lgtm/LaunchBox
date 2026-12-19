@@ -259,7 +259,7 @@ void Mixer::render_chunk(std::int16_t *out, int frames)
         {
             std::fill(buffer.begin() + static_cast<std::ptrdiff_t>(got * 2),
                       buffer.begin() + frames * 2, 0.0f);
-            if (streams_[s] != nullptr && stream_gain_[s] > 0.0f)
+            if (s != kPreviewStream && streams_[s] != nullptr && stream_gain_[s] > 0.0f)
                 underruns_.fetch_add(1, std::memory_order_relaxed);
         }
     }

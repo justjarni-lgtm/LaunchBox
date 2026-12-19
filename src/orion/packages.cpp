@@ -5,6 +5,7 @@
 #include "orion/packages.hpp"
 
 #include "core/save_file.hpp"
+#include "library/library.hpp"
 #include "orion/registered_titles.hpp"
 
 namespace hui::orion
@@ -125,13 +126,19 @@ Installed read_installed(const std::string &state_dir)
                 end = text.size();
             const std::string title = text.substr(start, end - start);
             start = end + 1;
-            if (title.size() != 9)
+            if (!library::is_title_id(title))
                 continue;
             std::string param;
             const bool read =
                 save::read_file(apps + "/" + title + "/param.json", &param, 1u << 20) ||
                 save::read_file(apps + "/" + title + "/param.sfo", &param, 1u << 20);
             installed.apps[title] = read ? find_content_id(param) : std::string();
+            library::Title metadata;
+            if (read &&
+                (library::read_param_json(param, &metadata) ||
+                 library::read_param_sfo(param, &metadata)) &&
+                metadata.id == title && !metadata.version.empty())
+                installed.versions.emplace(title, std::move(metadata.version));
         }
     }
     text.clear();

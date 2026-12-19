@@ -5,6 +5,8 @@
 // usage: hui_snapshots <assets dir> <output dir> [design id|all] [width height]
 //
 // HUI_LIBRARY=<dir> shows that library instead of tests/fixtures/library.
+// HUI_PS3_GAMES=<dir> adds an extracted PS3 fixture library for PS5SX3.
+// HUI_PS2_GAMES=<dir> adds a PS2 disc image fixture library for PS5SX2.
 // HUI_THEME=<id> wears that theme (built in, or a file in <output>/.data/themes).
 // HUI_PREFS=<json> starts ORION with that library.json (tabs, tab themes, ...).
 //
@@ -477,6 +479,9 @@ int main(int argc, char **argv)
         scan.roots = {base + "/homebrew"};
         scan.icon_cache = base + "/icon-cache";
         titles.titles = hui::library::scan(scan);
+        if (const char *path = std::getenv("HUI_ORION_PAYLOADS"))
+            for (auto &payload : hui::library::scan_payloads({path}))
+                titles.titles.push_back(std::move(payload));
         titles.scanned = true;
         // Favourites go to the scratch folder and start empty, like settings.
         titles.state_dir = data_root;
@@ -507,8 +512,12 @@ int main(int argc, char **argv)
             hui::save::write_atomic(data_root + "/library.json", std::string(prefs) + "\n");
         // The emulators' games, with the folders HUI_PREFS names.
         const hui::orion::LibraryPrefs prefs = hui::orion::load_prefs(titles.state_dir);
-        hui::library::add_emulator_games(titles, hui::orion::game_folders(prefs),
-                                         titles.state_dir + "/art");
+        auto folders = hui::orion::game_folders(prefs);
+        if (const char *ps3_games = std::getenv("HUI_PS3_GAMES"))
+            folders.push_back({ps3_games, "Sony - PlayStation 3", "ps5sx3"});
+        if (const char *ps2_games = std::getenv("HUI_PS2_GAMES"))
+            folders.push_back({ps2_games, "Sony - PlayStation 2", "ps5sx2"});
+        hui::library::add_emulator_games(titles, folders, titles.state_dir + "/art");
         // HUI_FAVOURITE_ALL=1: every title starred, the hidden ones aside:
         // Favourites then holds games, homebrew and emulated games together.
         if (std::getenv("HUI_FAVOURITE_ALL") != nullptr)
@@ -521,6 +530,7 @@ int main(int argc, char **argv)
             }
             hui::library::save_favourites(titles.state_dir, ids);
         }
+        hui::library::load_platform_logos(titles, assets + "/platform-logos", renderer.batch());
         const int icons = hui::library::load_icons(titles, renderer.batch());
         std::fprintf(stderr, "library: %zu titles, %d icons from %s\n", titles.titles.size(), icons,
                      base.c_str());
@@ -560,6 +570,165 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "wrote %s: %zu shapes, %zu draw calls, GL error 0x%x\n", path.c_str(),
                      renderer.last_instances(), renderer.last_draw_calls(), glGetError());
     };
+
+    const bool cheat_pages = std::getenv("HUI_ORION_CHEATS") != nullptr;
+    const bool payload_page = std::getenv("HUI_ORION_PAYLOADS") != nullptr;
+    const bool focus_motion = std::getenv("HUI_ORION_FOCUS") != nullptr;
+    const bool file_manager = std::getenv("HUI_ORION_FILES") != nullptr;
+    if (focus_motion || cheat_pages || payload_page || file_manager ||
+        std::getenv("HUI_ORION_PLATFORM_SWEEP") != nullptr)
+    {
+        shell.show(0, false);
+        shell.hide_banner();
+        const auto step = [&](hui::Direction direction = hui::Direction::none,
+                              std::uint32_t actions = 0, int wait = 15)
+        {
+            hui::InputFrame input;
+            input.connected = true;
+            for (int i = 0; i < wait; ++i)
+            {
+                input.nav = i == 0 ? direction : hui::Direction::none;
+                input.pressed = i == 0 ? actions : 0;
+                shell.update(input, kDt);
+                if (auto wanted = shell.take_wanted_icons(); !wanted.empty())
+                    hui::library::load_wanted_icons(titles, &wanted, renderer.batch(), 1 << 20);
+                hui::library::load_sharp_icons(titles, shell.sharp_icons(), renderer.batch(), 1);
+                hui::library::load_wide_icons(titles, shell.wide_icons(),
+                                              titles.state_dir + "/wide", renderer.batch(), 2);
+                if (i % 12 == 0)
+                    shell.compose(renderer);
+                else
+                    shell.rehearse();
+            }
+        };
+        constexpr auto cross = hui::action_bit(hui::Action::confirm);
+        constexpr auto back = hui::action_bit(hui::Action::back);
+        using hui::Direction;
+        step(Direction::none, 0, 85);
+        if (file_manager)
+        {
+            hui::save::ensure_directory(data_root + "/Games");
+            hui::save::ensure_directory(data_root + "/Packages");
+            hui::save::write_atomic(data_root + "/Packages/Example.pkg", "fixture");
+            step(Direction::none, hui::action_bit(hui::Action::menu));
+            for (int row = 0; row < 8; ++row)
+                step(Direction::down);
+            render("manage-games");
+            step(Direction::none, cross);
+            render("file-manager-drives");
+            step(Direction::none, cross, 45);
+            render("file-manager-folder");
+            step(Direction::down);
+            step(Direction::down);
+            step(Direction::none, cross, 45);
+            step(Direction::down);
+            step(Direction::none, cross);
+            render("file-manager-package");
+            return ok ? 0 : 1;
+        }
+        if (focus_motion)
+        {
+            hui::save::write_atomic(data_root + "/homebrew-apps.txt", "PPSA90103\n");
+            step(Direction::right, 0, 1);
+            render("platform-focus-arrival");
+            step(Direction::none, 0, 20);
+            render("platform-focus-settled");
+            step(Direction::left);
+            step(Direction::none, cross);
+            step(Direction::down, 0, 1);
+            render("game-focus-arrival");
+            step(Direction::none, 0, 20);
+            render("game-focus-settled");
+            step(Direction::none, back);
+            for (int row = 0; row < 4; ++row)
+                step(Direction::down);
+            step(Direction::right);
+            step(Direction::none, cross);
+            render("media-shortcut");
+            step(Direction::none, back);
+            for (int row = 0; row < 4; ++row)
+                step(Direction::down);
+            step(Direction::right);
+            step(Direction::right);
+            step(Direction::none, cross);
+            render("homebrew-shortcut");
+            step(Direction::none, hui::action_bit(hui::Action::jump_prev), 20);
+            render("homebrew-delete");
+            step(Direction::none, back);
+            step(Direction::none, hui::action_bit(hui::Action::r3), 20);
+            step(Direction::down, 0, 1);
+            render("settings-focus-arrival");
+            step(Direction::none, 0, 20);
+            render("settings-focus-settled");
+            return ok ? 0 : 1;
+        }
+        if (payload_page)
+        {
+            for (int row = 0; row < 4; ++row)
+                step(Direction::down);
+            step(Direction::right);
+            step(Direction::right);
+            step(Direction::none, cross);
+            step(Direction::none, hui::action_bit(hui::Action::jump_next));
+            render("payload-favourites");
+            step(Direction::right);
+            for (int i = 0; i < 10; ++i)
+                step(Direction::down);
+            render("payload-downloads");
+            return ok ? 0 : 1;
+        }
+        if (cheat_pages)
+        {
+            const auto r2 = hui::action_bit(hui::Action::jump_next);
+            for (const char *platform : {"ps5", "ps4"})
+            {
+                step(Direction::none, cross);
+                step(Direction::none, r2);
+                step(Direction::right);
+                render(std::string("library-") + platform + "-cheats");
+                step(Direction::none, back);
+                step(Direction::none, back);
+                step(Direction::right);
+            }
+            return ok ? 0 : 1;
+        }
+        render("home");
+        step(Direction::up);
+        step(Direction::right, 0, 68);
+        render("home-featured");
+        step(Direction::down);
+        step(Direction::right);
+        render("home-platform");
+        step(Direction::left);
+        constexpr const char *names[] = {
+            "ps5",     "ps4",  "ps3", "ps2", "ps1",      "psp", "xbox",    "xbox360",   "switch",
+            "switch2", "wiiu", "3ds", "wii", "gamecube", "n64", "genesis", "dreamcast", "recomp"};
+        for (int i = 0; i < static_cast<int>(std::size(names)); ++i)
+        {
+            step(Direction::none, cross, 44);
+            render(std::string("library-") + names[i]);
+            if (i == 2)
+            {
+                step(Direction::down, 0, 66);
+                render("library-ps3-selected");
+                step(Direction::none, hui::action_bit(hui::Action::west), 24);
+                render("library-ps3-settings");
+                step(Direction::none, back);
+            }
+            step(Direction::none, back);
+            if (i == 8)
+            {
+                for (int col = 0; col < 8; ++col)
+                    step(Direction::left);
+                step(Direction::down);
+            }
+            else if (i + 1 < static_cast<int>(std::size(names)))
+                step(Direction::right);
+        }
+        step(Direction::none, hui::action_bit(hui::Action::menu), 30);
+        render("manage-games");
+        return ok ? 0 : 1;
+    }
 
     if (const char *strip = std::getenv("HUI_STRIP"))
     {

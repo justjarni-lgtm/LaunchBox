@@ -164,3 +164,50 @@ State these as "not verified" until someone has checked them by hand:
 - how the controller rumble feels, and the light bar colour;
 - how focus movement feels on a real stick (dead zone, repeat rate);
 - text legibility from the sofa on the actual TV.
+
+## Native PS5 and PS4 launch and return
+
+ORION sends the installed title ID to the existing PS5 launch helper. The
+system runs each game in its own application process. ORION saves the library,
+selection, search, storage filter and sort before handing off, then restores
+the selected row when the helper reopens it. The visible list window follows
+that row. Launcher Lock Mode requests return even when the separate return
+preference is off. It guards ORION's own exit shortcut. PS5 system controls
+remain available.
+
+On a physical console, test one installed PS5 game and one PS4 game, with an
+extended-storage title where available.
+
+1. Confirm the platform, storage, title count and available metadata against
+   the console. Install an update, rescan, and compare the installed version.
+2. Select a game from a filtered or reverse-sorted list. Confirm the launch
+   animation plays and the selected title opens directly.
+3. Use **PS button → Close Game**. Confirm ORION reopens on the same game with
+   the same list state. Repeat with Launcher Lock Mode enabled and the normal
+   return preference disabled.
+4. Switch to a different game from the system UI. Confirm the helper leaves
+   the new foreground title alone.
+
+ORION reports the version supplied by installed metadata. A separate active
+patch version requires a console source that identifies it.
+
+### CheatRunner for PS4 and PS5
+
+Start [CheatRunner v0.18.1](https://github.com/notmaj0r/CheatRunner/releases/tag/v0.18.1)
+on the same PS5 using its normal setup and default HTTP port (9999).
+Highlight a PS4 or PS5 game in ORION and press **R2**.
+
+1. Download the cheat collection or patch collection. CheatRunner fetches
+   the selected repository in the background and keeps existing files.
+   Use Download Progress to check the backend state.
+2. Select Cheats or Patches from ORION's R2 menu. The native list uses the
+   selected game's ID and hides incompatible entries. On a running game,
+   toggle a compatible entry, then save the active selections to autoload
+   if desired. CheatRunner performs the application and verification.
+3. Return to ORION and check the information panel. **Enabled** in green
+   means CheatRunner verified an active entry for the selected running title.
+   **Autoload saved** means a profile is configured for a future start.
+4. Repeat with a different title and with CheatRunner stopped. A missing
+   service or unknown live state should not show an enabled entry.
+
+Activation and the local backend connection still need physical PS5 verification.

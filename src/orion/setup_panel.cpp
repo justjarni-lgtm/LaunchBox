@@ -135,6 +135,7 @@ SetupPanel::SetupPanel()
     steps_.set_steps(std::move(steps));
 
     form_.style.on_page = false;
+    form_.style.focus_zoom = 0.025f;
     form_.style.row_height = 72.0f;
     form_.style.header_height = 58.0f;
     form_.style.label_size = 25.0f;
@@ -327,9 +328,13 @@ void SetupPanel::build(const Look &look, const LibraryPrefs &prefs)
             const library::EmulatorApp &app = emulator_->apps[i];
             form_
                 .add_value(kEmulatorRow + row++, app.name,
-                           i18n::plural(app.games, "{0} game", "{0} games"))
+                           library::supports_emulator_scan(app.key)
+                               ? i18n::plural(app.games, "{0} game", "{0} games")
+                               : tr("Installed"))
                 .description = app.starts_games ? tr("ORION starts its games")
-                                                : tr("Its games open it; you pick the game there");
+                               : library::supports_emulator_scan(app.key)
+                                   ? app.name
+                                   : tr("Game scanning unavailable");
         }
         for (const library::KnownEmulator &known : library::known_emulators())
         {

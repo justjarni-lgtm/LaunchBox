@@ -166,10 +166,11 @@ void RegisteredTitles::run(std::string state_dir, int port)
     const bool asked = shadowmount_request(kShadowMountPort, "/api/v1/games",
                                            R"({"include_size": false})", &answer, &error) &&
                        parse_shadowmount_games(answer, &mounted);
-    for (const library::Title &title : mounted)
+    for (library::Title &title : mounted)
     {
         if (lines.count(title.id) != 0)
             continue;
+        title.path.clear(); // the mount source is not the installed location
         lines[title.id] = library::registered_line(title);
         ++result.titles;
         const std::string icon = icons + "/" + title.id + ".png";
@@ -195,7 +196,7 @@ void RegisteredTitles::run(std::string state_dir, int port)
             end = index.size();
         const std::string id = index.substr(start, end - start);
         start = end + 1;
-        if (!library::is_title_id(id) || lines.count(id) != 0)
+        if (!library::is_title_id(id))
             continue;
         library::Title title;
         std::string text;
@@ -206,8 +207,33 @@ void RegisteredTitles::run(std::string state_dir, int port)
                             library::read_param_sfo(text, &title));
         if (!known || title.id != id || title.name.empty())
             continue;
-        lines[id] = library::registered_line(title);
-        ++from_payload;
+        std::string installed_path;
+        if (save::read_file(own + "/location.txt", &installed_path, 128))
+        {
+            const std::string tail = "/app/" + id;
+            if (installed_path != "/user" + tail && installed_path != "/mnt/ext0/user" + tail &&
+                installed_path != "/mnt/ext1/user" + tail)
+                installed_path.clear();
+        }
+        if (const auto existing = lines.find(id); existing != lines.end())
+        {
+            if (!installed_path.empty())
+            {
+                // Keep the live source's metadata and append the payload's
+                // installed path in the optional last field.
+                std::string &line = existing->second;
+                line.pop_back();
+                if (std::count(line.begin(), line.end(), '\t') == 4)
+                    line += "\t\t";
+                line += "\t" + installed_path + "\n";
+            }
+        }
+        else
+        {
+            title.path = std::move(installed_path);
+            lines[id] = library::registered_line(title);
+            ++from_payload;
+        }
         const std::string icon = icons + "/" + id + ".png";
         struct stat info = {};
         if (::stat(icon.c_str(), &info) != 0 &&

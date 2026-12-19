@@ -82,6 +82,14 @@ enum : int
     kNewTab,
     kArtAuto,
     kReturn,
+    kLauncherLock,
+    kPsp5TextureReplacement,
+    kPsp5TextureDump,
+    kPsp5UsbPads,
+    kPsp5FrameGeneration,
+    kPsp5Reset,
+    kRetroArchShortcuts,
+    kBackgroundVideo,
     kGameBackgrounds,
     kBlurredCovers,
     kBackgroundStrength,
@@ -90,6 +98,7 @@ enum : int
     kGridKey,
     kGridShape,
     kArtFolder,
+    kFileManager,
     kAddRomFolder,
     kBackdropsInfo,
     kBackdropsAgain,
@@ -166,7 +175,8 @@ enum : int
     kBrowseRow = 80000,    // + the folder's index in browse_folders_ (or in places_)
     kDriveRow = 90000,     // + the drive's index in drives_
     kLabelRow = 100000,    // + the label's index in label_rows_
-    kShareRow = 110000,    // + the drive's index in shares_
+    kHomePlatformRow = 120000,
+    kShareRow = 110000, // + the drive's index in shares_
 };
 static_assert(kPlainEnd < kTabRow, "a plain row id would answer for a tab's row");
 
@@ -297,12 +307,14 @@ SettingsPanel::SettingsPanel()
 
     nav_.style.expanded_width = 320.0f;
     nav_.style.row_height = 66.0f;
+    nav_.style.focus_zoom = 0.035f;
     nav_.style.text_size = 26.0f;
     nav_.style.icon_size = 0.0f; // words only
     nav_.style.label_gap = 0.0f;
     nav_.style.panel = false; // the sheet is the panel
 
     form_.style.on_page = false;
+    form_.style.focus_zoom = 0.025f;
     form_.style.row_height = 72.0f;
     form_.style.header_height = 58.0f;
     form_.style.label_size = 25.0f;
@@ -378,16 +390,33 @@ void SettingsPanel::set_theme(const ui::Theme &theme, bool reduced_motion)
         reduced_motion;
 }
 
-void SettingsPanel::open(const Look &look, const LibraryPrefs &prefs, ui::Feedback &feedback)
+void SettingsPanel::open(const Look &look, const LibraryPrefs &prefs, ui::Feedback &feedback,
+                         Section section)
 {
     page_.clear();
     in_rows_ = false;
     build_nav();
-    show(sections_.front(), look, prefs);
+    show(std::find(sections_.begin(), sections_.end(), section) != sections_.end()
+             ? section
+             : sections_.front(),
+         look, prefs);
     sheet_.open(feedback);
     layout();
     nav_.enter();
     leave_rows();
+}
+
+void SettingsPanel::open_emulator(const std::string &key, const Look &look,
+                                  const LibraryPrefs &prefs, ui::Feedback &feedback)
+{
+    build_nav();
+    show(Section::emulators, look, prefs);
+    emulator_page_ = emulator_ != nullptr && emulator_->app(key) != nullptr ? key : std::string();
+    build(look, prefs);
+    sheet_.open(feedback);
+    layout();
+    nav_.enter();
+    enter_rows(true);
 }
 
 void SettingsPanel::open_tab(const std::string &key, const Look &look, const LibraryPrefs &prefs,
@@ -433,6 +462,8 @@ void SettingsPanel::build_nav()
     // Emulators always, so Scan for emulators is there before one is found.
     sections_ = {Section::library,   Section::tabs, Section::labels,
                  Section::emulators, Section::romm, Section::network};
+    if (hub_navigation_)
+        sections_ = {Section::library, Section::emulators};
     if (emulator_ != nullptr && !emulator_->systems.empty())
         sections_.push_back(Section::art);
     sections_.push_back(Section::storage);
@@ -445,7 +476,9 @@ void SettingsPanel::build_nav()
     for (Section section : sections_)
     {
         ui::NavEntry entry;
-        entry.label = tr(section_name(section));
+        entry.label = section == Section::appearance                   ? "Theme Options"
+                      : section == Section::library && hub_navigation_ ? "Display"
+                                                                       : tr(section_name(section));
         entries.push_back(std::move(entry));
     }
     nav_.set_entries(std::move(entries));
@@ -721,6 +754,17 @@ void SettingsPanel::build_romm(const LibraryPrefs &prefs)
 
 void SettingsPanel::build_library(const LibraryPrefs &prefs)
 {
+    if (hub_navigation_)
+    {
+        form_.add_header("Home screen platforms");
+        for (std::size_t i = 0; i < home_platforms_.size(); ++i)
+        {
+            const auto &platform = home_platforms_[i];
+            form_.add_toggle(kHomePlatformRow + static_cast<int>(i), platform.name,
+                             !prefs.tab_hidden(platform.key));
+        }
+        return;
+    }
     form_.add_header(tr("Library"));
     form_
         .add_choice(kSort, tr("Sort by"), i18n::tr_range(kSortNames, kSortNames + kSortCount),
@@ -759,8 +803,14 @@ void SettingsPanel::build_system(const LibraryPrefs &prefs)
         form_.add_choice(kLanguage, tr("Language"), std::move(names), chosen).description =
             tr("Automatic follows the console's language");
     }
+    form_.add_toggle(kLauncherLock, "Launcher Lock Mode", prefs.launcher_lock).description =
+        "Keeps ORION open and returns after supported games. Hold L1 + R1 and confirm to unlock.";
     form_.add_toggle(kReturn, tr("Return to ORION after a game"), prefs.return_on_close)
         .description = tr("Close a game from the PS button menu and ORION opens again");
+    form_
+        .add_toggle(kRetroArchShortcuts, tr("RetroArch controller shortcuts"),
+                    prefs.retroarch_shortcuts)
+        .description = tr("L3 + R3 opens the menu. L1 + R1 + Start + Select quits.");
     form_.add_toggle(kReopenAfterRest, tr("Open ORION after rest mode"), prefs.reopen_after_rest)
         .description = tr("When the console wakes on the home screen, ORION opens; a game left "
                           "running stays in front");
@@ -1155,24 +1205,23 @@ void SettingsPanel::build_emulators(const LibraryPrefs &prefs)
     form_.add_header(tr("Emulators"));
     form_.add_action(kScanEmulators, tr("Scan for emulators")).description =
         scan_status_.empty()
-            ? trf("Finds {0}, and their games",
-                  {"RetroArch, Porpoise, PS5SX2, PSwanStation, ProsperoEden, PS5-ECAM"})
+            ? trf("Finds {0}, and their games", {"RetroArch, Porpoise, PS5SX2, PS5-ECAM, XPSemu"})
             : scan_status_;
     for (std::size_t i = 0; emulator_ != nullptr && i < emulator_->apps.size(); ++i)
     {
         const library::EmulatorApp &app = emulator_->apps[i];
         ui::FormRow &row = form_.add_action(kEmulatorRow + static_cast<int>(i), app.name);
         row.chevron = true;
-        row.text = i18n::plural(app.games, "{0} game", "{0} games");
+        row.text = library::supports_emulator_scan(app.key)
+                       ? i18n::plural(app.games, "{0} game", "{0} games")
+                       : tr("Installed");
         std::string plays;
         for (const library::KnownEmulator &known : library::known_emulators())
         {
             if (app.key == known.key)
                 plays = tr(known.plays);
         }
-        row.description = app.starts_games
-                              ? trf("{0}. ORION starts its games", {plays})
-                              : trf("{0}. Its games open it; you pick the game there", {plays});
+        row.description = app.starts_games ? trf("{0}. ORION starts its games", {plays}) : plays;
     }
     int missing = 0;
     for (const library::KnownEmulator &known : library::known_emulators())
@@ -1253,9 +1302,30 @@ void SettingsPanel::build_emulator_page(const library::EmulatorApp &app, const L
 {
     form_.add_header(tr("Emulators") + "  ·  " + app.name);
     form_.add_value(kAppInfo, tr("App"), app.title_id).description = app.root;
+    if (!library::supports_emulator_scan(app.key))
+    {
+        form_.add_value(kAppStarts, tr("Games"), tr("Game scanning unavailable"));
+        return;
+    }
     form_.add_value(kAppStarts, tr("Games"), std::to_string(app.games)).description =
-        app.starts_games ? trf("Cross on a game starts it in {0}", {app.name})
-                         : trf("Cross on a game opens {0}; pick the game there", {app.name});
+        app.starts_games ? trf("Cross on a game starts it in {0}", {app.name}) : app.name;
+
+    if (app.key == "psp5")
+    {
+        const auto options = library::psp5_options(app.root);
+        constexpr const char *labels[] = {"Replace textures", "Dump new textures",
+                                          "USB controllers", "Frame generation (experimental)"};
+        if (std::any_of(options.begin(), options.end(),
+                        [](const auto &option) { return option.has_value(); }))
+        {
+            form_.add_header("PSP5 configuration");
+            for (std::size_t i = 0; i < options.size(); ++i)
+                if (options[i].has_value())
+                    form_.add_toggle(kPsp5TextureReplacement + static_cast<int>(i), labels[i],
+                                     *options[i]);
+            form_.add_action(kPsp5Reset, "Reset PSP5 options");
+        }
+    }
 
     form_.add_header(tr("Game folders"));
     ui::FormRow &add = form_.add_action(kAddRomFolder, tr("Add a game folder"));
@@ -1410,6 +1480,8 @@ void SettingsPanel::build_sound(const LibraryPrefs &prefs)
 
 void SettingsPanel::build_storage(const LibraryPrefs &prefs)
 {
+    form_.add_action(kFileManager, tr("File Manager")).description =
+        tr("Browse local drives, manage files and folders, and install packages");
     if (!drives_.empty())
     {
         form_.add_header(tr("Drives"));
@@ -1513,7 +1585,7 @@ std::vector<std::string> SettingsPanel::theme_names() const
 
 void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs)
 {
-    form_.add_header(tr("Appearance"));
+    form_.add_header("Theme Options");
     std::vector<std::string> style_names = theme_names();
     int base = 0;
     for (std::size_t i = 0; themes_ != nullptr && i < themes_->size(); ++i)
@@ -1587,6 +1659,8 @@ void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs
         tr("The system's name on each cover, and the header across the top of a case");
     form_.add_toggle(kRim, tr("Cover rim"), look.chrome.cover_rim).description =
         tr("A hairline of light around each cover");
+    form_.add_toggle(kBackgroundVideo, "Background video", prefs.background_video).description =
+        "Play the looping background video behind the interface.";
     form_.add_toggle(kGameBackgrounds, tr("Game backgrounds"), prefs.game_backgrounds).description =
         tr("The focused game's home-screen picture fades in behind the library; off keeps the sky");
     form_.add_toggle(kBlurredCovers, tr("Blurred covers"), prefs.blurred_covers).description = tr(
@@ -1600,14 +1674,11 @@ void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs
     picture.text = own_background_ ? tr("Your picture") : tr("None");
     picture.description = tr("A PNG, JPEG or WebP of your own behind the library, in place of the "
                              "drawn sky; a GIF or WebP that moves plays over and over");
+    form_.add_choice(kPictureEffect, "Theme Effects",
+                     i18n::tr_range(kPictureEffectNames, kPictureEffectNames + kPictureEffectCount),
+                     picture_effect_index(prefs.picture_effect));
     if (own_background_)
     {
-        form_
-            .add_choice(
-                kPictureEffect, tr("Effect over your picture"),
-                i18n::tr_range(kPictureEffectNames, kPictureEffectNames + kPictureEffectCount),
-                picture_effect_index(prefs.picture_effect))
-            .description = tr("Snow, rain or fireflies drifting over your background picture");
         form_.add_action(kClearBackground, tr("Use the sky")).description =
             tr("Your picture goes; game backgrounds still show over the sky");
     }
@@ -1781,6 +1852,28 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
 
     const ui::Event event = form_.handle(input, feedback);
     const int id = form_.changed_id();
+    if ((event == ui::Event::changed && id >= kPsp5TextureReplacement &&
+         id <= kPsp5FrameGeneration) ||
+        (event == ui::Event::activated && id == kPsp5Reset))
+    {
+        if (const auto *app = page_app(); app != nullptr && app->key == "psp5")
+        {
+            auto options = library::psp5_options(app->root);
+            if (id == kPsp5Reset)
+            {
+                for (std::size_t i = 0; i < options.size(); ++i)
+                    if (options[i].has_value())
+                        options[i] = library::kPsp5Defaults[i];
+            }
+            else
+                options[static_cast<std::size_t>(id - kPsp5TextureReplacement)] =
+                    form_.toggle_value(id);
+            const bool saved = library::write_psp5_options(app->root, options);
+            refresh(*look, *prefs);
+            feedback.play(saved ? audio::Cue::saved : audio::Cue::error);
+        }
+        return Change::none;
+    }
     if (event == ui::Event::activated)
     {
         if (id == kSaveTheme)
@@ -1862,6 +1955,8 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
         }
         if (id == kBackdropsAgain)
             return Change::copy_backdrops;
+        if (id == kFileManager)
+            return Change::file_manager;
         if (id == kNextSong)
             return Change::skip_song;
         if (id == kRunSetup)
@@ -1973,6 +2068,11 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
             prefs->set_system_core(system.name, system.cores[static_cast<std::size_t>(index)]);
         return Change::prefs;
     }
+    if (id >= kHomePlatformRow && id < kHomePlatformRow + static_cast<int>(home_platforms_.size()))
+    {
+        prefs->set_tab_hidden(home_platforms_[id - kHomePlatformRow].key, !form_.toggle_value(id));
+        return Change::prefs;
+    }
     switch (id)
     {
     case kLanguage:
@@ -2056,14 +2156,32 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
     case kArtAuto:
         prefs->auto_art = form_.toggle_value(kArtAuto);
         return Change::prefs;
+    case kLauncherLock:
+    {
+        const auto unlock = action_bit(Action::page_prev) | action_bit(Action::page_next);
+        if (prefs->launcher_lock && (input.held & unlock) != unlock)
+        {
+            form_.set_toggle(kLauncherLock, true);
+            feedback.play(audio::Cue::error);
+            return Change::none;
+        }
+        prefs->launcher_lock = form_.toggle_value(kLauncherLock);
+        return Change::prefs;
+    }
     case kReturn:
         prefs->return_on_close = form_.toggle_value(kReturn);
+        return Change::prefs;
+    case kRetroArchShortcuts:
+        prefs->retroarch_shortcuts = form_.toggle_value(kRetroArchShortcuts);
         return Change::prefs;
     case kGameBackgrounds:
         prefs->game_backgrounds = form_.toggle_value(kGameBackgrounds);
         return Change::prefs;
     case kBlurredCovers:
         prefs->blurred_covers = form_.toggle_value(kBlurredCovers);
+        return Change::prefs;
+    case kBackgroundVideo:
+        prefs->background_video = form_.toggle_value(kBackgroundVideo);
         return Change::prefs;
     case kBackgroundStrength:
         prefs->background_strength = form_.slider_value(kBackgroundStrength) / 100.0f;

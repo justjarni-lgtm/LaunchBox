@@ -5,6 +5,7 @@
 #include "platform/ps5/game_copy.hpp"
 
 #include "core/rar5.hpp"
+#include "core/save_file.hpp"
 #include "platform/ps5/smb_connection.hpp"
 
 // smb2.h first: libsmb2.h uses its types.
@@ -15,6 +16,8 @@
 #include <archive_entry.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -722,6 +725,222 @@ bool unpack(SmbConnection &smb, const std::vector<std::string> &volumes, const s
 }
 
 } // namespace
+
+bool unpack_local_archive(const std::string &file, const std::string &into, std::string *error)
+{
+    struct stat item = {};
+    if (::lstat(into.c_str(), &item) == 0 || errno != ENOENT)
+    {
+        *error = "An entry with the extraction folder's name already exists.";
+        return false;
+    }
+    static std::atomic<unsigned> sequence{0};
+    const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto stage =
+        into + ".limitless-" + std::to_string(ticks) + "-" + std::to_string(sequence.fetch_add(1));
+    const int input = ::open(file.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (input < 0)
+    {
+        *error = "Could not open the archive.";
+        return false;
+    }
+    archive *reader = archive_read_new();
+    if (!reader || ::fstat(input, &item) != 0 || !S_ISREG(item.st_mode) ||
+        ::mkdir(stage.c_str(), 0700) != 0)
+    {
+        if (reader)
+            archive_read_free(reader);
+        ::close(input);
+        *error = "Could not prepare archive extraction.";
+        return false;
+    }
+    archive_read_support_filter_all(reader);
+    archive_read_support_format_zip(reader);
+    archive_read_support_format_7zip(reader);
+    archive_read_support_format_rar(reader);
+    archive_read_support_format_rar5(reader);
+    archive_read_support_format_tar(reader);
+    bool ok = archive_read_open_fd(reader, input, 128u << 10) == ARCHIVE_OK;
+    archive_entry *entry = nullptr;
+    std::uint64_t bytes = 0;
+    constexpr std::uint64_t max_expanded_bytes = 256ull << 30;
+    int count = 0;
+    while (ok)
+    {
+        const int result = archive_read_next_header(reader, &entry);
+        if (result == ARCHIVE_EOF)
+            break;
+        const char *name = result == ARCHIVE_OK ? archive_entry_pathname(entry) : nullptr;
+        std::string relative;
+        if (!name || *name == '/' || *name == '\\' || std::strchr(name, ':') ||
+            !inside(name, &relative) || relative.size() > 800 || archive_entry_hardlink(entry) ||
+            archive_entry_symlink(entry) || ++count > 100000)
+        {
+            // Tar commonly starts with a root directory entry.
+            if (name && (std::strcmp(name, ".") == 0 || std::strcmp(name, "./") == 0) &&
+                archive_entry_filetype(entry) == AE_IFDIR)
+                continue;
+            ok = false;
+            break;
+        }
+        const auto target = stage + "/" + relative;
+        if (archive_entry_filetype(entry) == AE_IFDIR)
+        {
+            ok = make_folders(target);
+            continue;
+        }
+        if (archive_entry_filetype(entry) != AE_IFREG ||
+            !make_folders(target.substr(0, target.rfind('/'))))
+        {
+            ok = false;
+            break;
+        }
+        const int output = ::open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0666);
+        if (output < 0)
+        {
+            ok = false;
+            break;
+        }
+        la_int64_t expected = 0;
+        while (ok)
+        {
+            const void *block = nullptr;
+            std::size_t size = 0;
+            la_int64_t offset = 0;
+            const int next = archive_read_data_block(reader, &block, &size, &offset);
+            if (next == ARCHIVE_EOF)
+                break;
+            ok = next == ARCHIVE_OK && offset == expected && size <= max_expanded_bytes - bytes &&
+                 write_at(output, block, size, offset);
+            if (ok)
+            {
+                expected += static_cast<la_int64_t>(size);
+                bytes += size;
+            }
+        }
+        if (::close(output) != 0)
+            ok = false;
+    }
+    if (!ok)
+    {
+        const auto *detail = archive_error_string(reader);
+        *error = detail ? detail : "The archive contains an unsupported or unsafe entry.";
+    }
+    archive_read_free(reader);
+    ::close(input);
+    if (ok && count > 0 && ::lstat(into.c_str(), &item) != 0 && errno == ENOENT &&
+        std::rename(stage.c_str(), into.c_str()) == 0)
+        return true;
+    save::remove_tree(stage);
+    if (error->empty())
+        *error = "Could not publish the extracted folder.";
+    return false;
+}
+
+bool unpack_ps2_textures(const std::string &file, const std::string &serial,
+                         const std::string &into, std::string *error)
+{
+    archive *reader = archive_read_new();
+    if (reader == nullptr)
+    {
+        *error = "Could not allocate the archive reader";
+        return false;
+    }
+    archive_read_support_format_zip(reader);
+    archive_read_support_format_rar(reader);
+    archive_read_support_format_rar5(reader);
+    bool ok = archive_read_open_filename(reader, file.c_str(), 128u << 10) == ARCHIVE_OK;
+    const auto selected = lower(serial);
+    std::uint64_t total = 0;
+    int written = 0;
+    archive_entry *entry = nullptr;
+    while (ok)
+    {
+        const int next = archive_read_next_header(reader, &entry);
+        if (next == ARCHIVE_EOF)
+            break;
+        if (next != ARCHIVE_OK)
+        {
+            ok = false;
+            break;
+        }
+        std::string path;
+        if (archive_entry_filetype(entry) != AE_IFREG || archive_entry_hardlink(entry) != nullptr ||
+            !inside(archive_entry_pathname(entry), &path))
+            continue;
+        const auto folded = lower(path);
+        if (!folded.ends_with(".png") && !folded.ends_with(".dds"))
+            continue;
+        constexpr std::string_view folder = "/replacements/";
+        const auto marker = ("/" + folded).find(folder);
+        if (marker == std::string::npos)
+            continue;
+        // Multi-disc packs can explicitly scope entries to another disc.
+        std::string_view prefix(folded.data(), marker == 0 ? 0 : marker - 1);
+        bool belongs = true;
+        while (!prefix.empty())
+        {
+            const auto split = prefix.find('/');
+            const auto part = prefix.substr(0, split);
+            prefix.remove_prefix(split == std::string_view::npos ? prefix.size() : split + 1);
+            if (part.size() == 10 && part[4] == '-' &&
+                part.substr(0, 4).find_first_not_of("abcdefghijklmnopqrstuvwxyz") ==
+                    std::string_view::npos &&
+                part.substr(5).find_first_not_of("0123456789") == std::string_view::npos &&
+                part != selected)
+            {
+                belongs = false;
+                break;
+            }
+        }
+        if (!belongs)
+            continue;
+        const auto relative = path.substr(marker + folder.size() - 1);
+        const auto to = into + "/" + relative;
+        if (relative.empty() || !make_folders(to.substr(0, to.find_last_of('/'))))
+        {
+            ok = false;
+            break;
+        }
+        const int fd = ::open(to.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0666);
+        if (fd < 0)
+        {
+            ok = false;
+            break;
+        }
+        std::int64_t expected = 0;
+        for (;;)
+        {
+            const void *block = nullptr;
+            std::size_t size = 0;
+            la_int64_t offset = 0;
+            const int result = archive_read_data_block(reader, &block, &size, &offset);
+            if (result == ARCHIVE_EOF)
+                break;
+            if (result != ARCHIVE_OK || offset != expected || size > (8ull << 30) - total ||
+                !write_at(fd, block, size, offset))
+            {
+                ok = false;
+                break;
+            }
+            total += size;
+            expected += static_cast<std::int64_t>(size);
+        }
+        if (::close(fd) != 0 || expected == 0)
+            ok = false;
+        if (++written > 100000)
+            ok = false;
+    }
+    if (!ok)
+    {
+        const char *detail = archive_error_string(reader);
+        *error = detail ? detail : "Could not extract the replacement textures";
+    }
+    else if (written == 0)
+        *error = "The archive contained no replacement textures for this disc";
+    archive_read_free(reader);
+    return ok && written != 0;
+}
 
 bool copy_game(const GameSource &source, const std::string &into, CopyProgress *progress,
                std::string *error)

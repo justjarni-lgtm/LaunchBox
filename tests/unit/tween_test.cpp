@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/tween.hpp"
+#include "ui/motion.hpp"
 
 #include <gtest/gtest.h>
 
@@ -28,6 +29,21 @@ TEST(Tween, EasingsHitEndpointsAndStayMonotonicWhereExpected)
         previous = v;
     }
     EXPECT_GT(back_out(0.7f), 1.0f); // overshoot
+}
+
+TEST(FocusZoom, SettlesRetriggersAndHonoursReducedMotion)
+{
+    hui::ui::FocusZoom zoom;
+    zoom.update(0, 0.016f);
+    EXPECT_NEAR(zoom.scale(0.04f, false), 1.04f, 0.0001f);
+    EXPECT_FLOAT_EQ(zoom.scale(0.04f, true), 1.0f);
+    zoom.update(0, 0.12f);
+    EXPECT_GT(zoom.scale(0.04f, false), 1.0f);
+    EXPECT_LT(zoom.scale(0.04f, false), 1.02f);
+    zoom.update(0, 0.12f);
+    EXPECT_FLOAT_EQ(zoom.scale(0.04f, false), 1.0f);
+    zoom.update(1, 0.016f);
+    EXPECT_NEAR(zoom.scale(0.04f, false), 1.04f, 0.0001f);
 }
 
 TEST(Tween, SpringConvergesWithoutOvershootIndependentOfFrameRate)

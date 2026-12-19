@@ -312,7 +312,8 @@ std::vector<std::string> list_files(const std::string &directory)
     return names;
 }
 
-std::vector<DirectoryEntry> list_directory(const std::string &directory, ListingStats *stats)
+std::vector<DirectoryEntry> list_directory(const std::string &directory, ListingStats *stats,
+                                           bool follow_links)
 {
     ListingStats local;
     ListingStats &seen = stats != nullptr ? *stats : local;
@@ -335,7 +336,8 @@ std::vector<DirectoryEntry> list_directory(const std::string &directory, Listing
             struct stat info
             {
             };
-            if (::stat((directory + "/" + entry.name).c_str(), &info) != 0)
+            const auto path = directory + "/" + entry.name;
+            if ((follow_links ? ::stat(path.c_str(), &info) : ::lstat(path.c_str(), &info)) != 0)
             {
                 if (seen.stat_failures++ == 0)
                     seen.stat_error = errno;
@@ -407,22 +409,39 @@ std::vector<DirectoryEntry> list_directory(const std::string &directory, Listing
     return entries;
 }
 
+namespace
+{
+
+bool remove_tree_on_device(const std::string &path, dev_t device, unsigned depth)
+{
+    struct stat info = {};
+    if (::lstat(path.c_str(), &info) != 0)
+        return errno == ENOENT;
+    if (!S_ISDIR(info.st_mode))
+        return ::unlink(path.c_str()) == 0;
+    if (info.st_dev != device || depth >= 64)
+        return false;
+    ListingStats listing;
+    const auto entries = list_directory(path, &listing, false);
+    if (listing.open_error || listing.read_error || listing.stat_failures)
+        return false;
+    bool ok = true;
+    for (const auto &entry : entries)
+        if (!remove_tree_on_device(path + "/" + entry.name, device, depth + 1))
+            ok = false;
+    return ok && ::rmdir(path.c_str()) == 0;
+}
+
+} // namespace
+
 bool remove_tree(const std::string &path)
 {
     if (path.size() < 2 || path.front() != '/' || path.find("..") != std::string::npos)
         return false;
-    for (const DirectoryEntry &entry : list_directory(path))
-    {
-        const std::string child = path + "/" + entry.name;
-        if (entry.directory)
-            remove_tree(child);
-        else
-            ::unlink(child.c_str());
-    }
-    struct stat info
-    {
-    };
-    return ::rmdir(path.c_str()) == 0 || ::stat(path.c_str(), &info) != 0;
+    struct stat info = {};
+    if (::lstat(path.c_str(), &info) != 0)
+        return errno == ENOENT;
+    return S_ISDIR(info.st_mode) && remove_tree_on_device(path, info.st_dev, 0);
 }
 
 } // namespace hui::save

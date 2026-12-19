@@ -70,6 +70,8 @@ struct FormRow
 
 struct FormStyle : ComponentStyle
 {
+    float focus_zoom = 0.0f; // temporary scale added on focus
+
     // ---- geometry ----
     float row_height = 72.0f;
     float header_height = 58.0f;
@@ -277,6 +279,7 @@ class Form
     Scroller scroll_;
     bool looking_ = false; // scrolled by hand: the focus is not kept in view until it moves
     tween::Spring active_amount_{1.0f, 0.0f, 1.0f};
+    FocusZoom focus_zoom_;
 };
 
 } // namespace hui::ui

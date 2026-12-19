@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <arpa/inet.h>
+#include <cstdlib>
 #include <memory>
 #include <netinet/in.h>
 #include <string>
@@ -73,6 +74,24 @@ std::string body_of(const std::string &answer)
 {
     const std::size_t end = answer.find("\r\n\r\n");
     return end == std::string::npos ? std::string() : answer.substr(end + 4);
+}
+
+TEST(PackageServer, ServesLocalPackageByRangeFromTheOriginalOpenFile)
+{
+    char path[] = "/tmp/orion-test-pkg-XXXXXX";
+    const int fd = ::mkstemp(path);
+    ASSERT_GE(fd, 0);
+    constexpr std::string_view contents = "local package data";
+    ASSERT_EQ(::write(fd, contents.data(), contents.size()), static_cast<ssize_t>(contents.size()));
+    ::close(fd);
+    std::uint64_t size = 0;
+    auto open = hui::orion::local_package(path, &size);
+    EXPECT_EQ(::unlink(path), 0);
+    ASSERT_TRUE(open);
+    ASSERT_EQ(size, contents.size());
+    PackageServer server;
+    ASSERT_TRUE(server.start("local", size, std::move(open), kPort));
+    EXPECT_EQ(body_of(ask("GET /local/package.pkg HTTP/1.1\r\nRange: bytes=6-12\r\n")), "package");
 }
 
 TEST(PackageServer, ReadsRangesAsTheyAreWritten)

@@ -37,11 +37,17 @@ inline constexpr const char *kSortNames[kSortCount] = {
 
 // The weather that can fall over the player's own background picture: the
 // keys library.json keeps, and their names.
-inline constexpr int kPictureEffectCount = 4;
-inline constexpr const char *kPictureEffects[kPictureEffectCount] = {"none", "snow", "rain",
-                                                                     "fireflies"};
-inline constexpr const char *kPictureEffectNames[kPictureEffectCount] = {
-    i18n::marked("None"), i18n::marked("Snow"), i18n::marked("Rain"), i18n::marked("Fireflies")};
+inline constexpr int kPictureEffectCount = 8;
+inline constexpr const char *kPictureEffects[kPictureEffectCount] = {
+    "none", "snow", "rain", "fireflies", "lightning", "clouds", "rainbow", "fire"};
+inline constexpr const char *kPictureEffectNames[kPictureEffectCount] = {i18n::marked("None"),
+                                                                         i18n::marked("Snow"),
+                                                                         i18n::marked("Rain"),
+                                                                         i18n::marked("Fireflies"),
+                                                                         "Lightning",
+                                                                         "Clouds",
+                                                                         "Rainbow",
+                                                                         "Fire"};
 
 // The place of a kPictureEffects key; 0 (none) for one not there.
 inline int picture_effect_index(std::string_view key)
@@ -258,6 +264,8 @@ struct LibraryPrefs
     bool auto_art = true;
     // A game started from ORION brings ORION back when it closes.
     bool return_on_close = true;
+    bool launcher_lock = false;
+    bool retroarch_shortcuts = false;
     // Ask GitHub for a newer ORION each time it opens (orion/updates.hpp).
     bool check_updates = true;
     // A newer ORION found is downloaded and made ready by itself; ORION
@@ -266,6 +274,7 @@ struct LibraryPrefs
     // The focused game's home-screen picture behind the library; for games
     // with none, their cover blurred (blurred_covers). Strength 0.2 to 1:
     // below 1 the sky and its clouds show through.
+    bool background_video = true;
     bool game_backgrounds = true;
     bool blurred_covers = false;
     float background_strength = 1.0f;
@@ -354,6 +363,7 @@ struct LibraryPrefs
     // Titles (and games for an emulator) the player hid: they leave every
     // tab but Hidden. By item id (library::is_item_id).
     std::vector<std::string> hidden_titles;
+    std::vector<std::string> soft_patches_disabled;
     // How the player chose to play a game for an emulator (library::Player
     // key), by its id; games not listed play as found.
     std::vector<std::pair<std::string, std::string>> game_players;

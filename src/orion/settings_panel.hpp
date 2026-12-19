@@ -103,24 +103,25 @@ class SettingsPanel
         add_rom_folder,    // "Type a path" in the folder browser: the screen asks for one, for
                            // emulator_page()
         add_folder, // "Use this folder" in the folder browser: browse_result(), for emulator_page()
-        copy_backdrops,        // "Copy them again": the screen asks the helper anew
-        folders,               // a game folder changed or went: save and scan again
-        scan_emulators,        // "Scan for emulators" was chosen
-        run_setup,             // "Run setup again": the screen closes Settings and opens the setup
-        sound,                 // a volume changed in the app's Settings (set_app_settings)
-        skip_song,             // "Next song" was chosen
-        check_updates,         // "Check now" (Library, updates)
-        install_update,        // "Install ORION <version>": the screen hands it to the helper
-        language,              // the Language row changed (prefs.language)
-        whats_new,             // "What's new" (About): the screen shows this version's notes
-        type_romm_url,         // "RomM server" was chosen: the screen asks for the address
-        type_romm_code,        // "Pair with RomM" was chosen: the screen asks for the code
-        romm_sync,             // "Sync RomM games" was chosen
-        romm_browse,           // "Browse RomM games": the screen opens the RomM Games screen
-        add_share,             // "Add a network drive": the screen asks for its address
-        scan_shares,           // "Look for games again" (Network drives)
-        remove_share,          // "Remove" on a drive's page: share_id() says which
-        install_game,          // "Install a PS5 game" on a drive's page: share_id() says which
+        copy_backdrops, // "Copy them again": the screen asks the helper anew
+        folders,        // a game folder changed or went: save and scan again
+        scan_emulators, // "Scan for emulators" was chosen
+        run_setup,      // "Run setup again": the screen closes Settings and opens the setup
+        sound,          // a volume changed in the app's Settings (set_app_settings)
+        skip_song,      // "Next song" was chosen
+        check_updates,  // "Check now" (Library, updates)
+        install_update, // "Install ORION <version>": the screen hands it to the helper
+        language,       // the Language row changed (prefs.language)
+        whats_new,      // "What's new" (About): the screen shows this version's notes
+        type_romm_url,  // "RomM server" was chosen: the screen asks for the address
+        type_romm_code, // "Pair with RomM" was chosen: the screen asks for the code
+        romm_sync,      // "Sync RomM games" was chosen
+        romm_browse,    // "Browse RomM games": the screen opens the RomM Games screen
+        add_share,      // "Add a network drive": the screen asks for its address
+        scan_shares,    // "Look for games again" (Network drives)
+        remove_share,   // "Remove" on a drive's page: share_id() says which
+        install_game,   // "Install a PS5 game" on a drive's page: share_id() says which
+        file_manager,
         find_shares,           // "Find drives on this network"
         stop_install,          // "Stop installing" (Network drives)
         console_share,         // "Share this console's drives" flipped: console_share().on says how
@@ -165,6 +166,10 @@ class SettingsPanel
     void set_current_tab(std::string key)
     {
         current_tab_ = std::move(key);
+    }
+    void set_home_platforms(std::vector<TabEntry> platforms)
+    {
+        home_platforms_ = std::move(platforms);
     }
     void set_tabs(std::vector<TabEntry> tabs)
     {
@@ -328,7 +333,14 @@ class SettingsPanel
     // After a scan: the rail (Box art comes and goes with the systems) and
     // the rows, staying in the section that is showing.
     void rebuild_nav(const Look &look, const LibraryPrefs &prefs);
-    void open(const Look &look, const LibraryPrefs &prefs, ui::Feedback &feedback);
+    void open(const Look &look, const LibraryPrefs &prefs, ui::Feedback &feedback,
+              Section section = Section::library);
+    void set_hub_navigation(bool enabled)
+    {
+        hub_navigation_ = enabled;
+    }
+    void open_emulator(const std::string &key, const Look &look, const LibraryPrefs &prefs,
+                       ui::Feedback &feedback);
     // Opens straight on one tab's page.
     void open_tab(const std::string &key, const Look &look, const LibraryPrefs &prefs,
                   ui::Feedback &feedback);
@@ -373,6 +385,7 @@ class SettingsPanel
     void draw(ui::Canvas &canvas) const;
 
   private:
+    bool hub_navigation_ = false;
     void build(const Look &look, const LibraryPrefs &prefs);
     void build_library(const LibraryPrefs &prefs);
     void build_romm(const LibraryPrefs &prefs);
@@ -436,6 +449,7 @@ class SettingsPanel
     std::string off_word_;
     const library::Emulator *emulator_ = nullptr;
     std::vector<TabEntry> tabs_;
+    std::vector<TabEntry> home_platforms_;
     std::string tab_id_;
     std::vector<Share> shares_;
     std::string share_status_;
