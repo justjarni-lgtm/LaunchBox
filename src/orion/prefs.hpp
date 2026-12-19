@@ -37,9 +37,10 @@ inline constexpr const char *kSortNames[kSortCount] = {
 
 // The weather that can fall over the player's own background picture: the
 // keys library.json keeps, and their names.
-inline constexpr int kPictureEffectCount = 8;
+inline constexpr int kPictureEffectCount = 12;
 inline constexpr const char *kPictureEffects[kPictureEffectCount] = {
-    "none", "snow", "rain", "fireflies", "lightning", "clouds", "rainbow", "fire"};
+    "none", "snow", "rain", "fireflies", "lightning", "clouds", "rainbow", "fire",
+    "fireworks", "sandstorm", "police", "matrix"};
 inline constexpr const char *kPictureEffectNames[kPictureEffectCount] = {i18n::marked("None"),
                                                                          i18n::marked("Snow"),
                                                                          i18n::marked("Rain"),
@@ -47,7 +48,8 @@ inline constexpr const char *kPictureEffectNames[kPictureEffectCount] = {i18n::m
                                                                          "Lightning",
                                                                          "Clouds",
                                                                          "Rainbow",
-                                                                         "Fire"};
+                                                                         "Fire", "Fireworks",
+                                                                         "Sandstorm", "Police siren", "Matrix"};
 
 // The place of a kPictureEffects key; 0 (none) for one not there.
 inline int picture_effect_index(std::string_view key)
@@ -68,6 +70,8 @@ struct CustomTab
 // A folder of games the player added for one emulator: under /data or /mnt.
 // An empty system means "worked out from the folder's name", an empty
 // emulator RetroArch (library/emulators.hpp, GameFolder).
+inline constexpr std::size_t kMaxRomFolders = 128;
+
 struct RomFolder
 {
     std::string path;
@@ -206,6 +210,7 @@ struct LibraryPrefs
     // The tab bar in the player's order, by key ("games", "tab:t1"...);
     // empty: ORION's own order.
     std::vector<std::string> tab_order;
+    std::vector<std::string> platform_order; // Retro separates home and Retro tiles.
     std::vector<SystemPref> systems;
     std::vector<RomFolder> rom_folders;
     std::vector<TabPrefs> tab_prefs;
@@ -280,6 +285,12 @@ struct LibraryPrefs
     float background_strength = 1.0f;
     // Weather over the player's own background picture: a kPictureEffects key.
     std::string picture_effect = "none";
+    int weather_speed = 1;
+    float weather_intensity = 1.0f;
+    float weather_coverage = 1.0f;
+    bool hide_wallpaper = false;
+    float video_blur = 0.0f;
+    float wallpaper_blur = 0.0f;
     // Where box art is looked for first and downloaded to; empty: ORION's
     // own <state_dir>/art. Always a folder under /data or /mnt.
     std::string art_dir;

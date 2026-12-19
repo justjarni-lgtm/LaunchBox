@@ -6,6 +6,8 @@
 
 #include "core/i18n.hpp"
 #include "core/save_file.hpp"
+#include "core/sha256.hpp"
+#include "core/zip.hpp"
 #include "library/art_match.hpp"
 #include "library/json.hpp"
 #include "third_party/stb/image.h"
@@ -13,7 +15,12 @@
 #include <algorithm>
 #include <array>
 #include <fcntl.h>
+#include <mutex>
 #include <unistd.h>
+#ifdef HUI_PS2_CHD
+#include <libchdr/chd.h>
+#endif
+
 #include <memory>
 #include <cctype>
 #include <cstdint>
@@ -39,6 +46,8 @@ constexpr std::size_t kMaxRomsPerSystem = 10000; // a tab; Game Boy and Color sh
 // them.
 constexpr int kMaxRemoteListed = 6000;
 constexpr std::size_t kMaxPlaylist = 16u << 20; // a few thousand entries is a few megabytes
+
+constexpr const char *kVita = "Sony - PlayStation Vita";
 
 struct ShortName
 {
@@ -67,7 +76,7 @@ constexpr ShortName kShortNames[] = {
     {"Sony - PlayStation 2", "PS2", "ps2"},
     {"Sony - PlayStation Portable", "PSP", "psp"},
     {"Sony - PlayStation 3", "PS3", "ps3"},
-    {"Sony - PlayStation Vita", "PS Vita", "psvita"},
+    {kVita, "PS Vita", "psvita"},
     {"Microsoft - Xbox", "Xbox", "xbox"},
     {"Microsoft - Xbox 360", "Xbox 360", "xbox360"},
     {"Sega - Mega Drive - Genesis", "Genesis", "genesis"},
@@ -127,7 +136,9 @@ std::vector<std::string> split(std::string_view text, char separator, bool lower
 std::string extension_of(std::string_view file)
 {
     const std::size_t dot = file.rfind('.');
-    if (dot == std::string_view::npos || dot + 1 >= file.size())
+    const std::size_t slash = file.rfind('/');
+    if (dot == std::string_view::npos || dot + 1 >= file.size() ||
+        (slash != std::string_view::npos && dot < slash))
         return "";
     std::string ext(file.substr(dot + 1));
     for (char &c : ext)
@@ -421,7 +432,8 @@ static std::vector<System>::iterator system_for(Emulator &emulator, const std::s
 }
 
 static int add_system_folder(Emulator &emulator, const std::string &name, const std::string &dir,
-                             const std::string &seen, std::vector<Title> *roms)
+                             const std::string &seen, std::vector<Title> *roms,
+                             std::string_view extension = {})
 {
     auto at = system_for(emulator, name);
     System &system = *at;
@@ -436,6 +448,8 @@ static int add_system_folder(Emulator &emulator, const std::string &name, const 
         // zipped game is every core's: RetroArch unpacks it for a core that
         // does not open archives itself.
         const std::string ext = extension_of(entry.name);
+        if (!extension.empty() && ext != extension)
+            continue;
         const bool taken =
             system.cores.empty() || ext == "zip" || ext == "7z" ||
             std::any_of(emulator.cores.begin(), emulator.cores.end(),
@@ -535,6 +549,10 @@ std::string system_of_folder(std::string_view name, const Emulator &emulator)
     std::string folded(name);
     for (char &c : folded)
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (folded == "vita" || folded == "vita3k")
+        return kVita;
+    if (folded == "neogeo" || folded == "neo geo")
+        return "FBNeo - Arcade Games";
     for (const ShortName &entry : kShortNames)
     {
         std::string database(entry.database);
@@ -574,6 +592,9 @@ std::vector<std::string> known_systems(const Emulator &emulator)
     return systems;
 }
 
+static int scan_vita_folder(Emulator &emulator, const std::string &folder,
+                            std::vector<Title> *roms);
+
 int scan_rom_folder(Emulator &emulator, const std::string &path, const std::string &system,
                     std::vector<Title> *roms)
 {
@@ -583,22 +604,45 @@ int scan_rom_folder(Emulator &emulator, const std::string &path, const std::stri
     const std::size_t slash = folder.rfind('/');
     const std::string name = slash == std::string::npos ? folder : folder.substr(slash + 1);
     const std::string own = !system.empty() ? system : system_of_folder(name, emulator);
-    int added = 0;
-    if (!own.empty())
-        added = add_system_folder(emulator, own, folder, folder, roms);
-    else
+    const auto scan_system = [&](const std::string &name, const std::string &directory)
     {
-        // A folder of system folders, as ES-DE keeps them: roms/gba, roms/nds.
-        for (const save::DirectoryEntry &entry : save::list_directory(folder))
+        if (name != kVita)
+            return add_system_folder(emulator, name, directory, directory, roms);
+        const int count = scan_vita_folder(emulator, directory, roms);
+        for (auto &app : emulator.apps)
+            if (app.key == "vita3k")
+                app.games += count;
+        return count;
+    };
+    // Bound the walk to keep scanning responsive on a large shared drive.
+    const auto scan = [&](const auto &visit, const std::string &directory,
+                          const std::string &platform, int depth) -> int
+    {
+        int added = 0;
+        if (!platform.empty())
+            added = scan_system(platform, directory);
+        else
+            for (const auto &[extension, game_system] : {
+                     std::pair{"gb", "Nintendo - Game Boy"},
+                     std::pair{"gbc", "Nintendo - Game Boy Color"},
+                     std::pair{"gba", "Nintendo - Game Boy Advance"}})
+                added += add_system_folder(emulator, game_system, directory, directory, roms,
+                                           extension);
+        if (depth == 0 || platform == kVita)
+            return added;
+        for (const auto &entry : save::list_directory(directory, nullptr, false))
         {
-            if (!entry.directory || entry.name.front() == '.')
+            if (!entry.directory || entry.name.empty() || entry.name.front() == '.')
                 continue;
-            const std::string inner = system_of_folder(entry.name, emulator);
-            if (!inner.empty())
-                added += add_system_folder(emulator, inner, folder + "/" + entry.name,
-                                           folder + "/" + entry.name, roms);
+            const auto named = system_of_folder(entry.name, emulator);
+            if (!platform.empty() && !named.empty() && platform != named)
+                continue;
+            added += visit(visit, directory + "/" + entry.name, named.empty() ? platform : named,
+                           depth - 1);
         }
-    }
+        return added;
+    };
+    const int added = scan(scan, folder, own, 4);
     sort_systems(emulator);
     return added;
 }
@@ -632,8 +676,160 @@ bool starts_games(std::string_view key)
 {
     return key == "retroarch" || key == "porpoise" || key == "ps5sx2" || key == "psswanstation" ||
            key == "eden" || key == "ecam" || key == "ps5x360" || key == "xpsemu" ||
-           key == "swanstationps5" || key == "eglantineps5" || key == "megastation" ||
-           key == "genesisplusgx";
+           key == "swanstationps5" || key == "eglantineps5" || key == "psflycast" ||
+           key == "megastation" || key == "genesisplusgx";
+}
+
+constexpr const char *kN64 = "Nintendo - Nintendo 64";
+
+constexpr const char *kSaturn = "Sega - Saturn";
+
+constexpr const char *k_supermodel = "Sega - Model 3";
+bool supermodel_takes(const std::string &ext)
+{
+    return ext == "zip";
+}
+
+constexpr const char *k_fceuxs5 = "Nintendo - Nintendo Entertainment System";
+bool fceuxs5_takes(const std::string &ext)
+{
+    return ext == "nes" || ext == "unf" || ext == "unif" || ext == "fds" || ext == "nsf" || ext == "zip" || ext == "7z";
+}
+
+constexpr const char *kJava = "Java ME";
+constexpr const char *kSpectrum = "Sinclair - ZX Spectrum";
+
+bool furry_takes(const std::string &ext)
+{
+    return ext == "tap" || ext == "tzx" || ext == "pzx" || ext == "csw" || ext == "z80" ||
+           ext == "sna" || ext == "szx" || ext == "dsk" || ext == "scr" || ext == "rom" || ext == "zip";
+}
+
+constexpr const char *kFlash = "Adobe - Flash";
+constexpr const char *kMame = "MAME";
+constexpr const char *kGba = "Nintendo - Game Boy Advance";
+
+constexpr const char *kGb = "Nintendo - Game Boy";
+constexpr const char *kGbc = "Nintendo - Game Boy Color";
+
+bool gbcx_takes(const std::string &ext)
+{
+    return ext == "gb" || ext == "gbc" || ext == "zip";
+}
+
+bool gbax_takes(const std::string &ext)
+{
+    return ext == "gba" || ext == "zip" || ext == "7z";
+}
+
+std::string arcade_title(const std::string &ext, std::string_view path, const EmulatorApp *app)
+{
+    if (!app || (ext != "zip" && ext != "7z"))
+        return {};
+    const auto catalog = app->root + "/assets/mame-metadata.tsv";
+    static std::mutex mutex;
+    static std::string loaded;
+    static std::unordered_map<std::string, std::string> titles;
+    const std::lock_guard guard(mutex);
+    if (catalog != loaded)
+    {
+        std::string table;
+        if (!save::read_file(catalog, &table, 8 * 1024 * 1024))
+            return {};
+        loaded = catalog;
+        titles.clear();
+        for (auto line : split(table, '\n', false))
+        {
+            const auto id = line.find('\t');
+            if (id == std::string::npos)
+                continue;
+            if (line.ends_with('\r'))
+                line.pop_back();
+            const auto title_start = id + 1;
+            const auto title_end = line.find('\t', title_start);
+            const auto title = line.substr(title_start, title_end == std::string::npos
+                                                          ? title_end : title_end - title_start);
+            if (!title.empty())
+                titles.emplace(lower(line.substr(0, id)), title);
+        }
+    }
+    const auto leaf = path.substr(path.rfind('/') + 1);
+    const auto it = titles.find(lower(std::string(leaf.substr(0, leaf.rfind('.')))));
+    return it == titles.end() ? std::string{} : it->second;
+}
+
+constexpr const char *kAtari2600 = "Atari - 2600";
+
+bool stella_takes(const std::string &ext)
+{
+    return ext == "a26" || ext == "bin" || ext == "rom" || ext == "zip" || ext == "7z";
+}
+
+bool ymir_takes(const std::string &ext)
+{
+    return ext == "chd" || ext == "cue" || ext == "ccd" || ext == "mds" || ext == "iso" || ext == "m3u";
+}
+
+bool psgopher_takes(const std::string &ext)
+{
+    return ext == "z64" || ext == "n64" || ext == "v64" || ext == "zip" || ext == "7z" ||
+           ext == "ndd" || ext == "d64";
+}
+
+constexpr const char *kNeoGeo = "FBNeo - Arcade Games";
+constexpr const char *kNeoPocket = "SNK - Neo Geo Pocket";
+
+std::string_view fbneo_system(const std::string &ext, std::string_view path, const EmulatorApp *app)
+{
+    if (!app || (ext != "zip" && ext != "7z"))
+        return {};
+    const auto read_names = [](const std::string &file)
+    {
+        std::string list;
+        save::read_file(file, &list, kMaxInfo);
+        std::unordered_set<std::string> names;
+        for (auto name : split(list, '\n', false))
+        {
+            if (name.ends_with('\r'))
+                name.pop_back();
+            names.insert(lower(name));
+        }
+        return names;
+    };
+    static std::mutex mutex;
+    static std::string loaded;
+    static std::unordered_set<std::string> arcade, pocket;
+    const std::lock_guard guard(mutex);
+    if (loaded != app->root)
+    {
+        arcade = read_names(app->root + "/neo-geo.txt");
+        pocket = read_names(app->root + "/neo-geo-pocket.txt");
+        loaded = arcade.empty() && pocket.empty() ? std::string{} : app->root;
+    }
+    const auto leaf = path.substr(path.rfind('/') + 1);
+    const auto set = lower(std::string(leaf.substr(0, leaf.rfind('.'))));
+    if (pocket.contains(set))
+        return kNeoPocket;
+    if (arcade.contains(set))
+        return kNeoGeo;
+    if (pocket.contains("ngp_" + set))
+        return kNeoPocket;
+    return {};
+}
+
+constexpr const char *kPce = "NEC - PC Engine - TurboGrafx 16";
+
+bool beetlepce_takes(const std::string &ext)
+{
+    return ext == "pce" || ext == "sgx" || ext == "cue" || ext == "chd" ||
+           ext == "ccd" || ext == "toc" || ext == "m3u" || ext == "zip" || ext == "7z";
+}
+
+constexpr const char *kSnes = "Nintendo - Super Nintendo Entertainment System";
+
+bool snes9x_takes(const std::string &ext)
+{
+    return ext == "smc" || ext == "sfc" || ext == "zip";
 }
 
 constexpr const char *kPs1 = "Sony - PlayStation";
@@ -651,6 +847,7 @@ constexpr const char *kPsp = "Sony - PlayStation Portable";
 constexpr const char *kGenesis = "Sega - Mega Drive - Genesis";
 constexpr const char *kSegaCd = "Sega - Mega-CD - Sega CD";
 constexpr const char *k32x = "Sega - 32X";
+constexpr const char *kDreamcast = "Sega - Dreamcast";
 constexpr const char *kXbox = "Microsoft - Xbox";
 constexpr const char *kXbox360 = "Microsoft - Xbox 360";
 // PS5-ECAM's sides, as its library.json and its covers folders name them.
@@ -740,18 +937,18 @@ bool porpoise_takes(const std::string &ext)
 // PS5-ECAM does not take it): Cemu, Azahar, melonDS and Eden's own formats.
 std::string ecam_system(const std::string &ext)
 {
-    for (const char *known : {"tmd", "wua", "wud", "wux", "rpx"})
+    for (const char *known : {"tmd", "wua", "wud", "wux", "rpx", "wuhb"})
     {
         if (ext == known)
             return kWiiU;
     }
     for (const char *known :
-         {"3ds", "cci", "cia", "cxi", "3dsx", "z3ds", "zcci", "zcxi", "z3dsx", "zcia"})
+         {"3ds", "cci", "cia", "cxi", "3dsx", "app", "elf", "axf", "z3ds", "zcci", "zcxi", "z3dsx", "zcia"})
     {
         if (ext == known)
             return k3ds;
     }
-    if (ext == "nds")
+    if (ext == "nds" || ext == "srl" || ext == "dsi")
         return kDs;
     for (const char *known : {"xci", "nsp", "nro"})
     {
@@ -767,11 +964,16 @@ bool ecam_takes(const std::string &system, const std::string &ext)
     return ecam_system(ext) == system || (system == kDs && ext == "zip");
 }
 
+bool psflycast_takes(const std::string &ext)
+{
+    return ext == "chd" || ext == "gdi" || ext == "cdi" || ext == "cue";
+}
+
 bool xps_takes(const std::string &ext)
 {
     // Single-file images supported by XPSemu's dashboard. Split images
     // and extracted game folders need their own grouping rules.
-    return ext == "iso" || ext == "chd" || ext == "cci" || ext == "cso";
+    return ext == "iso" || ext == "xiso" || ext == "chd" || ext == "cci" || ext == "cso";
 }
 
 std::string sega_system(std::string_view ext, bool mega)
@@ -978,6 +1180,112 @@ std::string drive_tail(const std::string &path)
 // The folders an emulator looks in by itself, as ORION sees them.
 std::vector<std::string> own_folders(const std::string &key, const std::string &root)
 {
+    if (key == "supermodel")
+    {
+        std::vector<std::string> folders = {"/data/supermodel/roms"};
+        for (int slot = 0; slot < 10; ++slot)
+        {
+            const std::string drive = slot < 8 ? "/mnt/usb" + std::to_string(slot)
+                                               : "/mnt/ext" + std::to_string(slot - 8);
+            folders.push_back(drive + "/supermodel/roms");
+        }
+        return folders;
+    }
+    if (key == "fceuxs5")
+    {
+        std::vector<std::string> folders = {"/data/fceuxs5/roms"};
+        for (int slot = 0; slot < 10; ++slot)
+        {
+            const std::string drive = slot < 8 ? "/mnt/usb" + std::to_string(slot)
+                                               : "/mnt/ext" + std::to_string(slot - 8);
+            folders.push_back(drive + "/fceuxs5/roms");
+        }
+        return folders;
+    }
+    if (key == "capymobile")
+        return {"/data/capy-mobile/games", "/data/homebrew/PPSA92280/games"};
+    if (key == "furry5zx")
+    {
+        std::vector<std::string> folders = {"/data/Furry5ZX/roms", "/data/Furry5ZX/downloads"};
+        for (int slot = 0; slot < 8; ++slot)
+            folders.push_back("/mnt/usb" + std::to_string(slot) + "/Furry5ZX");
+        return folders;
+    }
+    if (key == "ruffle")
+    {
+        std::vector<std::string> folders = {"/data/ruffle/games"};
+        for (int slot = 0; slot < 8; ++slot)
+        {
+            const std::string drive = "/mnt/usb" + std::to_string(slot);
+            folders.push_back(drive + "/ruffle/games");
+            folders.push_back(drive + "/ruffle");
+        }
+        const auto roots = folders;
+        for (const auto &folder : roots)
+            for (const auto &entry : save::list_directory(folder))
+                if (entry.directory && !entry.name.starts_with('.'))
+                    folders.push_back(folder + "/" + entry.name);
+        return folders;
+    }
+    if (key == "gbcx")
+    {
+        std::vector<std::string> folders = {"/data/PS5GBC/games", "/data/PS5GBC/roms", "/data/GB", "/data/GBC"};
+        for (int slot = 0; slot < 10; ++slot)
+        {
+            const std::string drive = slot < 8 ? "/mnt/usb" + std::to_string(slot)
+                                               : "/mnt/ext" + std::to_string(slot - 8);
+            for (const char *folder : {"/PS5GBC/games", "/PS5GBC/roms", "/homebrew/PS5GBC/games",
+                                       "/homebrew/PS5GBC/roms", "/GB", "/GBC"})
+                folders.push_back(drive + folder);
+        }
+        return folders;
+    }
+    if (key == "gbax")
+    {
+        std::vector<std::string> folders = {"/data/PS5GBA/games", "/data/PS5GBA/roms", "/data/GBA"};
+        for (int slot = 0; slot < 10; ++slot)
+        {
+            const std::string drive = slot < 8 ? "/mnt/usb" + std::to_string(slot)
+                                               : "/mnt/ext" + std::to_string(slot - 8);
+            for (const char *folder : {"/PS5GBA/games", "/PS5GBA/roms", "/homebrew/PS5GBA/games",
+                                       "/homebrew/PS5GBA/roms", "/GBA"})
+                folders.push_back(drive + folder);
+        }
+        return folders;
+    }
+    if (key == "ymirstation")
+    {
+        std::vector<std::string> folders = {"/data/YmirStation/games", "/data/YmirPS5/games"};
+        for (int slot = 0; slot < 10; ++slot)
+        {
+            const std::string drive = slot < 8 ? "/mnt/usb" + std::to_string(slot)
+                                               : "/mnt/ext" + std::to_string(slot - 8);
+            for (const char *folder : {"/YmirStation", "/YmirPS5", "/saturn"})
+            {
+                folders.push_back(drive + folder);
+                folders.push_back(drive + folder + "/games");
+            }
+        }
+        return folders;
+    }
+    if (key == "snes9x" || key == "beetlepce" || key == "fbneo" || key == "psgopher" || key == "stella" || key == "arcadeps5")
+    {
+        const std::string folder = key == "snes9x" ? "/snes9x/roms"
+                                   : key == "beetlepce" ? "/pce/roms"
+                                   : key == "fbneo" ? "/fbneo/roms" : key == "stella" ? "/stella/roms" : key == "arcadeps5" ? "/arcade/roms" : "/psgopher/roms";
+        std::vector<std::string> folders = {"/data" + folder};
+        if (key == "stella")
+            folders.push_back("/data/stella/roms/Atari2600");
+        for (int slot = 0; slot < 10; ++slot)
+        {
+            const std::string drive = slot < 8 ? "/mnt/usb" + std::to_string(slot)
+                                               : "/mnt/ext" + std::to_string(slot - 8);
+            folders.push_back(drive + folder);
+            if (key == "stella")
+                folders.push_back(drive + folder + "/Atari2600");
+        }
+        return folders;
+    }
     if (key == "ps5sx3" && !root.empty())
         return {root + "/rpcs3/games"};
     if (key == "psp5" || key == "genesisplusgx" || key == "megastation")
@@ -1034,8 +1342,46 @@ std::vector<std::string> own_folders(const std::string &key, const std::string &
         return folders;
     }
     if (key == "porpoise")
-        return {root + "/porpoise/games", "/data/porpoise/games", "/data/games", "/data/roms",
-                "/data/iso"};
+    {
+        std::vector<std::string> folders = {root + "/porpoise/games", "/data/porpoise/games",
+                                            "/data/games", "/data/roms", "/data/iso"};
+        if (root == "/app0/porpoise-runtime")
+        {
+            for (const char *path : {"/data/GameCube", "/data/gamecube", "/data/Wii", "/data/wii",
+                                     "/data/ROMs", "/data/ISO", "/mnt/ext0", "/mnt/ext1"})
+                folders.emplace_back(path);
+            for (int slot = 0; slot < 8; ++slot)
+                folders.push_back("/mnt/usb" + std::to_string(slot));
+            folders.push_back(root + "/content");
+        }
+        return folders;
+    }
+    if (key == "psflycast")
+    {
+        std::vector<std::string> folders = {"/data/psflycast/games", root + "/games",
+                                            "/data/homebrew/PPSA99247/games"};
+        for (const auto &data : {root, std::string("/data/psflycast"),
+                                 std::string("/data/homebrew/PPSA99247")})
+        {
+            std::string config;
+            if (!save::read_file(data + "/folders.cfg", &config, kMaxInfo))
+                continue;
+            for (const auto &line : split(config, '\n', false))
+            {
+                const auto eq = line.find('=');
+                if (eq == std::string::npos || trim(line.substr(0, eq)) != "game")
+                    continue;
+                const auto folder = trim(line.substr(eq + 1));
+                if (!folder.empty() && folder.front() == '/')
+                    folders.push_back(folder);
+            }
+        }
+        for (const char *drive : {"/mnt/ext0", "/mnt/ext1", "/mnt/usb0", "/mnt/usb1",
+                                  "/mnt/usb2", "/mnt/usb3", "/mnt/usb4", "/mnt/usb5",
+                                  "/mnt/usb6", "/mnt/usb7"})
+            folders.push_back(std::string(drive) + "/PSFlyCast/games");
+        return folders;
+    }
     if (key == "xpsemu")
     {
         std::vector<std::string> folders = {"/data/xpsemu/games", "/data/xemu/games"};
@@ -1050,9 +1396,28 @@ std::vector<std::string> own_folders(const std::string &key, const std::string &
     if (key == "ps5x360")
     {
         // Its own default locations: a folder per game, or disc images.
-        std::vector<std::string> folders = {root + "/assets/roms", "/data/xbox360"};
-        for (const char *drive :
-             {"/mnt/usb0", "/mnt/usb1", "/mnt/usb2", "/mnt/usb3", "/mnt/ext0", "/mnt/ext1"})
+        const std::string default_assets =
+            root == "/app0" ? root + "/assets/ps5x360" : root + "/assets";
+        std::vector<std::string> folders =
+            {default_assets + "/roms", root + "/assets/roms", "/data/xbox360"};
+        std::string configured;
+        if (save::read_file("/download0/xbox360ps5/game_paths.txt", &configured, 64u << 10) ||
+            save::read_file(default_assets + "/game_paths.txt", &configured, 64u << 10))
+        {
+            for (const auto &line : split(configured, '\n', false))
+            {
+                auto path = trim(line);
+                while (path.size() > 1 && path.back() == '/')
+                    path.pop_back();
+                if (path.size() > 1 && path.size() <= 1024 && path.front() == '/' &&
+                    path.find_first_of("\\\r\n") == std::string::npos &&
+                    path.find('\0') == std::string::npos)
+                    folders.push_back(std::move(path));
+            }
+        }
+        for (const char *drive : {"/mnt/usb0", "/mnt/usb1", "/mnt/usb2", "/mnt/usb3",
+                                  "/mnt/usb4", "/mnt/usb5", "/mnt/usb6", "/mnt/usb7",
+                                  "/mnt/ext0", "/mnt/ext1"})
             folders.push_back(std::string(drive) + "/xbox360");
         return folders;
     }
@@ -1070,7 +1435,7 @@ std::vector<std::string> own_folders(const std::string &key, const std::string &
 // The file as the emulator sees it: its own folder is /app0 to it.
 std::string seen_by(const EmulatorApp &app, const std::string &path)
 {
-    if (!app.root.empty() && path.size() > app.root.size() &&
+    if (!app.root.empty() && !app.root.starts_with("/app0/") && path.size() > app.root.size() &&
         path.compare(0, app.root.size(), app.root) == 0 && path[app.root.size()] == '/')
         return "/app0" + path.substr(app.root.size());
     return path;
@@ -1095,6 +1460,47 @@ int place_games(Emulator &emulator, std::vector<Title> &found, std::vector<Title
     return added;
 }
 
+// Vita3K's installed applications live in ux0/app/<title-id>.
+std::string ps1_disc_id(const std::string &path);
+
+int add_vita_games(Emulator &emulator, const std::string &root, std::vector<Title> *roms)
+{
+    std::unordered_set<std::string> listed;
+    for (const Title &rom : *roms)
+        listed.insert(rom.id);
+
+    FolderIndex files;
+    std::vector<Title> found;
+    for (const auto &entry : save::list_directory(root))
+    {
+        if (!entry.directory || !is_title_id(entry.name))
+            continue;
+        const std::string folder = root + "/" + entry.name;
+        const std::string executable = folder + "/eboot.bin";
+        std::string sfo;
+        Title title;
+        if (!files.has(executable) ||
+            !save::read_file(folder + "/sce_sys/param.sfo", &sfo, 64u << 10) ||
+            !read_param_sfo(sfo, &title) || title.id != entry.name)
+            continue;
+        title.serial = title.id;
+        title.id = rom_id(executable);
+        if (!listed.insert(title.id).second)
+            continue;
+        title.system = kVita;
+        title.path = executable;
+        title.rom = executable;
+        title.content_folder = folder;
+        title.category = Category::game;
+        title.platform = Platform::unknown;
+        title.source = Source::image;
+        if (files.has(folder + "/sce_sys/icon0.png"))
+            title.icon = folder + "/sce_sys/icon0.png";
+        found.push_back(std::move(title));
+    }
+    return place_games(emulator, found, roms);
+}
+
 // One folder's games for PS5-ECAM (system: the side whose folder it is, or
 // empty to tell from each file). A Wii U game kept as its NUS files is a
 // folder holding title.tmd, which is what PS5-ECAM starts.
@@ -1111,7 +1517,11 @@ int add_ecam_folder(Emulator &emulator, std::size_t app_index, const std::string
     const auto add = [&](const std::string &path, const std::string &name, const std::string &ext)
     {
         const std::string own = !system.empty() ? system : ecam_system(ext);
-        if (own.empty() || !ecam_takes(own, ext))
+        const bool bundled = app.root == "/app0/playtendoh";
+        const bool archive = bundled && !system.empty() &&
+                             (ext == "zip" || ext == "7z" || ext == "rar");
+        if (own.empty() || (bundled && own == kSwitch) ||
+            (!archive && ext != "wiiu-folder" && !ecam_takes(own, ext)))
             return;
         Title rom;
         rom.rom = path;
@@ -1129,6 +1539,13 @@ int add_ecam_folder(Emulator &emulator, std::size_t app_index, const std::string
     };
     const std::size_t slash = dir.rfind('/');
     const std::string folder_name = slash == std::string::npos ? dir : dir.substr(slash + 1);
+    if (app.root == "/app0/playtendoh" && system == kWiiU &&
+        is_folder(dir + "/code") && is_folder(dir + "/content"))
+    {
+        struct stat meta = {};
+        if (::stat((dir + "/meta/meta.xml").c_str(), &meta) == 0 && S_ISREG(meta.st_mode))
+            add(dir, folder_name + ".", "wiiu-folder");
+    }
     for (const save::DirectoryEntry &entry : save::list_directory(dir))
     {
         if (entry.name.front() == '.')
@@ -1163,9 +1580,11 @@ int add_file_folder(Emulator &emulator, std::size_t app_index, const std::string
     const bool new_swan = app.key == "swanstationps5";
     const bool swan = new_swan || app.key == "psswanstation";
     const bool xbox = app.key == "xpsemu";
+    const bool dreamcast = app.key == "psflycast";
     const bool eglantine = app.key == "eglantineps5";
     const std::string own = swan                              ? kPs1
                             : xbox                            ? kXbox
+                            : dreamcast                       ? kDreamcast
                             : eglantine && system == kSwitch2 ? kSwitch2
                                                               : kSwitch;
     if (!system.empty() && system != own)
@@ -1174,8 +1593,8 @@ int add_file_folder(Emulator &emulator, std::size_t app_index, const std::string
     for (const Title &rom : *roms)
         listed.insert(rom.id);
     const std::unordered_map<std::string, std::string> covers =
-        swan || xbox ? std::unordered_map<std::string, std::string>()
-                     : eden_covers(eglantine ? kEglantineData : kEdenData);
+        swan || xbox || dreamcast ? std::unordered_map<std::string, std::string>()
+                                  : eden_covers(eglantine ? kEglantineData : kEdenData);
     FolderIndex pictures;
     std::vector<Title> found;
     const auto entries = save::list_directory(dir);
@@ -1207,12 +1626,18 @@ int add_file_folder(Emulator &emulator, std::size_t app_index, const std::string
         const bool numbered_part =
             part != std::string::npos && part + 1 < stem.size() &&
             stem.find_first_not_of("0123456789", part + 1) == std::string::npos;
+        const auto switch_title = eglantine && !entry.directory
+            ? eglantine_title_id(dir + "/" + entry.name) : std::string{};
+        const bool switch2 = eglantine && (system == kSwitch2 ||
+                                           (system.empty() && switch_title.starts_with("0400")));
         if (entry.directory || entry.name.front() == '.' ||
             !(swan ? (swan_takes(ext) || (new_swan && ext == "m3u")) && !later_disc(entry.name) &&
                          playlist_discs.count(entry.name) == 0
-              : xbox ? !numbered_part && xps_takes(ext) &&
+              : dreamcast ? psflycast_takes(ext)
+              : xbox      ? !numbered_part && xps_takes(ext) &&
                            entry.name.find_first_of("\r\n") == std::string::npos
-              : eglantine ? (ext == "xci" || ext == "nsp" || (ext == "nup" && !system.empty())) &&
+              : eglantine ? (ext == "xci" || ext == "nsp" ||
+                             (ext == "nup" && (!system.empty() || !switch_title.empty()))) &&
                                 !switch_add_on(entry.name)
                           : eden_takes(ext) && !switch_add_on(entry.name)))
             continue;
@@ -1222,7 +1647,7 @@ int add_file_folder(Emulator &emulator, std::size_t app_index, const std::string
         rom.id = rom_id(rom.rom);
         if (!listed.insert(rom.id).second)
             continue;
-        rom.system = own;
+        rom.system = switch2 ? kSwitch2 : own;
         rom.name = rom_display_name(entry.name);
         if (swan)
         {
@@ -1307,15 +1732,62 @@ int add_x360_folder(Emulator &emulator, std::size_t app_index, const std::string
     FolderIndex files;
     std::vector<Title> found;
     // name: what the game is called by ("." keeps all of a folder's name).
+    const auto image_key = [](const std::string &path)
+    {
+        struct stat media = {};
+        if (::stat(path.c_str(), &media) != 0 || media.st_ino == 0)
+            return std::string();
+        return std::to_string(media.st_dev) + ":" + std::to_string(media.st_ino);
+    };
+    // A disc copied to two volumes won't have the same inode. Check its title
+    // ID and sample the image, so other discs and revisions can stay listed.
+    const auto disc_key = [](const std::string &path, const std::string &serial)
+    {
+        struct stat info = {};
+        if (serial.empty() || extension_of(path) != "iso" ||
+            ::stat(path.c_str(), &info) != 0 || info.st_size < 4096)
+            return std::string{};
+        std::unique_ptr<std::FILE, decltype(&std::fclose)> file(
+            std::fopen(path.c_str(), "rb"), &std::fclose);
+        if (!file)
+            return std::string{};
+        constexpr long long sample = 4096;
+        std::uint64_t hash = 1469598103934665603ull;
+        const long long size = info.st_size;
+        for (const auto offset : {0ll, size / 4, size / 2, size - size / 4 - sample, size - sample})
+        {
+            std::string bytes;
+            if (!read_at(file.get(), std::max(0ll, offset), sample, &bytes))
+                return std::string{};
+            for (const unsigned char byte : bytes)
+                hash = (hash ^ byte) * 1099511628211ull;
+        }
+        return serial + ":" + std::to_string(size) + ":" + std::to_string(hash);
+    };
+    std::unordered_set<std::string> images, discs;
+    for (const auto &entry : *roms)
+        if (entry.system == kXbox360)
+        {
+            images.insert(image_key(entry.path));
+            discs.insert(disc_key(entry.path, entry.serial));
+        }
     const auto add = [&](const std::string &path, const std::string &name,
                          const std::vector<std::string> &covers)
     {
         Title rom;
         rom.rom = seen_by(app, path);
         rom.id = rom_id(rom.rom);
+        const auto file = image_key(path);
+        if (!file.empty() && !images.insert(file).second)
+            return;
         if (!listed.insert(rom.id).second)
             return;
         rom.system = kXbox360;
+        if (extension_of(path) == "iso")
+            rom.serial = xbox360_title_id(path);
+        const auto disc = disc_key(path, rom.serial);
+        if (!disc.empty() && !discs.insert(disc).second)
+            return;
         rom.name = rom_display_name(name);
         for (const std::string &cover : covers)
         {
@@ -1329,6 +1801,71 @@ int add_x360_folder(Emulator &emulator, std::size_t app_index, const std::string
         rom.path = path;
         found.push_back(std::move(rom));
     };
+    if (app.key == "ps5x360")
+    {
+        const auto scan = [&](const auto &visit, const std::string &folder, int depth,
+                              const std::vector<std::string> &parent_covers) -> void
+        {
+            const auto entries = save::list_directory(folder);
+            const std::string name = folder.substr(folder.rfind('/') + 1);
+            std::vector<std::string> box = {folder + "/cover.png", folder + "/cover.jpg"};
+            box.insert(box.end(), parent_covers.begin(), parent_covers.end());
+            const save::DirectoryEntry *executable = nullptr;
+            int count = 0;
+            for (const auto &entry : entries)
+            {
+                if (entry.directory || extension_of(entry.name) != "xex")
+                    continue;
+                executable = &entry;
+                if (lower(entry.name) == "default.xex")
+                {
+                    count = 1;
+                    break;
+                }
+                ++count;
+            }
+            if (count == 1)
+            {
+                add(folder + "/" + executable->name, name + ".", box);
+                if (depth != 0)
+                    return;
+            }
+            for (const auto &entry : entries)
+            {
+                if (entry.name.front() == '.')
+                    continue;
+                const auto path = folder + "/" + entry.name;
+                const auto ext = extension_of(entry.name);
+                if (entry.directory)
+                {
+                    struct stat info = {};
+                    if (depth < 6 && ext != "data" &&
+                        ::lstat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode))
+                        visit(visit, path, depth + 1, box);
+                }
+                else if (ext == "iso")
+                {
+                    const auto stem = entry.name.substr(0, entry.name.rfind('.'));
+                    const auto generic = lower(stem);
+                    add(path, generic == "game" || generic == "default" ? name + "." : entry.name,
+                        {folder + "/" + stem + ".png", folder + "/" + stem + ".jpg", box[0], box[1]});
+                }
+                else if (ext.empty() || ext == "xbla" || ext == "god")
+                {
+                    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(
+                        std::fopen(path.c_str(), "rb"), &std::fclose);
+                    std::string bytes, id, title;
+                    if (file && read_at(file.get(), 0, kStfsHead, &bytes) &&
+                        stfs_package(bytes, &id, &title))
+                        add(path, (title.empty() ? entry.name : title) + ".", box);
+                }
+            }
+        };
+        scan(scan, dir, 0, {});
+        const int added = place_games(emulator, found, roms);
+        emulator.apps[app_index].games += added;
+        return added;
+    }
     // A digital game's package in `folder`, its title ID folder, or a
     // folder named for the game around that: <folder>[/<title ID>]/<type>/<file>.
     const auto package = [&](const std::string &folder, std::string *name) -> std::string
@@ -1456,7 +1993,7 @@ int add_app_folder(Emulator &emulator, std::size_t app_index, const std::string 
 {
     const std::string &key = emulator.apps[app_index].key;
     if (key == "psswanstation" || key == "swanstationps5" || key == "eden" ||
-        key == "eglantineps5" || key == "xpsemu")
+        key == "eglantineps5" || key == "xpsemu" || key == "psflycast")
         return add_file_folder(emulator, app_index, dir, system, roms);
     if (key == "psp5" || key == "genesisplusgx" || key == "megastation")
         return add_psp_sega_folder(emulator, app_index, dir, system, roms);
@@ -1465,15 +2002,22 @@ int add_app_folder(Emulator &emulator, std::size_t app_index, const std::string 
     if (key == "ps5x360" || key == "trinity360")
         return add_x360_folder(emulator, app_index, dir, system, roms);
     const EmulatorApp &app = emulator.apps[app_index];
-    if (app.key == "ecam")
-        return add_ecam_folder(emulator, app_index, dir, system, roms);
-    const bool porpoise = app.key == "porpoise";
+    if (key == "ecam" || key == "ecam2")
+        return add_ecam_folder(emulator, app_index, dir, key == "ecam2" ? k3ds : system, roms);
+    const bool porpoise = key == "porpoise" || key == "porpoise2";
     std::vector<Title> found;
     for (const save::DirectoryEntry &entry : save::list_directory(dir))
     {
         const std::string ext = extension_of(entry.name);
+        const auto fbneo = key == "fbneo" ? fbneo_system(ext, entry.name, &app) : std::string_view{};
+        const auto arcade = key == "arcadeps5" ? arcade_title(ext, entry.name, &app) : std::string{};
         if (entry.directory || entry.name.front() == '.' ||
-            !(porpoise ? porpoise_takes(ext) : ps2_takes(ext)))
+            !(porpoise ? porpoise_takes(ext) : key == "snes9x" ? snes9x_takes(ext)
+              : key == "beetlepce" ? beetlepce_takes(ext)
+              : key == "fbneo" ? !fbneo.empty()
+              : key == "psgopher" ? psgopher_takes(ext) : key == "ymirstation" ? ymir_takes(ext) : key == "stella" ? stella_takes(ext)
+              : key == "arcadeps5" ? !arcade.empty() : key == "gbax" ? gbax_takes(ext) : key == "gbcx" ? gbcx_takes(ext) : key == "ruffle" ? ext == "swf"
+              : key == "capymobile" ? ext == "jar" : key == "furry5zx" ? furry_takes(ext) : key == "supermodel" ? supermodel_takes(ext) : key == "fceuxs5" ? fceuxs5_takes(ext) : ps2_takes(ext)))
             continue;
         const std::string path = dir + "/" + entry.name;
         Title rom;
@@ -1487,14 +2031,33 @@ int add_app_folder(Emulator &emulator, std::size_t app_index, const std::string 
         const bool wad = porpoise && ext == "wad";
         if (wad)
             disc.system = kWii;
-        const bool nintendo = wad || read_nintendo_disc(read_head(path), &disc);
+        const bool nintendo =
+            wad || ((porpoise || key == "ps5sx2") && read_nintendo_disc(read_head(path), &disc));
         // A shared folder (/data/roms, /data/iso) holds both kinds of .iso.
-        if (porpoise != nintendo)
+        if ((porpoise && (!nintendo || (key == "porpoise2" && disc.system != kGameCube))) ||
+            (key == "ps5sx2" && nintendo))
             continue;
-        rom.system = !system.empty() ? system : porpoise ? disc.system : std::string(kPs2);
+        if (porpoise)
+            rom.system = disc.system;
+        else if (!fbneo.empty())
+            rom.system = fbneo;
+        else if (key == "gbcx" && ext != "zip")
+            rom.system = ext == "gb" ? kGb : kGbc;
+        else if (!system.empty())
+            rom.system = system;
+        else if (key == "gbcx")
+            rom.system = system_of_folder(dir.substr(dir.rfind('/') + 1), emulator) == kGb
+                ? kGb : kGbc;
+        else
+            rom.system = key == "snes9x" ? kSnes : key == "beetlepce" ? kPce : key == "psgopher" ? kN64
+                         : key == "ymirstation" ? kSaturn : key == "stella" ? kAtari2600
+                         : key == "arcadeps5" ? kMame : key == "gbax" ? kGba : key == "ruffle" ? kFlash
+                         : key == "capymobile" ? kJava : key == "furry5zx" ? kSpectrum : key == "supermodel" ? k_supermodel : key == "fceuxs5" ? k_fceuxs5 : kPs2;
         if (porpoise)
             rom.serial = disc.id;
-        rom.name = !disc.title.empty() ? disc.title : rom_display_name(entry.name);
+
+        rom.name = !arcade.empty() ? std::string(arcade)
+                   : !disc.title.empty() ? disc.title : rom_display_name(entry.name);
         // Porpoise keeps the covers it downloads by the disc's ID.
         if (porpoise && !disc.id.empty())
         {
@@ -1522,13 +2085,15 @@ int add_app_folder(Emulator &emulator, std::size_t app_index, const std::string 
 // A folder and the folders in it, one level down: a subfolder named for
 // another system (roms/gba) is not this emulator's.
 int add_app_tree(Emulator &emulator, std::size_t app_index, const std::string &path,
-                 const std::string &system, std::vector<Title> *roms)
+                 const std::string &system, std::vector<Title> *roms, int depth = 0)
 {
     int added = add_app_folder(emulator, app_index, path, system, roms);
+    if (emulator.apps[app_index].key == "ps5x360")
+        return added;
     const std::vector<std::string> plays = known_systems(emulator, emulator.apps[app_index].key);
-    for (const save::DirectoryEntry &entry : save::list_directory(path))
+    for (const save::DirectoryEntry &entry : save::list_directory(path, nullptr, false))
     {
-        if (!entry.directory || entry.name.front() == '.' ||
+        if (!entry.directory || entry.name.empty() || entry.name.front() == '.' ||
             ((emulator.apps[app_index].key == "swanstationps5" ||
               emulator.apps[app_index].key == "megastation") &&
              entry.name == "games") ||
@@ -1545,7 +2110,11 @@ int add_app_tree(Emulator &emulator, std::size_t app_index, const std::string &p
             if (inner.empty())
                 inner = named;
         }
-        added += add_app_folder(emulator, app_index, path + "/" + entry.name, inner, roms);
+        const auto child = path + "/" + entry.name;
+        if (depth < 3 && retro_runtime(&emulator.apps[app_index]))
+            added += add_app_tree(emulator, app_index, child, inner, roms, depth + 1);
+        else
+            added += add_app_folder(emulator, app_index, child, inner, roms);
     }
     return added;
 }
@@ -1568,11 +2137,11 @@ void add_eden_games(Emulator &emulator, std::size_t index, const std::string &da
         std::string files = root["game_files"].string_or("");
         while (files.size() > 1 && files.back() == '/')
             files.pop_back();
-        // Its data folder as the game folder holds everything it keeps (its
-        // add-ons, its system files): only roms in it are games, and those
-        // are listed already.
         if (!files.empty() && files != data && files != folders.front())
-            folders.insert(folders.begin(), files);
+        {
+            const std::string games = files + "/roms";
+            folders.insert(folders.begin(), eglantine && is_folder(games) ? games : files);
+        }
     }
     for (const std::string &folder : folders)
     {
@@ -1604,7 +2173,9 @@ void add_ecam_games(Emulator &emulator, std::size_t index, const std::string &da
     };
     for (const auto &[folder, system] : folders)
     {
-        if (folder.empty() || !is_folder(folder))
+        const auto &systems = emulator.apps[index].systems;
+        if (std::find(systems.begin(), systems.end(), system) == systems.end() ||
+            folder.empty() || !is_folder(folder))
             continue;
         std::vector<std::string> &own = emulator.apps[index].folders;
         if (std::find(own.begin(), own.end(), folder) == own.end())
@@ -1622,7 +2193,13 @@ std::span<const KnownEmulator> known_emulators()
 
 bool supports_emulator_scan(std::string_view key)
 {
-    return starts_games(key) || key == "psp5" || key == "ps5sx3" || key == "trinity360";
+    // Folder discovery is independent of the emulator's launch interface.
+    return starts_games(key) || key == "psp5" || key == "ps5sx3" || key == "trinity360" ||
+           key == "porpoise2" || key == "ecam2" || key == "vita3k" || key == "supermodel" ||
+           key == "fceuxs5" || key == "capymobile" || key == "furry5zx" || key == "ruffle" ||
+           key == "arcadeps5" || key == "gbcx" || key == "gbax" || key == "stella" ||
+           key == "ymirstation" || key == "psgopher" || key == "fbneo" || key == "beetlepce" ||
+           key == "snes9x";
 }
 
 namespace
@@ -1701,14 +2278,181 @@ bool read_iso_root(const IsoReader &read, std::string *root)
            read_iso_entry(read, std::string_view(volume).substr(156, 34), root);
 }
 
-std::string psp_iso_sfo(const IsoReader &read)
+std::string ps1_disc_id(const std::string &path)
+{
+    const auto ext = extension_of(path);
+    if (ext == "m3u")
+    {
+        std::string playlist;
+        if (!save::read_file(path, &playlist, 64u << 10))
+            return {};
+        if (playlist.starts_with("\xef\xbb\xbf"))
+            playlist.erase(0, 3);
+        for (const auto &entry : split(playlist, '\n', false))
+        {
+            const auto disc = trim(entry);
+            if (disc.empty() || disc.front() == '#')
+                continue;
+            const auto format = extension_of(disc);
+            if ((format != "cue" && format != "iso" && format != "img" && format != "bin") ||
+                disc.front() == '/' || disc.find(':') != std::string::npos ||
+                disc.find('\\') != std::string::npos)
+                return {};
+            const auto parts = split(disc, '/', false);
+            if (std::find(parts.begin(), parts.end(), "..") != parts.end())
+                return {};
+            // The playlist identifies the game by its first disc, as the emulator does.
+            return ps1_disc_id(path.substr(0, path.rfind('/') + 1) + disc);
+        }
+        return {};
+    }
+    std::string image = path;
+    long long track_start = 0;
+    if (ext == "cue")
+    {
+        std::string cue;
+        if (!save::read_file(path, &cue, 64u << 10))
+            return {};
+        std::string track_file;
+        bool data_track = false;
+        for (const auto &item : split(cue, '\n', false))
+        {
+            const std::string line = trim(item);
+            const std::string folded = lower(line);
+            if (folded.starts_with("file "))
+            {
+                const auto first = line.find('"');
+                const auto last = line.rfind('"');
+                track_file = first < last ? line.substr(first + 1, last - first - 1) : "";
+            }
+            else if (folded.starts_with("track "))
+                data_track = folded.find("mode1/") != std::string::npos ||
+                             folded.find("mode2/") != std::string::npos;
+            else if (data_track && folded.starts_with("index 01 "))
+            {
+                int minute = 0, second = 0, frame = 0;
+                if (track_file.empty() || track_file.front() == '/' ||
+                    track_file.find("..") != std::string::npos ||
+                    track_file.find('\\') != std::string::npos ||
+                    std::sscanf(line.c_str() + 9, "%2d:%2d:%2d", &minute, &second, &frame) != 3 ||
+                    minute < 0 || second < 0 || second >= 60 || frame < 0 || frame >= 75)
+                    return {};
+                image = path.substr(0, path.rfind('/') + 1) + track_file;
+                track_start = (minute * 60 + second) * 75 + frame;
+                break;
+            }
+        }
+        if (image == path)
+            return {};
+    }
+    else if (ext != "iso" && ext != "img" && ext != "bin")
+        return {};
+
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(std::fopen(image.c_str(), "rb"),
+                                                            &std::fclose);
+    if (!file)
+        return {};
+    for (const auto &[stride, payload] : {std::pair{2048, 0}, std::pair{2352, 16},
+                                          std::pair{2352, 24}, std::pair{2448, 24}})
+    {
+        const IsoReader read = [&](long long offset, std::size_t bytes, std::string *out)
+        {
+            out->clear();
+            while (bytes != 0)
+            {
+                const auto sector = offset / kIsoSector;
+                const auto within = offset % kIsoSector;
+                const auto take = std::min(bytes, static_cast<std::size_t>(kIsoSector - within));
+                std::string chunk;
+                if (!read_at(file.get(), (track_start + sector) * stride + payload + within,
+                             take, &chunk))
+                    return false;
+                out->append(chunk);
+                offset += take;
+                bytes -= take;
+            }
+            return true;
+        };
+        std::string root, config;
+        if (!read_iso_root(read, &root) ||
+            !read_iso_entry(read, find_iso_entry(root, "SYSTEM.CNF", false), &config))
+            continue;
+        for (const auto &line : split(config, '\n', false))
+        {
+            const auto equals = line.find('=');
+            if (equals == std::string::npos || lower(trim(line.substr(0, equals))) != "boot")
+                continue;
+            const auto boot = trim(line.substr(equals + 1));
+            const auto colon = boot.find(':');
+            if (colon == std::string::npos || lower(boot.substr(0, colon)) != "cdrom")
+                continue;
+            const auto start = boot.find_first_not_of("/\\", colon + 1);
+            if (start == std::string::npos)
+                continue;
+            auto executable = boot.substr(start, boot.find(';', start) - start);
+            if (executable.size() != 11 || executable[4] != '_' || executable[8] != '.')
+                continue;
+            auto serial = executable.substr(0, 4) + executable.substr(5, 3) + executable.substr(9);
+            for (char &letter : serial)
+                letter = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
+            if (is_title_id(serial))
+                return serial;
+        }
+    }
+    return {};
+}
+
+std::string psp_sfo_disc_id(std::string_view sfo)
+{
+    if (sfo.size() < 20 || sfo.substr(0, 4) != std::string_view("\0PSF", 4))
+        return {};
+    const auto keys = little32(sfo, 8);
+    const auto data = little32(sfo, 12);
+    const auto count = little32(sfo, 16);
+    if (count > 256 || 20u + count * 16u > sfo.size() || keys > sfo.size() || data > sfo.size())
+        return {};
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        const auto at = 20u + i * 16u;
+        const auto key = static_cast<std::size_t>(keys) + (little32(sfo, at) & 0xffffu);
+        const auto field = sfo.substr(std::min(key, sfo.size()));
+        if (field.substr(0, field.find('\0')) != "DISC_ID" || (little32(sfo, at) >> 16) != 0x0204)
+            continue;
+        const auto length = little32(sfo, at + 4);
+        const std::size_t offset = static_cast<std::size_t>(data) + little32(sfo, at + 12);
+        if (offset > sfo.size() || length > sfo.size() - offset)
+            return {};
+        const auto value = sfo.substr(offset, length);
+        std::string id(value.substr(0, value.find('\0')));
+        if (id.size() == 10 && id[4] == '-')
+            id.erase(4, 1);
+        if (valid_psp_disc_id(id))
+            return id;
+    }
+    return {};
+}
+
+std::string psp_iso_disc_id(const IsoReader &read)
 {
     std::string root, game, sfo;
-    if (!read_iso_root(read, &root) ||
-        !read_iso_entry(read, find_iso_entry(root, "PSP_GAME", true), &game) ||
-        !read_iso_entry(read, find_iso_entry(game, "PARAM.SFO", false), &sfo))
+    if (!read_iso_root(read, &root))
         return {};
-    return sfo;
+    if (read_iso_entry(read, find_iso_entry(root, "PSP_GAME", true), &game) &&
+        read_iso_entry(read, find_iso_entry(game, "PARAM.SFO", false), &sfo))
+    {
+        if (auto id = psp_sfo_disc_id(sfo); !id.empty())
+            return id;
+    }
+    // UMDs can also identify themselves in the root's UMD_DATA.BIN record.
+    if (!read_iso_entry(read, find_iso_entry(root, "UMD_DATA.BIN", false), &sfo))
+        return {};
+    const auto separator = sfo.find('|');
+    if (separator == std::string::npos || separator > 10)
+        return {};
+    auto id = sfo.substr(0, separator);
+    if (id.size() == 10 && id[4] == '-')
+        id.erase(4, 1);
+    return valid_psp_disc_id(id) ? id : std::string{};
 }
 
 IsoReader psp_cso_reader(std::FILE *in)
@@ -1801,16 +2545,10 @@ std::string psp_named_id(const std::string &path)
 
 } // namespace
 
-Ps2DiscIdentity ps2_iso_identity(const std::string &game)
+static Ps2DiscIdentity ps2_identity_from_iso_reader(const IsoReader &read)
 {
-    if (extension_of(game) != "iso")
-        return {};
-    std::unique_ptr<std::FILE, decltype(&std::fclose)> in(std::fopen(game.c_str(), "rb"),
-                                                          &std::fclose);
-    const IsoReader read = [&](long long offset, std::size_t count, std::string *out)
-    { return read_at(in.get(), offset, count, out); };
     std::string root, config;
-    if (!in || !read_iso_root(read, &root) ||
+    if (!read_iso_root(read, &root) ||
         !read_iso_entry(read, find_iso_entry(root, "SYSTEM.CNF", false), &config))
         return {};
     for (const auto &line : split(config, '\n', false))
@@ -1848,56 +2586,185 @@ Ps2DiscIdentity ps2_iso_identity(const std::string &game)
     return {};
 }
 
+Ps2DiscIdentity ps2_iso_identity(const std::string &game)
+{
+    const auto ext = extension_of(game);
+    if (ext != "iso" && ext != "bin" && ext != "img")
+        return {};
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> in(std::fopen(game.c_str(), "rb"),
+                                                          &std::fclose);
+    if (!in)
+        return {};
+    // In raw CD images the ISO payload starts after a sector header. Verify
+    // the primary volume descriptor before interpreting any directory entries.
+    int stride = 2048, payload = 0;
+    std::string descriptor;
+    const auto is_iso = [&](int sector_bytes, int header)
+    {
+        return read_at(in.get(), 16LL * sector_bytes + header, 7, &descriptor) &&
+               descriptor == std::string_view("\x01" "CD001" "\x01", 7);
+    };
+    if (!is_iso(stride, payload))
+    {
+        stride = 2352;
+        if (is_iso(stride, 16))
+            payload = 16;
+        else if (is_iso(stride, 24))
+            payload = 24;
+        else
+            return {};
+    }
+    const IsoReader read = [&](long long offset, std::size_t count, std::string *out)
+    {
+        if (stride == 2048)
+            return read_at(in.get(), offset, count, out);
+        out->clear();
+        out->reserve(count);
+        std::string piece;
+        while (count > 0)
+        {
+            const auto in_sector = offset % kIsoSector;
+            const auto take = std::min(count, static_cast<std::size_t>(kIsoSector - in_sector));
+            const auto physical = offset / kIsoSector * stride + payload + in_sector;
+            if (!read_at(in.get(), physical, take, &piece))
+                return false;
+            out->append(piece);
+            offset += static_cast<long long>(take);
+            count -= take;
+        }
+        return true;
+    };
+    return ps2_identity_from_iso_reader(read);
+}
+
+#ifdef HUI_PS2_CHD
+template <typename Inspect, typename Valid>
+static auto inspect_chd_iso(const std::string &game, Inspect inspect, Valid valid)
+    -> decltype(inspect(IsoReader{}))
+{
+    chd_header header = {};
+    if (chd_read_header(game.c_str(), &header) != CHDERR_NONE ||
+        header.version != 5 || header.hunkbytes == 0 || header.hunkbytes > (1u << 20) ||
+        header.totalhunks == 0 || header.totalhunks > 4'500'000 ||
+        header.logicalbytes > (10ull << 30) ||
+        (header.unitbytes != 2048 && header.unitbytes != 2352 && header.unitbytes != 2448) ||
+        header.hunkbytes % header.unitbytes != 0 ||
+        std::any_of(std::begin(header.parentsha1), std::end(header.parentsha1),
+                    [](auto byte) { return byte != 0; }))
+        return {};
+
+    chd_file *file = nullptr;
+    if (chd_open(game.c_str(), CHD_OPEN_READ, nullptr, &file) != CHDERR_NONE)
+        return {};
+    std::unique_ptr<chd_file, decltype(&chd_close)> image(file, chd_close);
+    std::vector<char> hunk(header.hunkbytes);
+    uint32_t cached = header.totalhunks;
+    unsigned payload = 0;
+    const IsoReader read = [&](long long offset, std::size_t count, std::string *out)
+    {
+        out->clear();
+        while (count > 0)
+        {
+            const auto within = static_cast<unsigned>(offset % kIsoSector);
+            const auto physical = static_cast<uint64_t>(offset / kIsoSector) * header.unitbytes +
+                                  payload + within;
+            const auto take = std::min(count, static_cast<std::size_t>(kIsoSector - within));
+            if (physical > header.logicalbytes || take > header.logicalbytes - physical)
+                return false;
+            const auto index = static_cast<uint32_t>(physical / header.hunkbytes);
+            if (index != cached)
+            {
+                if (chd_read(image.get(), index, hunk.data()) != CHDERR_NONE)
+                    return false;
+                cached = index;
+            }
+            out->append(hunk.data() + physical % header.hunkbytes, take);
+            offset += static_cast<long long>(take);
+            count -= take;
+        }
+        return true;
+    };
+    if (header.unitbytes == 2048)
+        return inspect(read);
+    for (const unsigned header_bytes : {16u, 24u, 0u})
+    {
+        payload = header_bytes;
+        auto identity = inspect(read);
+        if (valid(identity))
+            return identity;
+    }
+    return {};
+}
+#endif
+
+Ps2DiscIdentity ps2_disc_identity(const std::string &game)
+{
+#ifdef HUI_PS2_CHD
+    if (extension_of(game) == "chd")
+        return inspect_chd_iso(game, ps2_identity_from_iso_reader,
+                               [](const Ps2DiscIdentity &identity) { return !identity.crc.empty(); });
+#endif
+    return ps2_iso_identity(game);
+}
+
 std::string psp5_disc_id(const std::string &game)
 {
     const std::string extension = extension_of(game);
     if (!psp_takes(extension))
         return {};
-    std::FILE *in = std::fopen(game.c_str(), "rb");
-    if (in == nullptr)
-        return psp_named_id(game);
-    std::string header;
-    std::string sfo;
-    if (extension == "iso")
-        sfo = psp_iso_sfo([in](long long offset, std::size_t count, std::string *out)
-                          { return read_at(in, offset, count, out); });
-    else if (extension == "cso")
+    std::string id;
+    if (extension == "chd")
     {
-        if (const auto read = psp_cso_reader(in))
-            sfo = psp_iso_sfo(read);
+        struct stat info = {};
+        if (game.find_first_of("\r\n") == std::string::npos &&
+            ::stat(game.c_str(), &info) == 0 && S_ISREG(info.st_mode))
+        {
+            std::uint64_t key = 1469598103934665603ull;
+            for (const unsigned char byte : game)
+                key = (key ^ byte) * 1099511628211ull;
+            const std::string file = "/app0/psp5/cache/disc-" + std::to_string(key) + ".txt";
+            const std::string match = std::to_string(info.st_size) + "\n" +
+                                      std::to_string(info.st_mtime) + "\n" + game + "\n";
+            std::string cached;
+            if (save::read_file(file, &cached, 8u << 10) && cached.starts_with(match) &&
+                cached.size() == match.size() + 10 && cached.back() == '\n')
+            {
+                const auto id = cached.substr(match.size(), 9);
+                if (valid_psp_disc_id(id))
+                    return id;
+            }
+        }
+#ifdef HUI_PS2_CHD
+        id = inspect_chd_iso(game, psp_iso_disc_id,
+                             [](const std::string &result) { return !result.empty(); });
+#endif
     }
-    else if (read_at(in, 0, 40, &header) && header.substr(0, 4) == std::string_view("\0PBP", 4))
+    else
     {
-        const auto begin = little32(header, 8);
-        const auto end = little32(header, 12);
-        if (begin >= 40 && end > begin && end - begin <= 64u << 10)
-            read_at(in, begin, end - begin, &sfo);
-    }
-    std::fclose(in);
-    if (sfo.size() < 20 || sfo.substr(0, 4) != std::string_view("\0PSF", 4))
-        return psp_named_id(game);
-    const auto keys = little32(sfo, 8);
-    const auto data = little32(sfo, 12);
-    const auto count = little32(sfo, 16);
-    if (count > 256 || 20u + count * 16u > sfo.size() || keys > sfo.size() || data > sfo.size())
-        return psp_named_id(game);
-    for (std::uint32_t i = 0; i < count; ++i)
-    {
-        const auto at = 20u + i * 16u;
-        const auto key = static_cast<std::size_t>(keys) + (little32(sfo, at) & 0xffffu);
-        const auto field = std::string_view(sfo).substr(key < sfo.size() ? key : sfo.size());
-        if (field.substr(0, field.find('\0')) != "DISC_ID" || (little32(sfo, at) >> 16) != 0x0204)
-            continue;
-        const auto length = little32(sfo, at + 4);
-        const std::size_t offset = static_cast<std::size_t>(data) + little32(sfo, at + 12);
-        if (offset > sfo.size() || length > sfo.size() - offset)
+        std::FILE *in = std::fopen(game.c_str(), "rb");
+        if (in == nullptr)
             return psp_named_id(game);
-        const auto value = std::string_view(sfo).substr(offset, length);
-        const std::string id(value.substr(0, value.find('\0')));
-        if (valid_psp_disc_id(id))
-            return id;
+        std::string header;
+        if (extension == "iso")
+            id = psp_iso_disc_id([in](long long offset, std::size_t count, std::string *out)
+                                 { return read_at(in, offset, count, out); });
+        else if (extension == "cso")
+        {
+            if (const auto read = psp_cso_reader(in))
+                id = psp_iso_disc_id(read);
+        }
+        else if (read_at(in, 0, 40, &header) && header.substr(0, 4) == std::string_view("\0PBP", 4))
+        {
+            const auto begin = little32(header, 8);
+            const auto end = little32(header, 12);
+            std::string sfo;
+            if (begin >= 40 && end > begin && end - begin <= 64u << 10 &&
+                read_at(in, begin, end - begin, &sfo))
+                id = psp_sfo_disc_id(sfo);
+        }
+        std::fclose(in);
     }
-    return psp_named_id(game);
+    return id.empty() ? psp_named_id(game) : id;
 }
 
 std::string psp5_cheat_disc_id(const std::string &game, const std::string &app_root)
@@ -2238,9 +3105,115 @@ std::string xbox360_title_id(const std::string &path)
     return xex_title_id(head);
 }
 
+// Eglantine's NUP container stores its base program ID in a hashed table
+// of contents. Reading the table avoids opening or decoding the game itself.
+static std::string nup_base_title_id(const std::string &path, const struct stat &info)
+{
+    constexpr std::size_t super_size = 0x80, toc_header = 0x30, package_size = 0x40;
+    const auto u64 = [](std::string_view bytes, std::size_t offset)
+    {
+        return std::uint64_t(little32(bytes, offset)) |
+               (std::uint64_t(little32(bytes, offset + 4)) << 32);
+    };
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> in(std::fopen(path.c_str(), "rb"), &std::fclose);
+    std::string header, toc;
+    if (!in || !read_at(in.get(), 0, super_size, &header) ||
+        !header.starts_with("NUP\x01") || (little32(header, 4) & 0xffff) < super_size ||
+        little32(header, 76) != 0)
+        return {};
+    const auto offset = u64(header, 8);
+    const auto size = u64(header, 16);
+    const auto blob = u64(header, 56);
+    const auto file_size = u64(header, 64);
+    const auto count = little32(header, 72);
+    if (file_size != static_cast<std::uint64_t>(info.st_size) || offset < super_size ||
+        blob > file_size || blob % 16 || offset > blob || size > blob - offset ||
+        size > (16u << 20) || size < toc_header || count == 0 ||
+        count > (size - toc_header) / package_size ||
+        !read_at(in.get(), static_cast<long long>(offset), static_cast<std::size_t>(size), &toc) ||
+        !toc.starts_with("TOC\x01") || little32(toc, 4) != count)
+        return {};
+    const char digits[] = "0123456789abcdef";
+    std::string digest;
+    for (const unsigned char byte : std::string_view(header).substr(24, 32))
+    {
+        digest += digits[byte >> 4];
+        digest += digits[byte & 15];
+    }
+    if (sha256_hex(toc) != digest)
+        return {};
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        const auto entry = toc_header + package_size * i;
+        if (toc[entry + 0x18] != 0)
+            continue;
+        char id[17];
+        std::snprintf(id, sizeof(id), "%016llX",
+                      static_cast<unsigned long long>(u64(toc, entry)));
+        return id;
+    }
+    return {};
+}
+
+std::string eglantine_title_id(std::string_view path)
+{
+    const auto slash = path.rfind('/');
+    auto name = path.substr(slash == std::string_view::npos ? 0 : slash + 1);
+    const auto valid = [](std::string_view text)
+    {
+        return text.size() == 16 && (text.starts_with("0100") || text.starts_with("0400")) &&
+               text.find_first_not_of("0123456789abcdefABCDEF") == std::string_view::npos;
+    };
+    auto id = name.substr(0, name.rfind('.'));
+    if (!valid(id))
+    {
+        id = {};
+        for (std::size_t pos = 0; pos + 18 <= name.size(); ++pos)
+        {
+            if (name[pos] != '[' || name[pos + 17] != ']' || !valid(name.substr(pos + 1, 16)))
+                continue;
+            if (!id.empty())
+                return {};
+            id = name.substr(pos + 1, 16);
+        }
+    }
+    std::string recorded;
+    if (!valid(id) && path.find('/') != std::string_view::npos &&
+        path.find_first_of("\r\n") == std::string_view::npos)
+    {
+        const std::string file(path);
+        struct stat info = {};
+        if (::stat(file.c_str(), &info) == 0 && S_ISREG(info.st_mode))
+        {
+            std::uint64_t key = 1469598103934665603ull;
+            for (const unsigned char byte : path)
+                key = (key ^ byte) * 1099511628211ull;
+            const std::string prefix = std::to_string(info.st_size) + "\n" +
+                                       std::to_string(info.st_mtime) + "\n" + file + "\n";
+            const std::string cache = std::string(kEglantineData) + "/title-ids/" +
+                                      std::to_string(key) + ".txt";
+            if (save::read_file(cache, &recorded, 8u << 10) && recorded.starts_with(prefix) &&
+                recorded.size() == prefix.size() + 17 && recorded.back() == '\n')
+                id = std::string_view(recorded).substr(prefix.size(), 16);
+            else if (extension_of(file) == "nup")
+            {
+                recorded = nup_base_title_id(file, info);
+                id = recorded;
+            }
+        }
+    }
+    if (!valid(id))
+        return {};
+    std::string upper(id);
+    for (char &ch : upper)
+        ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    return upper;
+}
+
 std::string xbox_title_id(const std::string &path)
 {
-    if (extension_of(path) != "iso")
+    const auto ext = extension_of(path);
+    if (ext != "iso" && ext != "xiso")
         return {};
     const auto header = xbox_disc_boot_header(path, "default.xbe");
     if (header.size() < 0x11c || !header.starts_with("XBEH"))
@@ -2350,6 +3323,34 @@ std::string ps5sx2_launch_note(const std::string &game)
 
 std::vector<std::string> known_systems(const Emulator &emulator, std::string_view key)
 {
+    if (key == "snes9x")
+        return {kSnes};
+    if (key == "supermodel")
+        return {k_supermodel};
+    if (key == "fceuxs5")
+        return {k_fceuxs5};
+    if (key == "stella")
+        return {kAtari2600};
+    if (key == "arcadeps5")
+        return {kMame};
+    if (key == "gbax")
+        return {kGba};
+    if (key == "gbcx")
+        return {kGb, kGbc};
+    if (key == "ruffle")
+        return {kFlash};
+    if (key == "capymobile")
+        return {kJava};
+    if (key == "furry5zx")
+        return {kSpectrum};
+    if (key == "beetlepce")
+        return {kPce};
+    if (key == "fbneo")
+        return {kNeoGeo, kNeoPocket};
+    if (key == "psgopher")
+        return {kN64};
+    if (key == "ymirstation")
+        return {kSaturn};
     if (key == "porpoise")
         return {kGameCube, kWii};
     if (key == "ps5sx2")
@@ -2470,6 +3471,9 @@ int read_ecam_library(Emulator &emulator, std::string_view text, const std::stri
     std::vector<Title> found;
     for (const EcamSide &side : kEcamSides)
     {
+        if (app.root == "/app0/playtendoh" &&
+            std::find(app.systems.begin(), app.systems.end(), side.system) == app.systems.end())
+            continue;
         for (const json::Value &item : root[side.side].elements())
         {
             std::string path = item["path"].string_or("");
@@ -2665,7 +3669,7 @@ int read_retroarch_playlist(Emulator &emulator, std::string_view text, const std
 std::vector<Player> players_for(const Emulator &emulator, const Title &game)
 {
     std::vector<Player> players;
-    if (!game.is_rom())
+    if (!game.is_rom() || game.system == kVita)
         return players;
     const EmulatorApp *found_by = emulator.app_of(game);
     if (game.system == kSwitch || game.system == kSwitch2)
@@ -2736,42 +3740,226 @@ std::vector<Player> players_for(const Emulator &emulator, const Title &game)
     standalone("psswanstation", "PSwanStation", game.system == kPs1 && swan_takes(ext));
     standalone("swanstationps5", "SwanStationPS5",
                game.system == kPs1 && (swan_takes(ext) || ext == "m3u"));
-    standalone("ecam", "PS5-ECAM", ecam_takes(game.system, ext));
+    const auto *ecam = emulator.app("ecam");
+    standalone("ecam", ecam && ecam->root == "/app0/playtendoh" ? "Playtendoh" : "PS5-ECAM",
+               ecam_takes(game.system, ext) || (ecam == found_by && ecam != nullptr));
+    standalone("supermodel", "Supermodel PS5", game.system == k_supermodel && supermodel_takes(ext));
+    standalone("fceuxs5", "fceuxs5", game.system == k_fceuxs5 && fceuxs5_takes(ext));
+    standalone("capymobile", "Capy Mobile", game.system == kJava && ext == "jar");
+    standalone("furry5zx", "Furry5ZX", game.system == kSpectrum && furry_takes(ext));
+    standalone("ruffle", "Ruffle Flash PS5", game.system == kFlash && ext == "swf");
+    const auto indexed_archive = [&](std::string_view key)
+    {
+        return (ext == "zip" || ext == "7z") && found_by && found_by->key == key &&
+               retro_runtime(found_by);
+    };
+    standalone("arcadeps5", "Arcade PS5", game.system.starts_with(kMame) &&
+               (indexed_archive("arcadeps5") || !arcade_title(ext, game.path, emulator.app("arcadeps5")).empty()));
+    standalone("gbcx", "PS5GBCX", (game.system == kGb || game.system == kGbc) && gbcx_takes(ext));
+    standalone("gbax", "PS5GBAX", game.system == kGba && gbax_takes(ext));
+    standalone("stella", "Stella PS5", game.system == kAtari2600 && stella_takes(ext));
+    standalone("ymirstation", "YmirStation", game.system == kSaturn && ymir_takes(ext));
+    standalone("psgopher", "PSGopher", game.system == kN64 && psgopher_takes(ext));
+    standalone("fbneo", "FBNeo PS5", (game.system == kNeoGeo || game.system == kNeoPocket ||
+                                  game.system == "SNK - Neo Geo Pocket Color") &&
+                                      (indexed_archive("fbneo") || !fbneo_system(ext, game.path, emulator.app("fbneo")).empty()));
+    standalone("beetlepce", "Beetle PCE PS5", game.system == kPce && beetlepce_takes(ext));
+    standalone("snes9x", "Snes9x PS5", game.system == kSnes && snes9x_takes(ext));
+    standalone("psflycast", "PSFlyCast", game.system == kDreamcast && psflycast_takes(ext));
     standalone("xpsemu", "XPSemu", game.system == kXbox && xps_takes(ext));
     standalone("megastation", "MegaStation", sega_system(ext, true) == game.system);
     standalone("genesisplusgx", "Genesis Plus GX PS5", sega_system(ext, false) == game.system);
     // A digital game is its package, a file with no extension.
     standalone("ps5x360", "PS5X360",
-               game.system == kXbox360 && (ext == "iso" || ext == "xex" || ext.empty()));
+               game.system == kXbox360 &&
+                   (ext == "iso" || ext == "xex" || ext == "xbla" || ext == "god" || ext.empty()));
     // PS5SX2 reads its launch note after its jailbreak, where /data is /data.
     if (!players.empty() && players.back().key == "ps5sx2")
         players.back().rom = game.path;
     return players;
 }
 
+namespace
+{
+struct RetroRuntime
+{
+    const char *executable;
+    const char *key;
+    const char *name;
+    const char *root;
+    std::vector<std::string> systems;
+};
+
+const RetroRuntime kRetroRuntimes[] = {
+    {"/app0/supermodel.bin", "supermodel", "Supermodel PS5", "/app0/supermodel", {k_supermodel}},
+    {"/app0/fceuxs5.bin", "fceuxs5", "fceuxs5", "/app0/fceuxs5", {k_fceuxs5}},
+    {"/app0/capymobile.bin", "capymobile", "Capy Mobile", "/app0/capymobile", {kJava}},
+    {"/app0/furry5zx.bin", "furry5zx", "Furry5ZX", "/app0/furry5zx", {kSpectrum}},
+    {"/app0/ruffle.bin", "ruffle", "Ruffle Flash PS5", "/app0/ruffle", {kFlash}},
+    {"/app0/arcade.bin", "arcadeps5", "Arcade PS5", "/app0/arcade", {kMame}},
+    {"/app0/gbcx.bin", "gbcx", "PS5GBCX", "/app0/gbcx", {kGb, kGbc}},
+    {"/app0/gbax.bin", "gbax", "PS5GBAX", "/app0/gbax", {kGba}},
+    {"/app0/stella.bin", "stella", "Stella PS5", "/app0/stella", {kAtari2600}},
+    {"/app0/ymirstation.bin", "ymirstation", "YmirStation", "/app0/ymirstation", {kSaturn}},
+    {"/app0/psgopher.bin", "psgopher", "PSGopher", "/app0/psgopher", {kN64}},
+    {"/app0/fbneo.bin", "fbneo", "FBNeo PS5", "/app0/fbneo", {kNeoGeo, kNeoPocket}},
+    {"/app0/beetlepce.bin", "beetlepce", "Beetle PCE PS5", "/app0/beetlepce", {kPce}},
+    {"/app0/snes9x.bin", "snes9x", "Snes9x PS5", "/app0/snes9x", {kSnes}},
+    {"/app0/genplusgx.bin", "genesisplusgx", "Genesis Plus GX PS5", "/app0/genplusgx", {kGenesis, kSegaCd, "Sega - Master System - Mark III", "Sega - Game Gear", "Sega - SG-1000"}},
+};
+} // namespace
+
+const char *retro_runtime(const EmulatorApp *app)
+{
+    if (app && app->starts_games)
+        for (const auto &runtime : kRetroRuntimes)
+            if (app->key == runtime.key && app->root == runtime.root)
+                return runtime.executable;
+    return nullptr;
+}
+
+std::string retro_launch_request(const EmulatorApp &app, std::string_view rom)
+{
+    // The ports read the first line into a 4096-byte C buffer, including
+    // the newline and terminating null.
+    if (!retro_runtime(&app) || rom.empty() || rom.front() != '/' || rom.size() >= 4095 ||
+        rom.find_first_of("\r\n") != std::string_view::npos ||
+        rom.find('\0') != std::string_view::npos)
+        return {};
+    std::string request(rom);
+    request += '\n';
+    request += rom_id(rom);
+    request += '\n';
+    return request;
+}
+
+Player retro_player(const Emulator &emulator, const Title &game, std::string_view core)
+{
+    auto candidates = players_for(emulator, game);
+    for (auto &player : candidates)
+    {
+        if (retro_runtime(player.app))
+        {
+            // Bundled runtimes share the launcher's mount.
+            player.rom = game.path;
+            return std::move(player);
+        }
+    }
+    for (auto &player : candidates)
+        if (player.app->key == "retroarch" && player.app->starts_games && player.core == core)
+            return std::move(player);
+    for (auto &player : candidates)
+        if (player.app->key == "retroarch" && player.app->starts_games)
+            return std::move(player);
+    return {};
+}
+
+static int scan_vita_folder(Emulator &emulator, const std::string &folder,
+                            std::vector<Title> *roms)
+{
+    if (folder.empty() || folder == "/")
+        return 0;
+    std::string root = folder;
+    while (root.size() > 1 && root.back() == '/')
+        root.pop_back();
+    const std::string installed = root.ends_with("/ux0/app") ? root
+                                  : root.ends_with("/ux0")  ? root + "/app"
+                                                            : root + "/ux0/app";
+    int added = add_vita_games(emulator, installed, roms);
+    std::unordered_set<std::string> listed;
+    for (const Title &rom : *roms)
+        if (rom.system == kVita)
+            listed.insert(rom.serial);
+    std::vector<Title> packages;
+    const auto scan = [&](const std::string &path, bool children, const auto &visit) -> void
+    {
+        for (const auto &entry : save::list_directory(path))
+        {
+            if (entry.name.empty() || entry.name.front() == '.')
+                continue;
+            const std::string file = path + "/" + entry.name;
+            if (entry.directory)
+            {
+                if (children && entry.name != "ux0")
+                    visit(file, false, visit);
+                continue;
+            }
+            if (extension_of(entry.name) != "vpk")
+                continue;
+            std::string sfo;
+            Title title;
+            if (!read_zip_member(file, "sce_sys/param.sfo", 64u << 10, &sfo) ||
+                !read_param_sfo(sfo, &title) ||
+                !listed.insert(title.id).second)
+                continue;
+            title.serial = title.id;
+            title.id = rom_id(file);
+            if (title.name.empty() || title.name == title.serial)
+                title.name = rom_display_name(entry.name);
+            title.system = kVita;
+            title.path = file;
+            title.rom = file;
+            title.category = Category::game;
+            title.platform = Platform::unknown;
+            title.source = Source::image;
+            packages.push_back(std::move(title));
+        }
+    };
+    scan(root, true, scan);
+    if (installed != root)
+        scan(installed, false, scan);
+    added += place_games(emulator, packages, roms);
+    return added;
+}
+
 int scan_game_folder(Emulator &emulator, const GameFolder &folder, std::vector<Title> *roms)
 {
-    const std::string key = folder.emulator.empty() ? "retroarch"
-                            : folder.emulator == "ps5x360" && emulator.app("trinity360") != nullptr
-                                ? "trinity360"
-                                : folder.emulator;
+    std::string key = folder.emulator.empty() ? "retroarch" : folder.emulator;
+    if (key == "vita3k" || folder.system == kVita)
+    {
+        const int added = scan_vita_folder(emulator, folder.path, roms);
+        for (auto &app : emulator.apps)
+            if (app.key == "vita3k")
+                app.games += added;
+        sort_systems(emulator);
+        return added;
+    }
+    if (key == "ps5x360" && emulator.app("ps5x360") == nullptr &&
+        emulator.app("trinity360") != nullptr)
+        key = "trinity360";
+    if (key == "porpoise2")
+        if (const auto *app = emulator.app("porpoise");
+            app && app->root == "/app0/porpoise-runtime")
+            key = "porpoise";
+    if (key == "retroarch")
+    {
+        const auto before = roms->size();
+        const int added = scan_rom_folder(emulator, folder.path, folder.system, roms);
+        for (auto &app : emulator.apps)
+            if (app.key == key)
+                app.games += static_cast<int>(std::count_if(roms->begin() + before, roms->end(),
+                                                          [](const Title &title)
+                                                          { return title.system != kVita; }));
+        return added;
+    }
     for (std::size_t i = 0; i < emulator.apps.size(); ++i)
     {
         if (emulator.apps[i].key != key)
             continue;
         if (!supports_emulator_scan(key))
             return 0;
-        if (key == "retroarch")
-        {
-            const std::size_t before = roms->size();
-            const int added = scan_rom_folder(emulator, folder.path, folder.system, roms);
-            emulator.apps[i].games += static_cast<int>(roms->size() - before);
-            return added;
-        }
         std::string path = folder.path;
         while (path.size() > 1 && path.back() == '/')
             path.pop_back();
-        const int added = add_app_tree(emulator, i, path, folder.system, roms);
+        std::string system = folder.system;
+        if (system.empty() && key == "gbcx")
+        {
+            const auto named = system_of_folder(path.substr(path.rfind('/') + 1), emulator);
+            const auto &supported = emulator.apps[i].systems;
+            if (std::find(supported.begin(), supported.end(), named) != supported.end())
+                system = named;
+        }
+        const int added = add_app_tree(emulator, i, path, system, roms);
         sort_systems(emulator);
         return added;
     }
@@ -2803,9 +3991,59 @@ Emulator scan_emulators(const std::vector<Title> &titles, const std::vector<Game
             break;
         }
     }
+    const auto detect_bundled = [&](const char *binary, const char *key, const char *name,
+                                    const char *root, std::vector<std::string> systems)
+    {
+        struct stat runtime = {};
+        if (::stat(binary, &runtime) != 0 || !S_ISREG(runtime.st_mode) || runtime.st_size <= 0)
+            return false;
+        EmulatorApp app;
+        app.key = key;
+        app.name = name;
+        app.title_id = "PPSA99062";
+        app.root = root;
+        app.systems = std::move(systems);
+        app.starts_games = true;
+        app.folders = distinct_folders(own_folders(app.key, app.root));
+        emulator.apps.push_back(std::move(app));
+        const auto index = emulator.apps.size() - 1;
+        const auto own = emulator.apps[index].folders;
+        for (const auto &folder : own)
+            add_app_tree(emulator, index, folder, "", roms);
+        return true;
+    };
+    if (detect_bundled("/app0/playtendoh.bin", "ecam", "Playtendoh", "/app0/playtendoh",
+                       {kWiiU, kDs, k3ds}))
+    {
+        const auto index = emulator.apps.size() - 1;
+        add_ecam_games(emulator, index, kEcamData, roms);
+        for (const auto &[folder, system] :
+             {std::pair{"/data/cemu/games", kWiiU}, std::pair{"/data/azahar/games", k3ds},
+              std::pair{"/data/melonds/games", kDs}, std::pair{"/data/ps5cemu/games", kWiiU},
+              std::pair{"/data/ps5cemu/azahar/games", k3ds},
+              std::pair{"/data/ps5cemu/melonds/games", kDs}})
+            add_app_tree(emulator, index, folder, system, roms);
+    }
+    const bool bundled_xbox360 =
+        detect_bundled("/app0/ps5x360.bin", "ps5x360", "PS5X360", "/app0", {kXbox360});
+    if (detect_bundled("/app0/eglantine.bin", "eglantineps5", "EglantinePS5", "/app0/eglantine",
+                       {kSwitch, kSwitch2}))
+        add_eden_games(emulator, emulator.apps.size() - 1, kEglantineData, roms);
+    for (const auto &runtime : kRetroRuntimes)
+        detect_bundled(runtime.executable, runtime.key, runtime.name, runtime.root, runtime.systems);
+    detect_bundled("/app0/psflycast.bin", "psflycast", "PSFlyCast", "/app0/psflycast", {kDreamcast});
+    detect_bundled("/app0/xpsemu.bin", "xpsemu", "XPSemu", "/app0/xpsemu", {kXbox});
+    detect_bundled("/app0/ps5sx2.bin", "ps5sx2", "PS5SX2", "/app0/ps5sx2", {kPs2});
+    detect_bundled("/app0/psp5.bin", "psp5", "PSP5", "/app0/psp5", {kPsp});
+    detect_bundled("/app0/swanstation.bin", "swanstationps5", "SwanStationPS5", "/app0/swanstation",
+                   {kPs1});
+    const bool bundled_porpoise = detect_bundled("/app0/porpoise.bin", "porpoise", "Porpoise",
+                                                 "/app0/porpoise-runtime", {kGameCube, kWii});
     for (const KnownEmulator &known : kKnownEmulators)
     {
-        if (std::string_view(known.key) == "retroarch")
+        if (std::string_view(known.key) == "retroarch" ||
+            (bundled_xbox360 && std::string_view(known.key) == "trinity360") ||
+            (bundled_porpoise && std::string_view(known.key) == "porpoise2"))
             continue;
         for (const Title &title : titles)
         {
@@ -2837,6 +4075,23 @@ Emulator scan_emulators(const std::vector<Title> &titles, const std::vector<Game
                 add_app_tree(emulator, index, folder, "", roms);
         }
     }
+    int vita_games = scan_vita_folder(emulator, "/data/Vita3K", roms);
+    for (const char *drive : {"/mnt/ext0", "/mnt/ext1", "/mnt/usb0", "/mnt/usb1",
+                              "/mnt/usb2", "/mnt/usb3", "/mnt/usb4", "/mnt/usb5",
+                              "/mnt/usb6", "/mnt/usb7"})
+        vita_games += scan_vita_folder(emulator, std::string(drive) + "/Vita3K", roms);
+    struct stat vita_runtime = {};
+    EmulatorApp vita;
+    vita.key = "vita3k";
+    vita.name = "Vita3K";
+    vita.title_id = "PPSA99062";
+    vita.root = "/data/Vita3K";
+    vita.systems = {kVita};
+    vita.folders = {vita.root + "/ux0/app"};
+    vita.games = vita_games;
+    vita.starts_games = ::stat("/app0/vita3k.bin", &vita_runtime) == 0 &&
+                        S_ISREG(vita_runtime.st_mode) && vita_runtime.st_size > 0;
+    emulator.apps.push_back(std::move(vita));
     for (const GameFolder &folder : folders)
         scan_game_folder(emulator, folder, roms);
     if (EmulatorApp *retroarch = emulator.apps.empty() ? nullptr : &emulator.apps.front();
@@ -3157,19 +4412,78 @@ int add_emulator_games(Library &library, const std::vector<GameFolder> &folders,
         }
         sort_systems(library.emulator);
     }
+    // SwanStation keys its serial cache by path, file size and mtime.
+    // Reuse its disc decoder's result for formats Limitless cannot read itself.
+    std::unordered_map<std::string, std::string> swan_serials;
+    if (const auto *swan = library.emulator.app("swanstationps5"))
+    {
+        for (const auto &root : {swan->root, std::string(kSwanStationData)})
+        {
+            std::string cache;
+            if (!save::read_file(root + "/cache/serials.tsv", &cache, 4u << 20))
+                continue;
+            for (const auto &line : split(cache, '\n', false))
+            {
+                const auto tab = line.find('\t');
+                if (tab != std::string::npos && tab != 0)
+                    swan_serials.try_emplace(line.substr(0, tab), trim(line.substr(tab + 1)));
+            }
+        }
+    }
+    for (Title &rom : roms)
+    {
+        if (!rom.serial.empty() || !rom.remote.empty())
+            continue;
+        if (rom.system == kPsp)
+            rom.serial = psp5_disc_id(rom.path);
+        else if (rom.system == kPs1)
+        {
+            rom.serial = ps1_disc_id(rom.path);
+            if (!rom.serial.empty())
+                continue;
+            auto record = swan_serials.find(rom.path);
+            if (record == swan_serials.end())
+                record = swan_serials.find(rom.rom);
+            struct stat info = {};
+            if (record == swan_serials.end() || ::stat(rom.path.c_str(), &info) != 0 ||
+                !S_ISREG(info.st_mode))
+                continue;
+            const auto stamp = std::to_string(info.st_size) + "\t" +
+                               std::to_string(info.st_mtime) + "\t";
+            if (!record->second.starts_with(stamp))
+                continue;
+            auto id = record->second.substr(stamp.size());
+            if (id.size() == 10 && id[4] == '-')
+                id.erase(4, 1);
+            if (is_title_id(id))
+                rom.serial = std::move(id);
+        }
+    }
     at("emulator games found");
     if (const EmulatorApp *retroarch = library.emulator.app("retroarch");
-        !every_version && retroarch != nullptr && keep_best_versions(roms, retroarch->title_id) > 0)
+        !every_version && retroarch != nullptr)
+        keep_best_versions(roms, retroarch->title_id);
+    for (System &system : library.emulator.systems)
+        system.games = static_cast<int>(std::count_if(roms.begin(), roms.end(),
+                             [&](const Title &rom) { return shelf_system(rom.system) == system.name; }));
+    for (EmulatorApp &app : library.emulator.apps)
     {
-        // The tabs' and the emulators' counts follow what is left.
-        for (System &system : library.emulator.systems)
-            system.games = static_cast<int>(
-                std::count_if(roms.begin(), roms.end(), [&](const Title &rom)
-                              { return shelf_system(rom.system) == system.name; }));
-        for (EmulatorApp &app : library.emulator.apps)
-            app.games =
-                static_cast<int>(std::count_if(roms.begin(), roms.end(), [&](const Title &rom)
-                                               { return rom.launcher == app.title_id; }));
+        app.games = static_cast<int>(std::count_if(roms.begin(), roms.end(), [&](const Title &rom)
+        {
+            const auto platform_matches = [&](const std::string &system)
+                { return shelf_system(system) == shelf_system(rom.system); };
+            const bool supports = std::any_of(app.systems.begin(), app.systems.end(), platform_matches);
+            if (app.key == "vita3k")
+                return rom.system == kVita;
+            if (rom.launcher == app.title_id && !app.title_id.empty() &&
+                (app.title_id != "PPSA99062" || supports))
+                return true;
+            if (!supports)
+                return false;
+            const auto players = players_for(library.emulator, rom);
+            return std::any_of(players.begin(), players.end(),
+                               [&](const Player &player) { return player.app == &app; });
+        }));
     }
     // The emulators' own covers first: high quality, and nothing to download.
     attach_emulator_covers(roms, "/data/PCSX2", "/data/porpoise");

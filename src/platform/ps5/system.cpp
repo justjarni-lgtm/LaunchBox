@@ -114,6 +114,12 @@ void quit()
     park();
 }
 
+int launch_bundled_emulator(const char *path)
+{
+    std::fflush(nullptr);
+    return sceSystemServiceLoadExec(path, nullptr);
+}
+
 std::string system_language()
 {
     // SCE_SYSTEM_SERVICE_PARAM_ID_LANG, and its values in the order the

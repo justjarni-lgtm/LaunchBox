@@ -31,6 +31,14 @@ inline constexpr const char *kReleasesApi =
 // before it is the newest), else kLatestRelease.
 std::string update_source(const std::string &state_dir);
 
+inline std::string_view bundled_update_runtime(std::string_view key)
+{
+#define LIMITLESS_RUNTIME(emulator, stem) if (key == #emulator) return #stem;
+#include "runtime_updates.inc"
+#undef LIMITLESS_RUNTIME
+    return {};
+}
+
 struct Release
 {
     std::string version;      // the tag: "01.001.000"
@@ -38,6 +46,8 @@ struct Release
     std::string zip;          // the ZIP to install from; empty when it has none
     std::string sums;         // its SHA256SUMS; empty when it has none
     std::size_t zip_size = 0; // bytes, as GitHub lists it; 0 when unknown
+    std::string asset_sha256; // trusted release API digest when a checksum file is absent
+    std::string archive_wrapper; // optional outer folder in a verified upstream ZIP
 };
 
 // Appends "<time>  <line>" to the update log (orion's state dir,
@@ -126,7 +136,8 @@ std::string sum_for(std::string_view sums, std::string_view file_name);
 // folder named `next` (ORION's next title ID, when it has one) is taken too:
 // that release installs beside this ORION (concepts/library.cpp).
 bool stage_update(std::string_view zip, const std::string &title_id, const std::string &stage,
-                  std::string *error, const std::string &next = {});
+                  std::string *error, const std::string &next = {},
+                  const std::string &archive_wrapper = {});
 
 // Fetches a URL into a file at `path` (at most limit bytes). False with
 // *error set when it could not.

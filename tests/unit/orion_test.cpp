@@ -198,6 +198,37 @@ TEST(OrionPs5sx3, ProfileRejectsInvalidImportsAndEditsBasedOnAnOldFile)
     EXPECT_EQ(actual, "Video:\n  Resolution Scale: 50\n");
 }
 
+TEST(OrionTrinity360, EditsNativeOverrideAndPreservesUnrecognizedSettings)
+{
+    const auto root = fresh_dir("orion-trinity360-profile");
+    ASSERT_TRUE(save::ensure_directory(root + "/game-settings"));
+    const auto global = root + "/settings.txt";
+    const auto title = root + "/game-settings/545107D1.txt";
+    ASSERT_TRUE(save::write_atomic(global, "stretch=0\n").empty());
+    ASSERT_TRUE(save::write_atomic(title, "stretch=1\nfuture_option=4\n").empty());
+
+    orion::GameProfile profile;
+    EXPECT_FALSE(profile.open_trinity360(root, "../ABCDE"));
+    ASSERT_TRUE(profile.open_trinity360(root, "545107D1"));
+    const auto &rows = profile.settings();
+    const auto aspect = std::find_if(rows.begin(), rows.end(), [](const auto &row)
+                                     { return std::string_view(row.label) == "Aspect ratio"; });
+    ASSERT_NE(aspect, rows.end());
+    const auto index = static_cast<std::size_t>(aspect - rows.begin());
+    EXPECT_EQ(profile.display_value(index), "Stretch");
+    ASSERT_TRUE(profile.change(index, -1));
+    ASSERT_TRUE(profile.save().empty());
+
+    std::string text;
+    ASSERT_TRUE(save::read_file(title, &text));
+    EXPECT_EQ(text, "stretch=0\nfuture_option=4\n");
+    ASSERT_TRUE(profile.use_emulator_defaults().empty());
+    ASSERT_TRUE(save::read_file(title, &text));
+    EXPECT_EQ(text, "future_option=4\n");
+    ASSERT_TRUE(save::read_file(global, &text));
+    EXPECT_EQ(text, "stretch=0\n");
+}
+
 TEST(OrionPs5sx2, ProfileUsesTheBootReadersFlatKeysAndPreservesOtherGames)
 {
     const auto root = fresh_dir("orion-ps5sx2-profile");
@@ -219,6 +250,19 @@ TEST(OrionPs5sx2, ProfileUsesTheBootReadersFlatKeysAndPreservesOtherGames)
     ASSERT_TRUE(profile.open_ps5sx2(root, "/games/Harbor.CHD", root));
     ASSERT_TRUE(profile.is_ps5sx2());
     EXPECT_EQ(profile.ps5sx2_cached_crc(root, "SLUS20312"), "AB123456");
+    const auto root_cache = root + "/game-crcs.txt";
+    ASSERT_TRUE(save::write_atomic(root_cache, "SLUS-99999 12345678\n").empty());
+    EXPECT_EQ(profile.ps5sx2_cached_crc(root, "SLUS-99999"), "12345678");
+    ASSERT_TRUE(save::write_atomic(root_cache, "SLUS-20312 12345678\n").empty());
+    EXPECT_TRUE(profile.ps5sx2_cached_crc(root, "SLUS-20312").empty());
+    std::remove(root_cache.c_str());
+    ASSERT_TRUE(save::write_atomic(root + "/cache/chd-serials.txt",
+                                   "/games/Other.CHD\t100\t1\tSLUS-54321\n").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/chd-serials.txt",
+                                   "/games/Harbor.CHD\t100\t1\tslus_203.12\n").empty());
+    EXPECT_EQ(orion::ps2_content::canonical_serial(profile.ps5sx2_serial(root, "/games/Harbor.CHD")),
+              "SLUS-20312");
+    EXPECT_TRUE(orion::ps2_content::canonical_serial("SLUS-20312-anything").empty());
     const auto row = [&](std::string_view name)
     {
         const auto &fields = profile.settings();
@@ -255,6 +299,35 @@ TEST(OrionPs5sx2, ProfileUsesTheBootReadersFlatKeysAndPreservesOtherGames)
     ASSERT_TRUE(save::read_file(path, &text));
     EXPECT_EQ(text, "upscale_multiplier=2\n");
     EXPECT_FALSE(profile.open_ps5sx2(root, "/games/Harbor.zip", root));
+}
+
+TEST(OrionPs5sx2, SavesTheStandaloneHardwareFixKeysForTheSelectedGame)
+{
+    const auto root = fresh_dir("limitless-ps5sx2-hardware-fixes");
+    ASSERT_TRUE(save::ensure_directory(root + "/settings"));
+    const auto path = root + "/settings/Harbor.ini";
+    ASSERT_TRUE(save::write_atomic(path, "Patches/Enable=Keep\n").empty());
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_ps5sx2(root, "/games/Harbor.chd", root));
+    for (const std::string_view label :
+         {"Enable manual hardware fixes", "Half-pixel offset", "Native scaling",
+          "Texture offset X", "Skip draws: start"})
+    {
+        const auto &fields = profile.settings();
+        const auto field = std::find_if(fields.begin(), fields.end(),
+                                        [label](const auto &item) { return item.label == label; });
+        ASSERT_NE(field, fields.end()) << label;
+        ASSERT_TRUE(profile.change(static_cast<std::size_t>(field - fields.begin()), 1)) << label;
+    }
+    ASSERT_TRUE(profile.save().empty());
+    std::string saved;
+    ASSERT_TRUE(save::read_file(path, &saved));
+    EXPECT_NE(saved.find("Patches/Enable=Keep"), std::string::npos);
+    EXPECT_NE(saved.find("UserHacks=true"), std::string::npos);
+    EXPECT_NE(saved.find("UserHacks_HalfPixelOffset=1"), std::string::npos);
+    EXPECT_NE(saved.find("UserHacks_native_scaling=1"), std::string::npos);
+    EXPECT_NE(saved.find("UserHacks_TCOffsetX=100"), std::string::npos);
+    EXPECT_NE(saved.find("UserHacks_SkipDraw_Start=1"), std::string::npos);
 }
 
 TEST(OrionPs5sx2, SelectsExistingMemoryCardsAndRestoresInheritance)
@@ -439,6 +512,105 @@ TEST(OrionPsp5, SavesOnlyTheSelectedDiscsVerifiedSettings)
     EXPECT_FALSE(profile.open_psp5(root, "../escape", root));
 }
 
+TEST(OrionVita, SavesAndClearsOverridesWithoutChangingNativeSettings)
+{
+    const auto root = fresh_dir("limitless-vita-settings") + "/Vita3K";
+    orion::GameProfile profile;
+    EXPECT_FALSE(profile.open_vita3k(root, "../escape"));
+    ASSERT_TRUE(profile.open_vita3k(root, "PCSE01234"));
+    ASSERT_GT(profile.settings().size(), 20u);
+    EXPECT_EQ(profile.settings()[0].value, "@global");
+    ASSERT_TRUE(profile.change(0, 1));
+    ASSERT_EQ(profile.save(), "");
+    std::string text;
+    ASSERT_TRUE(save::read_file(root + "/config/limitless_PCSE01234.ini", &text));
+    EXPECT_EQ(text, "resolution-multiplier=1\n");
+
+    const auto native = root + "/config/config_PCSE01234.xml";
+    ASSERT_EQ(save::write_atomic(native, "<config><gpu resolution-multiplier=\"2\"/></config>"), "");
+    ASSERT_TRUE(profile.open_vita3k(root, "PCSE01234"));
+    EXPECT_EQ(profile.settings()[0].value, "1");
+    ASSERT_TRUE(profile.change(0, -1));
+    ASSERT_EQ(profile.save(), "");
+    ASSERT_TRUE(save::read_file(root + "/config/limitless_PCSE01234.ini", &text));
+    EXPECT_TRUE(text.empty());
+    ASSERT_TRUE(save::read_file(native, &text));
+    EXPECT_EQ(text, "<config><gpu resolution-multiplier=\"2\"/></config>");
+
+    const auto keyboard = std::ranges::find_if(
+        profile.settings(), [](const auto &setting)
+        { return std::string_view(setting.label) == "Keyboard language"; });
+    ASSERT_NE(keyboard, profile.settings().end());
+    ASSERT_TRUE(profile.change(static_cast<std::size_t>(keyboard - profile.settings().begin()),
+                               1));
+    ASSERT_EQ(profile.save(), "");
+    ASSERT_TRUE(save::read_file(root + "/config/limitless_PCSE01234.ini", &text));
+    EXPECT_EQ(text, "ime-language=1\n");
+}
+
+TEST(OrionEglantine, BundledProfileSavesBeforeFirstLaunch)
+{
+    const auto root = fresh_dir("orion-eglantine-first-launch") + "/data";
+    constexpr auto title = "0400123456789000";
+    std::remove((root + "/config/eglantineps5.json").c_str());
+    orion::GameProfile profile;
+    EXPECT_FALSE(profile.open_eglantine(root, title));
+    ASSERT_TRUE(profile.open_eglantine(root, title, true));
+    ASSERT_TRUE(profile.change(2, 1));
+    ASSERT_TRUE(profile.save().empty());
+    ASSERT_TRUE(profile.open_eglantine(root, title, true));
+    EXPECT_EQ(profile.settings()[2].value, "false");
+}
+
+TEST(OrionEglantine, SavesSettingsForUnlabelledNspAndXciBeforeLaunch)
+{
+    const auto root = fresh_dir("limitless-eglantine-path-profile") + "/eglantine";
+    std::remove((root + "/config/eglantineps5.json").c_str());
+    const std::string nsp = "/mnt/usb0/Switch/A game.nsp";
+    const std::string xci = "/mnt/usb1/Switch/A game.XCI";
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_eglantine(root, "", true, nsp));
+    ASSERT_TRUE(profile.change(2, 1));
+    ASSERT_EQ(profile.save(), "");
+    ASSERT_TRUE(profile.open_eglantine(root, "0100000000010000", true, nsp));
+    EXPECT_EQ(profile.settings()[2].value, "false");
+    ASSERT_TRUE(profile.open_eglantine(root, "", true, xci));
+    EXPECT_EQ(profile.settings()[2].value, "@global");
+    ASSERT_TRUE(profile.change(2, 1));
+    ASSERT_TRUE(profile.change(2, 1));
+    ASSERT_EQ(profile.save(), "");
+    ASSERT_TRUE(profile.open_eglantine(root, "", true, xci));
+    EXPECT_EQ(profile.settings()[2].value, "true");
+    EXPECT_FALSE(profile.open_eglantine(root, "", false, xci));
+    EXPECT_FALSE(profile.open_eglantine(root, "", true, "/mnt/usb0/other.zip"));
+}
+
+TEST(OrionEglantine, KeepsFirstLaunchSettingsInTheSelectedPlayerProfile)
+{
+    const auto root = fresh_dir("limitless-eglantine-active-profile");
+    ASSERT_TRUE(save::ensure_directory(root + "/config"));
+    const auto file = root + "/config/eglantineps5.json";
+    const std::string rom = "/mnt/usb0/Switch/Unlabelled.xci";
+    constexpr auto owner = "22222222222222222222222222222222";
+    ASSERT_EQ(save::write_atomic(file,
+        R"({"profiles":{"first":"11111111111111111111111111111111","current":"22222222222222222222222222222222"},"games":{"0100000000010000":{"performance":{"fast_gpu":true}}},"profile_settings":{"22222222222222222222222222222222":{"audio":{"volume":65}}}})"), "");
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_eglantine(root, "", true, rom));
+    ASSERT_TRUE(profile.change(2, 1));
+    ASSERT_EQ(profile.save(), "");
+    std::string contents;
+    ASSERT_TRUE(save::read_file(file, &contents));
+    json::Value doc;
+    ASSERT_TRUE(json::parse(contents, &doc));
+    EXPECT_EQ(doc["games"]["0100000000010000"]["performance"]["fast_gpu"].source(contents), "true");
+    const auto &active = doc["profile_settings"][owner];
+    EXPECT_EQ(active["audio"]["volume"].source(contents), "65");
+    EXPECT_EQ(active["games"]["file:" + rom]["performance"]["fast_gpu"].source(contents), "false");
+    EXPECT_FALSE(doc["games"]["file:" + rom].is_object());
+    ASSERT_TRUE(profile.open_eglantine(root, "", true, rom));
+    EXPECT_EQ(profile.settings()[2].value, "false");
+}
+
 TEST(OrionEglantine, SavesRootAndNestedOverridesForTheSelectedTitle)
 {
     const auto root = fresh_dir("orion-eglantine-profile");
@@ -500,6 +672,32 @@ TEST(OrionEcam, FindsTheExactCachedGameAndPreservesOtherSettings)
     ASSERT_TRUE(save::read_file(path, &text));
     EXPECT_NE(text.find(R"("3ds:000400000012ab00":{"layout":2,"resolution":1})"),
               std::string::npos);
+    EXPECT_NE(text.find(R"("wiiu:0005000010123400":{"volume":73})"), std::string::npos);
+}
+
+TEST(OrionEcam, SavesDsOverridesUsingTheRomHeaderBeforeScanning)
+{
+    const auto root = fresh_dir("orion-playtendoh-ds-profile");
+    const auto rom = root + "/Game.nds";
+    std::string header(0x220, '\0');
+    header.replace(0x0c, 4, "ABCD");
+    header[0x21] = 2; // ARM9 data at 0x200
+    header[0x2c] = 1;
+    header[0x15e] = 0x34;
+    header[0x15f] = 0x12;
+    ASSERT_TRUE(save::write_atomic(rom, header).empty());
+    ASSERT_TRUE(save::write_atomic(root + "/ps5cemu.json",
+                                   R"({"games":{"wiiu:0005000010123400":{"volume":73}}})")
+                    .empty());
+
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_ecam(root, "/app0/playtendoh", rom, "Nintendo - Nintendo DS"));
+    EXPECT_EQ(profile.engine(), orion::ProfileEngine::ecam_ds);
+    ASSERT_TRUE(profile.change(0, 1));
+    EXPECT_TRUE(profile.save().empty());
+    std::string text;
+    ASSERT_TRUE(save::read_file(root + "/ps5cemu.json", &text));
+    EXPECT_NE(text.find(R"("ds:d500123444434241":{"dsFilter":0})"), std::string::npos);
     EXPECT_NE(text.find(R"("wiiu:0005000010123400":{"volume":73})"), std::string::npos);
 }
 
@@ -613,13 +811,186 @@ TEST(OrionSwanStation, SelectsTheActiveProfileAndRejectsStaleDiscIdentity)
     EXPECT_EQ(orion::GameProfile::swanstation_user(root), user);
     orion::GameProfile profile;
     ASSERT_TRUE(profile.open_swanstation(user, "SLUS-01234", root));
-    ASSERT_TRUE(profile.change(0, 1));
+    const auto change = [&](std::string_view label, int direction)
+    {
+        const auto &rows = profile.settings();
+        const auto row = std::find_if(rows.begin(), rows.end(),
+                                      [&](const auto &entry) { return entry.label == label; });
+        return row != rows.end() && profile.change(row - rows.begin(), direction);
+    };
+    ASSERT_TRUE(change("Internal resolution", 1));
     ASSERT_TRUE(profile.save().empty());
     std::string content;
     ASSERT_TRUE(save::read_file(user + "/game-settings/SLUS-01234.ini", &content));
     EXPECT_EQ(content, "# Own\ninternal_scale=3\n");
     ASSERT_TRUE(save::read_file(user + "/SwanStationPS5.ini", &content));
     EXPECT_EQ(content, "internal_scale=2\n");
+    const auto global = user + "/SwanStationPS5.ini";
+    const auto account = user + "/retroachievements.ini";
+    const auto game_profile = user + "/game-settings/SLUS-04321.ini";
+    std::remove(game_profile.c_str());
+    ASSERT_TRUE(save::write_atomic(global, "internal_scale=2\nswanstation_Display_AspectRatio=16:9\n").empty());
+    ASSERT_TRUE(save::write_atomic(account, "user=PlayerTwo\ntoken=test-token\nhardcore=0\n").empty());
+    ASSERT_TRUE(profile.open_swanstation(user, "SLUS-04321", root));
+    ASSERT_TRUE(change("Shader", 1));
+    ASSERT_TRUE(change("Load HD textures", 1));
+    ASSERT_TRUE(change("Cross", 1));
+    ASSERT_TRUE(change("Video output", 1));
+    ASSERT_TRUE(change("Hardcore mode", 1));
+    ASSERT_TRUE(profile.save().empty());
+    ASSERT_TRUE(save::read_file(game_profile, &content));
+    EXPECT_NE(content.find("shader=1\n"), std::string::npos);
+    EXPECT_NE(content.find("button_map=1,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n"), std::string::npos);
+    EXPECT_NE(content.find("swanstation_Display_AspectRatio=16:9\n"), std::string::npos);
+    EXPECT_NE(content.find("swanstation_TextureReplacements_EnableVRAMWriteReplacements=true\n"),
+              std::string::npos);
+    EXPECT_NE(content.find("swanstation_TextureReplacements_PreloadTextures=true\n"),
+              std::string::npos);
+    EXPECT_EQ(content.find("video_out"), std::string::npos);
+    ASSERT_TRUE(save::read_file(global, &content));
+    EXPECT_NE(content.find("video_out=1\n"), std::string::npos);
+    ASSERT_TRUE(save::read_file(account, &content));
+    EXPECT_EQ(content, "user=PlayerTwo\ntoken=test-token\nhardcore=1\n");
+    ASSERT_EQ(::stat(account.c_str(), &info), 0);
+    EXPECT_EQ(info.st_mode & 0777, 0600u);
+    ASSERT_TRUE(profile.open_swanstation(user, "", root));
+    ASSERT_TRUE(change("Interface volume", 1));
+    ASSERT_TRUE(change("Cross", -1));
+    ASSERT_TRUE(profile.save().empty());
+    ASSERT_TRUE(save::read_file(global, &content));
+    EXPECT_NE(content.find("ui_volume=2\n"), std::string::npos);
+    EXPECT_NE(content.find("button_map=-1,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n"), std::string::npos);
+}
+
+TEST(OrionRetroProfiles, CreatesAndReloadsProfilesBeforeAnyRuntimeHasStarted)
+{
+    using orion::ProfileEngine;
+    auto root = ::testing::TempDir() + "limitless-retro-profile-create-XXXXXX";
+    ASSERT_NE(::mkdtemp(root.data()), nullptr);
+    const std::pair<ProfileEngine, const char *> profiles[] = {
+        {ProfileEngine::snes9x, "game-settings"}, {ProfileEngine::beetlepce, "game-settings"},
+        {ProfileEngine::fbneo, "game-settings"}, {ProfileEngine::psgopher, "config/games"},
+        {ProfileEngine::ymirstation, "game-settings"}, {ProfileEngine::stella, "game-settings"},
+        {ProfileEngine::arcadeps5, "limitless-profiles"}, {ProfileEngine::gbax, "game-settings"},
+        {ProfileEngine::gbcx, "game-settings"}, {ProfileEngine::ruffle, "game-settings"},
+        {ProfileEngine::capymobile, "game-settings"}, {ProfileEngine::supermodel, "game-settings"},
+        {ProfileEngine::fceuxs5, "game-settings"}, {ProfileEngine::furry5zx, "game-settings"},
+    };
+    const std::string rom = "/roms/Demo";
+    for (const auto &[engine, subdir] : profiles)
+    {
+        SCOPED_TRACE(static_cast<int>(engine));
+        const auto data = root + "/" + std::to_string(static_cast<int>(engine));
+        orion::GameProfile profile;
+        ASSERT_TRUE(profile.open_retro_ini(engine, rom, data, root));
+        ASSERT_FALSE(profile.settings().empty());
+        ASSERT_TRUE(profile.change(0, 1));
+        const auto value = profile.display_value(0);
+        const bool has_state_slot = engine == ProfileEngine::snes9x ||
+                                    engine == ProfileEngine::beetlepce ||
+                                    engine == ProfileEngine::fbneo ||
+                                    engine == ProfileEngine::stella ||
+                                    engine == ProfileEngine::fceuxs5;
+        if (has_state_slot)
+        {
+            const auto &settings = profile.settings();
+            const auto slot = std::find_if(settings.begin(), settings.end(), [](const auto &setting) {
+                return setting.category == orion::GameSettingsCategory::saves &&
+                       std::string_view(setting.label) == "Save state slot";
+            });
+            ASSERT_NE(slot, settings.end());
+            ASSERT_TRUE(profile.change(slot - settings.begin(), 1));
+        }
+        EXPECT_EQ(profile.save(), "");
+        std::string text;
+        EXPECT_TRUE(save::read_file(data + "/" + subdir + "/" + library::rom_id(rom) + ".ini",
+                                   &text));
+        if (has_state_slot)
+            EXPECT_NE(text.find(engine == ProfileEngine::snes9x ? "state_slot=1" : "state_slot=2"),
+                      std::string::npos);
+        ASSERT_TRUE(profile.open_retro_ini(engine, rom, data, root));
+        EXPECT_TRUE(profile.has_custom());
+        EXPECT_EQ(profile.display_value(0), value);
+        ASSERT_TRUE(profile.export_config().empty());
+        ASSERT_TRUE(profile.use_emulator_defaults().empty());
+        ASSERT_TRUE(profile.import_values().empty());
+        ASSERT_TRUE(profile.save().empty());
+        EXPECT_EQ(profile.display_value(0), value);
+    }
+}
+
+TEST(OrionRetroProfiles, HandheldProfilesInheritTheStandaloneGameConfiguration)
+{
+    auto data = ::testing::TempDir() + "limitless-handheld-profile-inheritance-XXXXXX";
+    ASSERT_NE(::mkdtemp(data.data()), nullptr);
+    ASSERT_TRUE(save::ensure_directory(data + "/settings"));
+    ASSERT_TRUE(save::write_atomic(data + "/gs.ini", "GBA/Resolution=1080p\nGBA/VSync=false\n").empty());
+    ASSERT_TRUE(save::write_atomic(data + "/settings/Demo.ini", "GBA/Resolution=4K\n").empty());
+    orion::GameProfile profile;
+    const std::string rom = "/data/games/Demo.gba";
+    ASSERT_TRUE(profile.open_retro_ini(orion::ProfileEngine::gbax, rom, data));
+    EXPECT_EQ(profile.display_value(0), "4K");
+    ASSERT_TRUE(profile.change(0, -1));
+    ASSERT_TRUE(profile.save().empty());
+    ASSERT_TRUE(profile.open_retro_ini(orion::ProfileEngine::gbax, rom, data));
+    EXPECT_EQ(profile.display_value(0), "1080p");
+    ASSERT_TRUE(profile.use_emulator_defaults().empty());
+    EXPECT_EQ(profile.display_value(0), "4K");
+}
+
+TEST(OrionRetroProfiles, SpectrumReadsLegacyGlobalSettings)
+{
+    auto data = ::testing::TempDir() + "limitless-spectrum-profile-inheritance-XXXXXX";
+    ASSERT_NE(::mkdtemp(data.data()), nullptr);
+    ASSERT_TRUE(save::ensure_directory(data + "/config"));
+    ASSERT_TRUE(save::write_atomic(data + "/config/settings.txt", "picture 2\njoystick=1\n").empty());
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_retro_ini(orion::ProfileEngine::furry5zx, "/roms/Demo.tap", data));
+    EXPECT_EQ(profile.display_value(0), "Smooth");
+}
+
+TEST(OrionRetroProfiles, JavaProfilesKeepExistingPhoneSettings)
+{
+    auto data = ::testing::TempDir() + "limitless-java-profile-inheritance-XXXXXX";
+    ASSERT_NE(::mkdtemp(data.data()), nullptr);
+    ASSERT_TRUE(save::ensure_directory(data + "/saves"));
+    ASSERT_TRUE(save::write_atomic(data + "/saves/Demo.jar.set",
+                                   "screen=360x640\npicture=full\nspeed=turbo\n").empty());
+    const std::string rom = "/data/j2me/Demo.jar";
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_retro_ini(orion::ProfileEngine::capymobile, rom, data));
+    EXPECT_EQ(profile.display_value(0), "360×640");
+    EXPECT_EQ(profile.display_value(1), "Full height");
+    ASSERT_TRUE(profile.change(2, -1));
+    ASSERT_TRUE(profile.save().empty());
+    ASSERT_TRUE(profile.open_retro_ini(orion::ProfileEngine::capymobile, rom, data));
+    EXPECT_EQ(profile.display_value(0), "360×640");
+    EXPECT_EQ(profile.display_value(1), "Full height");
+    EXPECT_EQ(profile.display_value(2), "Phone");
+}
+
+TEST(OrionGenesis, BundledProfilesSeparateIdenticallyNamedRoms)
+{
+    auto root = ::testing::TempDir() + "limitless-genesis-by-rom-XXXXXX";
+    ASSERT_NE(::mkdtemp(root.data()), nullptr);
+    ASSERT_TRUE(save::ensure_directory(root + "/games"));
+    ASSERT_TRUE(save::ensure_directory(root + "/games/MegaDrive"));
+    const auto native = root + "/games/MegaDrive/Demo.ini";
+    ASSERT_TRUE(save::write_atomic(native, "scale=1\n").empty());
+    const std::string first = "/data/roms/Demo.md";
+    const std::string second = "/mnt/usb0/roms/Demo.md";
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_genesis(root, "Sega - Mega Drive - Genesis", first, root, true));
+    EXPECT_EQ(profile.display_value(0), "Integer");
+    ASSERT_TRUE(profile.change(0, 1));
+    ASSERT_TRUE(profile.save().empty());
+    ASSERT_TRUE(profile.open_genesis(root, "Sega - Mega Drive - Genesis", second, root, true));
+    EXPECT_EQ(profile.display_value(0), "Integer");
+    ASSERT_TRUE(profile.open_genesis(root, "Sega - Mega Drive - Genesis", first, root, true));
+    EXPECT_EQ(profile.display_value(0), "Stretch");
+    std::string original;
+    ASSERT_TRUE(save::read_file(native, &original));
+    EXPECT_EQ(original, "scale=1\n");
 }
 
 TEST(OrionGenesis, SavesUnderTheEmulatorsRomKeyAndKeepsGlobalSettings)
@@ -646,6 +1017,45 @@ TEST(OrionGenesis, SavesUnderTheEmulatorsRomKeyAndKeepsGlobalSettings)
     EXPECT_EQ(text, global);
     ASSERT_TRUE(profile.open_genesis(root, system, "/roms/Second.md", root));
     EXPECT_EQ(profile.display_value(0), "Integer");
+    ASSERT_TRUE(profile.change(6, 1));
+    EXPECT_EQ(profile.display_value(6), "70%");
+    ASSERT_TRUE(profile.open_genesis(root, system, "/roms/Second.md", root));
+    ASSERT_TRUE(profile.change(6, -1));
+    EXPECT_EQ(profile.display_value(6), "60%");
+}
+
+TEST(OrionFlycast, SavesAndClearsOnlyTheSelectedGameOverrides)
+{
+    const auto root = fresh_dir("orion-flycast-profile");
+    const std::string game = "/data/psflycast/games/Harbor.chd";
+    const auto config = root + "/emu.cfg";
+    ASSERT_TRUE(save::ensure_directory(root + "/data"));
+    ASSERT_TRUE(save::write_atomic(root + "/data/game-ids.txt", game + "\tT1234\n").empty());
+    ASSERT_TRUE(save::write_atomic(config, "[config]\nrend.Resolution=480\n[T1234]\nother=1\n["
+                                           "T2222]\nconfig.rend.Resolution=1440\n")
+                    .empty());
+    orion::GameProfile profile;
+    ASSERT_TRUE(profile.open_psflycast(root, game));
+    ASSERT_TRUE(profile.change(0, 1));
+    ASSERT_TRUE(profile.change(0, 1));
+    ASSERT_TRUE(profile.save().empty());
+    std::string result;
+    ASSERT_TRUE(save::read_file(config, &result));
+    EXPECT_NE(result.find("[T1234]\nother=1\nconfig.rend.Resolution=960"), std::string::npos);
+    ASSERT_TRUE(profile.use_emulator_defaults().empty());
+    ASSERT_TRUE(save::read_file(config, &result));
+    EXPECT_EQ(
+        result,
+        "[config]\nrend.Resolution=480\n[T1234]\nother=1\n[T2222]\nconfig.rend.Resolution=1440\n");
+}
+
+TEST(OrionXps, BundledProfilesOpenBeforeFirstEmulatorLaunch)
+{
+    const auto root = fresh_dir("orion-xps-first-launch");
+    orion::GameProfile profile;
+    EXPECT_FALSE(profile.open_xpsemu(root, "4D530001", root));
+    ASSERT_TRUE(profile.open_xpsemu(root, "4D530001", root, true));
+    EXPECT_EQ(profile.display_value(0), "Emulator default");
 }
 
 TEST(OrionXps, RemovesAnOverrideWithoutChangingUnrelatedOptions)
@@ -678,14 +1088,14 @@ TEST(OrionPs5sx2, CreatesRawCardsAndSavesSelectedPnachGroups)
     const auto root = fresh_dir("orion-ps2-cards-and-groups");
     ASSERT_TRUE(save::ensure_directory(root + "/settings"));
     ASSERT_TRUE(save::ensure_directory(root + "/memcards"));
-    std::remove((root + "/memcards/ORION Card 1.ps2").c_str());
+    std::remove((root + "/memcards/Limitless Card 1.ps2").c_str());
     const auto profile_file = root + "/settings/Harbor.ini";
     ASSERT_TRUE(save::write_atomic(profile_file, "Patches/Enable=Keep\n").empty());
     orion::GameProfile profile;
     ASSERT_TRUE(profile.open_ps5sx2(root, "/games/Harbor.chd", root));
-    EXPECT_TRUE(profile.create_memory_card().starts_with("Created ORION Card 1.ps2"));
+    EXPECT_TRUE(profile.create_memory_card().starts_with("Created Limitless Card 1.ps2"));
     std::string bytes;
-    ASSERT_TRUE(save::read_file(root + "/memcards/ORION Card 1.ps2", &bytes, 9u << 20));
+    ASSERT_TRUE(save::read_file(root + "/memcards/Limitless Card 1.ps2", &bytes, 9u << 20));
     EXPECT_EQ(bytes.size(), 528u * 16384u);
     EXPECT_EQ(bytes.find_first_not_of(static_cast<char>(0xff)), std::string::npos);
     profile.toggle_mod(false, "Widescreen");
@@ -719,16 +1129,26 @@ TEST(OrionPs5sx2, FindsInstalledContentByDisc)
     const auto root = fresh_dir("orion-ps5sx2-content");
     for (const auto *dir : {"/patches", "/cheats", "/textures", "/textures/SLUS-20312"})
         ASSERT_TRUE(save::ensure_directory(root + dir));
-    ASSERT_TRUE(save::write_atomic(root + "/patches/SLUS-20312_AB123456.pnach", "a").empty());
+    ASSERT_TRUE(save::write_atomic(root + "/patches/SLUS-20312_AB123456.pnach",
+                                   "\xef\xbb\xbf[Fix #1] // revision-specific fix\r\npatch=1,EE,00100000,word,00000000\r\n").empty());
     ASSERT_TRUE(save::write_atomic(root + "/patches/SLUS-99999_FFFFFFFF.pnach", "b").empty());
     ASSERT_TRUE(save::write_atomic(root + "/cheats/AB123456.pnach", "c").empty());
     ASSERT_TRUE(save::write_atomic(root + "/textures/SLUS-20312/replacements.pak", "d").empty());
     using C = orion::GameSettingsCategory;
     using orion::ps2_content::installed;
+    EXPECT_EQ(orion::ps2_content::patch_revision("SLUS-20312", "slus-20312_ab123456.pnach"),
+              "AB123456");
+    EXPECT_EQ(orion::ps2_content::patch_revision("SLUS-20312", "ab123456.pnach"), "AB123456");
+    EXPECT_TRUE(orion::ps2_content::patch_revision("SLUS-20312", "SLUS-20312.pnach").empty());
     EXPECT_EQ(installed(root, "SLUS-20312", "", C::patches),
               std::vector<std::string>{"SLUS-20312_AB123456.pnach"});
     EXPECT_EQ(installed(root, "SLUS-20312", "AB123456", C::cheats),
               std::vector<std::string>{"AB123456.pnach"});
+    EXPECT_EQ(orion::ps2_content::groups(root, "SLUS-20312", "AB123456", C::patches,
+                                        "SLUS-20312_AB123456.pnach"),
+              std::vector<std::string>{"Fix #1"});
+    EXPECT_TRUE(orion::ps2_content::groups(root, "SLUS-20312", "FFFFFFFF", C::patches,
+                                          "SLUS-20312_AB123456.pnach").empty());
     EXPECT_EQ(installed(root, "SLUS-20312", "", C::textures),
               std::vector<std::string>{"replacements.pak"});
 }

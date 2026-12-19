@@ -45,6 +45,13 @@ enum : int
     kPayloadInfo,
     kPayloadFolder,
     kRunSetup,
+    kInstallInternalPkg,
+    kInstallUsbPkg,
+    kChiralFtp,
+    kArtSwap,
+    kGarlicSaves,
+    kTorrentDl,
+    kDeveloperName,
     kCheckUpdates,
     kAutoUpdate,
     kUpdateNow,
@@ -78,6 +85,13 @@ enum : int
     kOwnBackground,
     kClearBackground,
     kPictureEffect,
+    kWeatherSpeed,
+    kWeatherIntensity,
+    kWeatherCoverage,
+    kChooseBackgroundVideo,
+    kHideWallpaper,
+    kVideoBlur,
+    kWallpaperBlur,
     kNewTab,
     kArtAuto,
     kReturn,
@@ -105,6 +119,7 @@ enum : int
     kThemesInfo,
     kFolderSystem,
     kFolderRemove,
+    kFolderMove,
     kMusicVolume,
     kTitleVolume,
     kSfxVolume,
@@ -117,6 +132,8 @@ enum : int
     kBrowseUp,
     kBrowseType,
     kScanEmulators,
+    kEmulatorUpdate,
+    kSwanStationSettings,
     kRommServer,
     kRommPair,
     kRommSync,
@@ -126,6 +143,7 @@ enum : int
     kRommFolder,
     kEveryVersion,
     kAppInfo,
+    kEmulatorVersion,
     kAppStarts,
     // A tab's page.
     kPageShow,
@@ -386,7 +404,6 @@ void SettingsPanel::set_theme(const ui::Theme &theme, bool reduced_motion)
                              .with_alpha(std::max(0.82f, denser.surface.a));
     if (hub_navigation_)
     {
-        denser.accent = gfx::Color::rgb(0xa477ff);
         denser.surface = gfx::mix(gfx::Color::rgb(0x050812), denser.accent, 0.13f);
         denser.page = gfx::Color::rgb(0x040710);
     }
@@ -452,6 +469,7 @@ void SettingsPanel::open_at_background(const Look &look, const LibraryPrefs &pre
 
 void SettingsPanel::close(ui::Feedback &feedback)
 {
+    pending_emulator_shoulder_ = 0;
     sheet_.close(feedback);
 }
 
@@ -469,21 +487,26 @@ void SettingsPanel::build_nav()
     sections_ = {Section::library,   Section::tabs, Section::labels,
                  Section::emulators, Section::romm, Section::network};
     if (hub_navigation_)
-        sections_ = {Section::library, Section::emulators};
-    if (emulator_ != nullptr && !emulator_->systems.empty())
-        sections_.push_back(Section::art);
-    sections_.push_back(Section::appearance);
-    if (app_settings_ != nullptr)
-        sections_.push_back(Section::sound);
-    sections_.push_back(Section::system);
-    sections_.push_back(Section::about);
+        sections_ = {Section::emulators, Section::art, Section::appearance, Section::system};
+    else
+    {
+        if (emulator_ != nullptr && !emulator_->systems.empty())
+            sections_.push_back(Section::art);
+        sections_.push_back(Section::appearance);
+        if (app_settings_ != nullptr)
+            sections_.push_back(Section::sound);
+        sections_.push_back(Section::system);
+        sections_.push_back(Section::about);
+    }
     std::vector<ui::NavEntry> entries;
     for (Section section : sections_)
     {
         ui::NavEntry entry;
-        entry.label = section == Section::appearance                   ? "Theme Options"
-                      : section == Section::library && hub_navigation_ ? "Display"
-                                                                       : tr(section_name(section));
+        entry.label = hub_navigation_ && section == Section::emulators ? "Emulator Hub"
+                      : hub_navigation_ && section == Section::art ? "Artwork"
+                      : hub_navigation_ && section == Section::system ? "System Settings"
+                      : section == Section::appearance ? "Theme Settings"
+                                                        : tr(section_name(section));
         entries.push_back(std::move(entry));
     }
     nav_.set_entries(std::move(entries));
@@ -793,7 +816,15 @@ void SettingsPanel::build_library(const LibraryPrefs &prefs)
 // language, when it opens by itself, what it sends.
 void SettingsPanel::build_system(const LibraryPrefs &prefs)
 {
-    form_.add_header(tr("System"));
+    form_.add_header(hub_navigation_ ? "System Settings" : tr("System"));
+    if (hub_navigation_)
+    {
+        form_.add_action(kInstallInternalPkg, "Install package from HDD");
+        form_.add_action(kInstallUsbPkg, "Install package from USB");
+        form_.add_value(kAboutVersion, "App version", version_.empty() ? tr("Unknown") : version_);
+        form_.add_value(kDeveloperName, "Developer", "Limitless contributors");
+        return;
+    }
     // The language first: everything after it reads in it.
     if (!languages_.empty())
     {
@@ -1211,8 +1242,8 @@ const library::EmulatorApp *SettingsPanel::page_app() const
 
 void SettingsPanel::build_emulators(const LibraryPrefs &prefs)
 {
-    form_.add_header(tr("Emulators"));
-    form_.add_action(kScanEmulators, tr("Scan for emulators")).description =
+    form_.add_header(hub_navigation_ ? "Emulator Hub" : tr("Emulators"));
+    form_.add_action(kScanEmulators, hub_navigation_ ? "Rescan library" : tr("Scan for emulators")).description =
         scan_status_.empty()
             ? trf("Finds {0}, and their games", {"RetroArch, Porpoise, PS5SX2, PS5-ECAM, XPSemu"})
             : scan_status_;
@@ -1230,9 +1261,15 @@ void SettingsPanel::build_emulators(const LibraryPrefs &prefs)
             if (app.key == known.key)
                 plays = tr(known.plays);
         }
-        row.description =
-            app.starts_games ? trf("{0}. Limitless starts its games", {plays}) : plays;
+        if (app.key == "vita3k")
+            row.description = app.starts_games ? "PlayStation Vita · Bundled runtime"
+                                              : "PlayStation Vita · Runtime unavailable";
+        else
+            row.description =
+                app.starts_games ? trf("{0}. Limitless starts its games", {plays}) : plays;
     }
+    form_.add_action(kAddRomFolder, "Scan a ROM folder").description =
+        "Choose a system folder (roms/gba) or a folder of systems (roms).";
     int missing = 0;
     for (const library::KnownEmulator &known : library::known_emulators())
     {
@@ -1240,6 +1277,16 @@ void SettingsPanel::build_emulators(const LibraryPrefs &prefs)
             continue;
         form_.add_value(kMissingRow + missing++, known.name, tr("Not installed")).description =
             trf("{0}. Install it, then scan", {tr(known.plays)});
+    }
+
+    for (std::size_t i = 0; i < prefs.rom_folders.size(); ++i)
+    {
+        const auto &folder = prefs.rom_folders[i];
+        if (folder_key(folder) != "retroarch")
+            continue;
+        auto &row = form_.add_action(kRomFolderRow + static_cast<int>(i), folder.path);
+        row.chevron = true;
+        row.text = folder.system.empty() ? tr("Auto") : library::short_system_name(folder.system);
     }
 
     form_.add_toggle(kAskPlayer, tr("Ask which emulator to use"), prefs.ask_player)
@@ -1272,14 +1319,50 @@ void SettingsPanel::build_art(const LibraryPrefs &prefs)
                     prefs.square_covers ? 1 : 0)
         .description = tr("Square suits tabs with square icons. Find other art… on a title "
                           "replaces a cover it already has");
-    form_.add_value(kStateInfo, tr("Box art folder"), art_folder(prefs, state_dir_)).description =
-        tr("Chosen under Storage");
+    form_
+        .add_choice(kArtFolder, tr("Box art folder"), i18n::tr_range(kArtPlaces, kArtPlaces + 4),
+                    art_place(prefs.art_dir))
+        .description =
+        trf("Looked in first, and where downloads go: {0}. Moving it copies what is there",
+            {art_folder(prefs, state_dir_)});
 }
 
 void SettingsPanel::build_emulator_page(const library::EmulatorApp &app, const LibraryPrefs &prefs)
 {
     form_.add_header(tr("Emulators") + "  ·  " + app.name);
-    form_.add_value(kAppInfo, tr("App"), app.title_id).description = app.root;
+    form_.add_value(kAppInfo, "Application ID", app.title_id).description =
+        app.key == "vita3k" && !app.starts_games ? "Vita3K runtime unavailable · " + app.root : app.root;
+    library::Title metadata;
+    std::string contents;
+    if (app.title_id != "PPSA99062")
+    {
+        if (save::read_file(app.root + "/sce_sys/param.json", &contents, 256u << 10))
+            library::read_param_json(contents, &metadata);
+        if (metadata.version.empty() &&
+            save::read_file(app.root + "/sce_sys/param.sfo", &contents, 64u << 10))
+            library::read_param_sfo(contents, &metadata);
+    }
+    form_.add_value(kEmulatorVersion, "Emulator version",
+                    metadata.version.empty() ? "Unavailable" : metadata.version);
+    if (app.key == "ps5sx2" || app.key == "swanstationps5" ||
+        (app.title_id == "PPSA99062" && !bundled_update_runtime(app.key).empty()))
+        form_.add_action(kEmulatorUpdate, app.key == "ps5sx2" ? "Check for PS5SX2 Updates"
+                                                             : "Check for emulator updates").description =
+            "Checks for a verified update for this runtime";
+    if (app.key == "swanstationps5")
+        form_.add_action(kSwanStationSettings, "Configure SwanStationPS5").description =
+            "Display, graphics, controls, sound and achievements for this emulator profile.";
+    for (std::size_t i = 0; i < home_platforms_.size(); ++i)
+    {
+        const auto &platform = home_platforms_[i];
+        const auto &system = platform.system;
+        if (!system.empty() &&
+            std::find(app.systems.begin(), app.systems.end(), system) != app.systems.end())
+            form_.add_toggle(kHomePlatformRow + static_cast<int>(i), "Hide " + platform.name,
+                             prefs.tab_hidden(platform.key));
+    }
+    if (!app.folders.empty())
+        form_.add_value(kOwnFolderRow - 1, "Default ROM folder", app.folders.front());
     if (!library::supports_emulator_scan(app.key))
     {
         form_.add_value(kAppStarts, tr("Games"), tr("Game scanning unavailable"));
@@ -1306,10 +1389,22 @@ void SettingsPanel::build_emulator_page(const library::EmulatorApp &app, const L
     }
 
     form_.add_header(tr("Game folders"));
+    if (hub_navigation_ && app.title_id == "PPSA99062")
+    {
+        if (!update_ready_.empty())
+            form_.add_action(kInstallUpdate, trf("Install Limitless {0}", {update_ready_}))
+                .description = "Installs the verified Limitless release with its bundled emulators";
+        form_.add_action(kUpdateNow, "Check for bundled emulator updates").description =
+            update_status_.empty() ? "Bundled runtimes are updated with a Limitless release"
+                                   : update_status_;
+    }
+    form_.add_action(kScanEmulators, "Rescan library");
     ui::FormRow &add = form_.add_action(kAddRomFolder, tr("Add a game folder"));
     add.chevron = true;
     add.description =
-        app.key == "retroarch"
+        app.key == "vita3k"
+            ? "Choose a folder with VPK files, or a Vita3K folder containing ux0/app."
+        : app.key == "retroarch"
             ? tr("A system's folder (roms/gba) or a folder of them (roms), under /data or /mnt")
             : tr("A folder of discs (and the folders in it), under /data or /mnt");
     for (std::size_t i = 0; i < prefs.rom_folders.size(); ++i)
@@ -1520,6 +1615,8 @@ void SettingsPanel::build_folder_page(const LibraryPrefs &prefs)
     }
     form_.add_choice(kFolderSystem, tr("System"), std::move(names), chosen).description =
         tr("Auto reads gba, nds, ps2... from the folder's name, or from the folders inside it");
+    form_.add_action(kFolderMove, "Move game folder").description =
+        "Choose a destination on internal or external storage";
     ui::FormRow &remove = form_.add_action(kFolderRemove, tr("Remove this folder"));
     remove.danger = true;
     remove.description = tr("Limitless stops listing its games; nothing on the drive is touched");
@@ -1541,6 +1638,8 @@ SettingsPanel::Change SettingsPanel::edit_folder_page(int id, LibraryPrefs *pref
                             : std::string();
         return Change::folders;
     }
+    if (id == kFolderMove)
+        return Change::move_rom_folder;
     if (id == kFolderRemove)
     {
         prefs->rom_folders.erase(prefs->rom_folders.begin() + folder_page_);
@@ -1564,6 +1663,31 @@ std::vector<std::string> SettingsPanel::theme_names() const
 
 void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs)
 {
+    if (hub_navigation_)
+    {
+        form_.add_header("Theme Settings");
+        form_.add_choice(kPictureEffect, "Theme effects",
+                         i18n::tr_range(kPictureEffectNames, kPictureEffectNames + kPictureEffectCount),
+                         picture_effect_index(prefs.picture_effect));
+        form_.add_choice(kWeatherSpeed, "Theme effect speed", {"Slow", "Normal", "Fast"},
+                         prefs.weather_speed);
+        form_.add_slider(kWeatherIntensity, "Theme effect intensity",
+                         prefs.weather_intensity * 100.0f, 0.0f, 100.0f, 5.0f).unit = " %";
+        form_.add_slider(kWeatherCoverage, "Theme effect coverage",
+                         prefs.weather_coverage * 100.0f, 0.0f, 100.0f, 5.0f).unit = " %";
+        form_.add_toggle(kBackgroundVideo, "Hide background movie", !prefs.background_video);
+        form_.add_toggle(kHideWallpaper, "Hide background wallpaper", prefs.hide_wallpaper);
+        add_swatches(form_, kAccent, i18n::marked("App colour"), accents(), look.accent,
+                     look.accent, false, i18n::marked("Changes the accent colour throughout Limitless"));
+        form_.add_slider(kVideoBlur, "Background movie blur", prefs.video_blur * 100.0f,
+                         0.0f, 100.0f, 5.0f).unit = " %";
+        form_.add_slider(kWallpaperBlur, "Wallpaper blur", prefs.wallpaper_blur * 100.0f,
+                         0.0f, 100.0f, 5.0f).unit = " %";
+        form_.add_action(kChooseBackgroundVideo, "Change background video").chevron = true;
+        form_.add_action(kOwnBackground, "Change wallpaper").chevron = true;
+        return;
+    }
+
     form_.add_header("Theme Options");
     std::vector<std::string> style_names = theme_names();
     int base = 0;
@@ -1617,7 +1741,7 @@ void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs
         .unit = " %";
     add_swatches(form_, kHighlight, i18n::marked("Highlight"), highlights(), look.highlight,
                  look.highlight, false, i18n::marked("The selected tab and the focused key"));
-    add_swatches(form_, kAccent, i18n::marked("Accent"), accents(), look.accent, look.accent, false,
+    add_swatches(form_, kAccent, i18n::marked("UI colour"), accents(), look.accent, look.accent, false,
                  i18n::marked("Labels, counts and the text cursor"));
     form_.add_slider(kCorners, tr("Cover corners"), look.corners, 0.0f, 40.0f, 2.0f).unit = " px";
     form_
@@ -1656,6 +1780,15 @@ void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs
     form_.add_choice(kPictureEffect, "Theme Effects",
                      i18n::tr_range(kPictureEffectNames, kPictureEffectNames + kPictureEffectCount),
                      picture_effect_index(prefs.picture_effect));
+    form_.add_choice(kWeatherSpeed, "Theme effect speed", {"Slow", "Normal", "Fast"},
+                     prefs.weather_speed);
+    form_.add_slider(kWeatherIntensity, "Theme effect intensity",
+                     prefs.weather_intensity * 100.0f, 0.0f, 100.0f, 5.0f).unit = " %";
+    form_.add_toggle(kHideWallpaper, "Hide background wallpaper", prefs.hide_wallpaper);
+    form_.add_slider(kVideoBlur, "Background movie blur", prefs.video_blur * 100.0f,
+                     0.0f, 100.0f, 5.0f).unit = " %";
+    form_.add_slider(kWallpaperBlur, "Wallpaper blur", prefs.wallpaper_blur * 100.0f,
+                     0.0f, 100.0f, 5.0f).unit = " %";
     if (own_background_)
     {
         form_.add_action(kClearBackground, tr("Use the sky")).description =
@@ -1709,11 +1842,48 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
     if (!sheet_.is_open())
         return Change::none;
 
-    // L1 and R1 step through the sections from anywhere (and the jumps the
-    // library takes for shelves, as the shelves do).
-    const bool next = input.is_pressed(Action::page_next) || input.is_pressed(Action::jump_next);
-    const bool previous =
-        input.is_pressed(Action::page_prev) || input.is_pressed(Action::jump_prev);
+    // On an emulator page, defer a physical shoulder press until release
+    // so either shoulder can be pressed first without leaving the page.
+    const auto *app = page_app();
+    const bool update_page = section_ == Section::emulators && app != nullptr &&
+                             folder_page_ < 0 && !browsing_ &&
+                             (app->key == "ps5sx2" || app->key == "swanstationps5" ||
+                              (app->title_id == "PPSA99062" &&
+                               !bundled_update_runtime(app->key).empty()));
+    bool next = input.is_pressed(Action::page_next) || input.is_pressed(Action::jump_next);
+    bool previous = input.is_pressed(Action::page_prev) || input.is_pressed(Action::jump_prev);
+    if (update_page)
+    {
+        const bool l1 = input.is_held(Action::page_prev);
+        const bool r1 = input.is_held(Action::page_next);
+        if (l1 && r1 && (input.is_pressed(Action::page_prev) ||
+                         input.is_pressed(Action::page_next)))
+        {
+            pending_emulator_shoulder_ = 0;
+            return Change::check_emulator_update;
+        }
+        if (input.is_pressed(Action::page_prev) && l1)
+        {
+            pending_emulator_shoulder_ = -1;
+            previous = false;
+        }
+        if (input.is_pressed(Action::page_next) && r1)
+        {
+            pending_emulator_shoulder_ = 1;
+            next = false;
+        }
+        if (input.is_pressed(Action::back))
+            pending_emulator_shoulder_ = 0;
+        else if (!l1 && !r1 && pending_emulator_shoulder_ != 0)
+        {
+            next = pending_emulator_shoulder_ > 0;
+            previous = pending_emulator_shoulder_ < 0;
+            pending_emulator_shoulder_ = 0;
+        }
+    }
+    else
+        pending_emulator_shoulder_ = 0;
+
     if (next || previous)
     {
         const auto at = std::find(sections_.begin(), sections_.end(), section_);
@@ -1857,6 +2027,8 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
     {
         if (id == kSaveTheme)
             return Change::save_theme;
+        if (id == kChooseBackgroundVideo)
+            return Change::choose_background_video;
         if (id == kOwnBackground)
             return Change::choose_background;
         if (id == kClearBackground)
@@ -1946,8 +2118,24 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
             return Change::whats_new;
         if (id == kInstallUpdate)
             return Change::install_update;
+        if (id == kSwanStationSettings)
+            return Change::swanstation_settings;
+        if (id == kEmulatorUpdate)
+            return Change::check_emulator_update;
         if (id == kScanEmulators)
             return Change::scan_emulators;
+        if (id == kInstallInternalPkg)
+            return Change::install_internal_pkg;
+        if (id == kInstallUsbPkg)
+            return Change::install_usb_pkg;
+        if (id == kChiralFtp)
+            return Change::chiral_ftp;
+        if (id == kArtSwap)
+            return Change::art_swap;
+        if (id == kGarlicSaves)
+            return Change::garlic_saves;
+        if (id == kTorrentDl)
+            return Change::torrent_dl;
         if (id == kRommServer)
             return Change::type_romm_url;
         if (id == kRommPair)
@@ -2049,7 +2237,8 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
     }
     if (id >= kHomePlatformRow && id < kHomePlatformRow + static_cast<int>(home_platforms_.size()))
     {
-        prefs->set_tab_hidden(home_platforms_[id - kHomePlatformRow].key, !form_.toggle_value(id));
+        prefs->set_tab_hidden(home_platforms_[id - kHomePlatformRow].key,
+                              emulator_page_.empty() ? !form_.toggle_value(id) : form_.toggle_value(id));
         return Change::prefs;
     }
     switch (id)
@@ -2160,10 +2349,28 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
         prefs->blurred_covers = form_.toggle_value(kBlurredCovers);
         return Change::prefs;
     case kBackgroundVideo:
-        prefs->background_video = form_.toggle_value(kBackgroundVideo);
+        prefs->background_video = form_.toggle_value(kBackgroundVideo) != hub_navigation_;
         return Change::prefs;
     case kBackgroundStrength:
         prefs->background_strength = form_.slider_value(kBackgroundStrength) / 100.0f;
+        return Change::prefs;
+    case kWeatherSpeed:
+        prefs->weather_speed = std::clamp(form_.choice_index(id), 0, 2);
+        return Change::prefs;
+    case kWeatherIntensity:
+        prefs->weather_intensity = form_.slider_value(id) / 100.0f;
+        return Change::prefs;
+    case kWeatherCoverage:
+        prefs->weather_coverage = form_.slider_value(id) / 100.0f;
+        return Change::prefs;
+    case kVideoBlur:
+        prefs->video_blur = form_.slider_value(id) / 100.0f;
+        return Change::prefs;
+    case kWallpaperBlur:
+        prefs->wallpaper_blur = form_.slider_value(id) / 100.0f;
+        return Change::prefs;
+    case kHideWallpaper:
+        prefs->hide_wallpaper = form_.toggle_value(id);
         return Change::prefs;
     case kPictureEffect:
         prefs->picture_effect = kPictureEffects[std::clamp(form_.choice_index(kPictureEffect), 0,

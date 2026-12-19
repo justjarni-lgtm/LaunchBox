@@ -1,0 +1,1268 @@
+diff --git a/port/CMakeLists.txt b/port/CMakeLists.txt
+index 3ff9517..43879bb 100644
+--- a/port/CMakeLists.txt
++++ b/port/CMakeLists.txt
+@@ -452,6 +452,10 @@ execute_process(COMMAND git -C "${CMAKE_CURRENT_LIST_DIR}/.." rev-parse --short=
+ if(NOT PLAYTENDOH_COMMIT)
+ 	set(PLAYTENDOH_COMMIT "unknown")
+ endif()
++option(LIMITLESS_BUNDLED "Build the Wii U, DS and 3DS runtime for Limitless" OFF)
++if(LIMITLESS_BUNDLED)
++	target_compile_definitions(CemuPS5 PUBLIC LIMITLESS_BUNDLED=1)
++endif()
+ target_compile_definitions(CemuPS5 PUBLIC PLAYTENDOH_COMMIT="${PLAYTENDOH_COMMIT}")
+ # A debug build (make release DEBUG=1): what helps develop and test the app on a console, kept out of a
+ # release. Now PS5_DevLoop's grab: the frame shown, on request (devloop/grab.h; the launcher's in ui/gfx.cpp)
+diff --git a/port/app/emulator.cpp b/port/app/emulator.cpp
+index e0ea316..96def64 100644
+--- a/port/app/emulator.cpp
++++ b/port/app/emulator.cpp
+@@ -98,6 +98,9 @@ namespace ps5emu
+ 		bool s_firstStart = false;
+ 		bool s_coreStarted = false; // Cemu's settings are loaded: this session is Cemu's
+ 		bool s_keepGameList = false; // Options::keepGameList, for LibraryInit
++#ifdef LIMITLESS_BUNDLED
++		std::string s_launchFolder;
++#endif
+ 		std::atomic<bool> s_exitAfterGame{false}; // SetExitAfterGame: read by the in-game menus' threads
+ 		// the draws Cemu records in a command buffer before it submits it (PS5Cemu_SubmitDraws)
+ 		constexpr uint32_t kCemuSubmitDraws = 300;
+@@ -329,8 +332,13 @@ namespace ps5emu
+ 			}
+ 			fsc_init(); // the game scan mounts each title to read it; CafeSystem::Initialize starts it over
+ 			CafeTitleList::Initialize(ActiveSettings::GetUserDataPath("title_list_cache.xml"));
+-			for (auto& it : GetConfig().game_paths)
+-				CafeTitleList::AddScanPath(_utf8ToPath(it));
++			auto scanFolders = GetConfig().game_paths;
++#ifdef LIMITLESS_BUNDLED
++			if (!s_launchFolder.empty() && std::find(scanFolders.begin(), scanFolders.end(), s_launchFolder) == scanFolders.end())
++				scanFolders.push_back(s_launchFolder);
++#endif
++			for (const auto& folder : scanFolders)
++				CafeTitleList::AddScanPath(_utf8ToPath(folder));
+ 			const fs::path mlcPath = ActiveSettings::GetMlcPath();
+ 			if (!mlcPath.empty())
+ 				CafeTitleList::SetMLCPath(mlcPath);
+@@ -343,7 +351,7 @@ namespace ps5emu
+ 			else
+ 			{
+ 				CafeTitleList::Refresh();
+-				archives::StartScan(GetConfig().game_paths); // the games in archives, which Cemu's scan does not read
++				archives::StartScan(scanFolders); // the games in archives, which Cemu's scan does not read
+ 			}
+ 			CafeSaveList::Initialize();
+ 			if (!mlcPath.empty())
+@@ -582,6 +590,9 @@ namespace ps5emu
+ 			return;
+ 		s_coreState = 1;
+ 		s_keepGameList = options.keepGameList;
++#ifdef LIMITLESS_BUNDLED
++		s_launchFolder = options.launchFolder;
++#endif
+ 		const uint64_t started = sceKernelGetProcessTime();
+ 		s_coreThread = std::thread([options, started] {
+ 			std::string error;
+@@ -642,10 +653,15 @@ namespace ps5emu
+ 		{
+ 			config.game_paths = folders;
+ 			CafeTitleList::ClearScanPaths();
+-			for (const std::string& folder : config.game_paths)
++			auto scanFolders = config.game_paths;
++#ifdef LIMITLESS_BUNDLED
++			if (!s_launchFolder.empty() && std::find(scanFolders.begin(), scanFolders.end(), s_launchFolder) == scanFolders.end())
++				scanFolders.push_back(s_launchFolder);
++#endif
++			for (const std::string& folder : scanFolders)
+ 				CafeTitleList::AddScanPath(_utf8ToPath(folder));
+ 			CafeTitleList::Refresh();
+-			archives::StartScan(config.game_paths);
++			archives::StartScan(scanFolders);
+ 			ps5log::Line("[emu] games folder is now {}", options.gamesFolder);
+ 		}
+ 		GetConfigHandle().Save();
+@@ -984,7 +1000,7 @@ namespace ps5emu
+ 			}
+ 			if (ps5ingame::TakeSaveRequest())
+ 				SaveInGameSettings();
+-			if (ps5ingame::TakeLibraryRequest())
++			if (ps5ingame::TakeLibraryRequest() || ps5pad::TakeReturnShortcut())
+ 			{
+ 				SaveInGameSettings();
+ 				ps5log::Line("[emu] back to the library: stopping the game");
+@@ -1115,14 +1131,22 @@ namespace ps5emu
+ 		ps5cheats::Stop();
+ 		ps5shots::Stop();
+ 		ps5esdeget::Stop();
+-		ps5update::WaitForCheck(10000);
++		#ifdef LIMITLESS_BUNDLED
++        ps5update::WaitForCheck(500);
++#else
++        ps5update::WaitForCheck(10000);
++#endif
+ 		ps5log::Line("[emu] the game is over: PS5Cemu closes (a home screen tile's --exit-after-game)");
+ 		if (s_coreStarted)
+ 			GetConfigHandle().Save();
+ 		ps5log::FlushAll();
+ 		LeaveEndingToSystem();
+ 		// as Forwarder Manager closes itself: the system ends the process
++#ifdef LIMITLESS_BUNDLED
++		const int result = sceSystemServiceLoadExec(ps5paths::Eboot().c_str(), nullptr);
++#else
+ 		const int result = sceSystemServiceLoadExec("exit", nullptr);
++#endif
+ 		if (result == 0)
+ 			for (int i = 0; i < 100; i++)
+ 				sceKernelUsleep(100000);
+@@ -1181,5 +1205,9 @@ void PS5Cemu_FrameGenActive(bool active, uint32 refreshes)
+ 
+ std::string PS5Cemu_FrameGenNetwork()
+ {
++	#ifdef LIMITLESS_BUNDLED
++	return ps5paths::Assets() + "/mihawkgen/network.fgw";
++#else
+ 	return ps5paths::AppDir() + "/eden/mihawkgen/network.fgw";
++#endif
+ }
+diff --git a/port/app/emulator.h b/port/app/emulator.h
+index 70c38e2..b15a03e 100644
+--- a/port/app/emulator.h
++++ b/port/app/emulator.h
+@@ -57,6 +57,9 @@ namespace ps5emu
+ 		// the games folder (a network share's, #75) not looked through as Cemu starts: the titles of its
+ 		// last look (title_list_cache.xml) as they are, until Rescan
+ 		bool keepGameList = false;
++#ifdef LIMITLESS_BUNDLED
++		std::string launchFolder;
++#endif
+ 	};
+ 
+ 	// Paths, settings (with PS5 defaults on first start), MLC, graphic packs, controllers and
+diff --git a/port/app/ingame.cpp b/port/app/ingame.cpp
+index bd84bc5..f057653 100644
+--- a/port/app/ingame.cpp
++++ b/port/app/ingame.cpp
+@@ -377,11 +377,16 @@ namespace
+ 		// tr: the remote touch screen's row: which screen a phone or a tablet shows
+ 		rows.push_back(ps5menu::RemoteRow(Tr("The GamePad's screen")));
+ 		// a home screen tile's game closes the app instead, as the row says (#48)
++#ifdef LIMITLESS_BUNDLED
++		Row library = {"library", Tr("Exit to Limitless"), "", false,
++			Tr("Closes the game and returns to Limitless. Unsaved progress is lost. Hold Cross.")};
++#else
+ 		Row library = ps5emu::ExitAfterGame() ?
+ 			Row{"library", Tr("Quit to the home screen"), "", false,
+ 				Tr("Closes the game and Playtendoh. Unsaved progress is lost. Hold Cross.")} :
+ 			Row{"library", Tr("Quit to the library"), "", false,
+ 				Tr("Closes the game and goes to the library. Unsaved progress is lost. Hold Cross.")};
++#endif
+ 		library.apart = true;
+ 		library.hold = true;
+ 		rows.push_back(library);
+diff --git a/port/app/ingame3ds.cpp b/port/app/ingame3ds.cpp
+index 97fb8ad..f4d3b95 100644
+--- a/port/app/ingame3ds.cpp
++++ b/port/app/ingame3ds.cpp
+@@ -850,11 +850,16 @@ namespace ps5ingame3ds
+ 			}
+ 			rows.push_back(std::move(buttons));
+ 			// a home screen tile's game closes the app instead, as the row says (#48)
++#ifdef LIMITLESS_BUNDLED
++			Row library = {"library", Tr("Exit to Limitless"), "", false,
++				Tr("Closes the game and returns to Limitless. Unsaved progress is lost. Hold Cross.")};
++#else
+ 			Row library = ps5emu::ExitAfterGame() ?
+ 				Row{"library", Tr("Quit to the home screen"), "", false,
+ 					Tr("Closes the game and Playtendoh. Unsaved progress is lost. Hold Cross.")} :
+ 				Row{"library", Tr("Quit to the library"), "", false,
+ 					Tr("Closes the game and goes to the library. Unsaved progress is lost. Hold Cross.")};
++#endif
+ 			library.apart = true;
+ 			library.hold = true;
+ 			// loading a state, as a row too: held, as the quick action is
+diff --git a/port/app/paths.h b/port/app/paths.h
+index 2ffbf38..4fcd9c1 100644
+--- a/port/app/paths.h
++++ b/port/app/paths.h
+@@ -28,16 +28,13 @@
+ 
+ namespace ps5paths
+ {
+-	constexpr const char* kTitleId = "PPSA99360";
+-	constexpr const char* kInstallDir = "/data/homebrew/PPSA99360";
+-	constexpr const char* kMountedEboot = "/data/homebrew/PPSA99360/eboot.bin";
+-	// where the PS5 mounts the app it runs, whatever ShadowMountPlus mounted it from (a folder on
+-	// /data, an extended storage or USB drive, or an image)
+-	constexpr const char* kSystemMount = "/system_ex/app/PPSA99360";
+-	// ShadowMountPlus's record of that source: mount.lnk holds the folder's path, mount_img.lnk is
+-	// there for an image
+-	constexpr const char* kMountRecord = ECAM_MOUNT_RECORD;
+-	constexpr const char* kImageMountRecord = "/user/app/PPSA99360/mount_img.lnk";
++	constexpr const char* kTitleId = "PPSA99062";
++	constexpr const char* kInstallDir = "/data/homebrew/PPSA99062";
++	constexpr const char* kMountedEboot = "/data/homebrew/PPSA99062/eboot.bin";
++	constexpr const char* kSystemMount = "/system_ex/app/PPSA99062";
++	constexpr const char* kMountRecord = "/user/app/PPSA99062/mount.lnk";
++	constexpr const char* kImageMountRecord = "/user/app/PPSA99062/mount_img.lnk";
++	constexpr const char* kSandboxApp = "/mnt/sandbox/PPSA99062_000/app0";
+ 
+ // where PS5-ECAM writes everything, unless DecideRoot finds a folder of its own on the app's
+ // drive: on the console /data/ps5cemu; the launcher's preview on a PC (tools/preview-shell.sh) gives
+@@ -292,7 +289,7 @@ namespace ps5paths
+ 			struct stat info{};
+ 			return stat((folder + "/eboot.bin").c_str(), &info) == 0 && S_ISREG(info.st_mode);
+ 		};
+-		for (const char* candidate : {"/app0", kSystemMount, kInstallDir, "/mnt/sandbox/PPSA99360_000/app0"})
++		for (const char* candidate : {"/app0", kSystemMount, kInstallDir, kSandboxApp})
+ 			if (holdsApp(candidate))
+ 				return std::string(candidate);
+ 		// none of those: the folder ShadowMountPlus recorded (MountSource checks it holds the app),
+@@ -383,7 +380,10 @@ namespace ps5paths
+ 	}
+ 
+ 	inline std::string Eboot() { return AppDir() + "/eboot.bin"; }
+-	inline std::string Assets() { return AppDir() + "/assets"; }
++	inline std::string Assets()
++	{
++		return AppDir() + "/playtendoh/assets";
++	}
+ 	// Cemu's read-only data (gameProfiles, resources)
+ 	inline std::string CemuData() { return Assets() + "/cemu"; }
+ }
+diff --git a/port/azahar/core.cpp b/port/azahar/core.cpp
+index 939b367..cf1d4ad 100644
+--- a/port/azahar/core.cpp
++++ b/port/azahar/core.cpp
+@@ -2,8 +2,7 @@
+ // PS5-ECAM: Azahar's core on the PS5 (azahar.h), built in Azahar's tree against its libraries
+ // (tools/build-azahar.sh) and linked into the app with Cemu.
+ //
+-//  - its data under Root(): the 3DS's storage (sdmc, nand), sysdata (where an aes_keys.txt takes the
+-//    place of the keys built in: Azahar plays no encrypted game), the shader cache, its log
++//  - its data under Root(): the 3DS's storage (sdmc, nand), sysdata (where aes_keys.txt supplies keys for supported encrypted cartridge images), the shader cache, its log
+ //    (log/azahar_log.txt);
+ //  - the window is VideoOut, a VK_KHR_display surface (ps5/vulkan_display.h) for Azahar's own
+ //    Vulkan renderer, whose instance takes RADV's vkGetInstanceProcAddr (the hooks below, which
+@@ -621,9 +620,7 @@ namespace ps5azahar
+ 			case Status::ErrorGetLoader: return ps5lang::Tr("This is not a 3DS game Playtendoh can start.");
+ 			case Status::ErrorLoader: return ps5lang::Tr("The game could not be loaded.");
+ 			case Status::ErrorLoader_ErrorEncrypted:
+-				// Azahar plays no encrypted game, whatever keys it has (NCCHContainer, "Encrypted NCCH are not
+-				// supported"): aes_keys.txt does not change that
+-				return ps5lang::Tr("This game is encrypted. Decrypt it on your 3DS with GodMode9 first.");
++				return ps5lang::Tr("Could not decrypt the cartridge. Check your 3DS keys and seed data, or use a decrypted dump.");
+ 			case Status::ErrorLoader_ErrorInvalidFormat: return ps5lang::Tr("The game's format is not supported.");
+ 			case Status::ErrorLoader_ErrorGbaTitle: return ps5lang::Tr("GBA Virtual Console games are not supported.");
+ 			case Status::ErrorSystemMode: return ps5lang::Tr("The game's system mode could not be found.");
+@@ -863,6 +860,8 @@ namespace ps5azahar
+ 			if (refused != Status::Success)
+ 			{
+ 				error = LoadError(refused);
++				if (refused == Status::ErrorLoader_ErrorEncrypted && (extension == ".cia" || extension == ".zcia"))
++					error = ps5lang::Tr("Azahar rejected the installed 3DS content as encrypted. Install a decrypted copy of the game before launching it.");
+ 				ps5log::Line("[azahar] {} refused before it started (loader {}): {}", path, (int)mode, error);
+ 				return false;
+ 			}
+@@ -1082,7 +1081,7 @@ namespace ps5azahar
+ 				ps5log::Line("[azahar] no state for the quit after 8 s: quitting without it");
+ 				s_stop = true;
+ 			}
+-			if (ps5ingame3ds::TakeLibraryRequest())
++			if (ps5ingame3ds::TakeLibraryRequest() || ps5pad::TakeReturnShortcut())
+ 			{
+ 				// a state to go on from first (Resume where you left off), then the quit; not for Artic Base,
+ 				// whose game is the 3DS's
+diff --git a/port/frontend/shell/shell.cpp b/port/frontend/shell/shell.cpp
+index 04365fd..97d3446 100644
+--- a/port/frontend/shell/shell.cpp
++++ b/port/frontend/shell/shell.cpp
+@@ -217,6 +217,11 @@ namespace ps5shell
+ 			SaveSettings();
+ 		}
+ 		const NewsThen then = firstStart ? NewsThen::Welcome : SetupNeeded() ? NewsThen::Setup : updated ? NewsThen::NewOptions : NewsThen::Side;
++#ifdef LIMITLESS_BUNDLED
++		if (!m_status.autoLaunch.empty())
++			OpenSide(m_side, true);
++		else
++#endif
+ 		if (news)
+ 			WhatsNewOpen(then);
+ 		else if (then == NewsThen::Welcome)
+@@ -404,6 +409,20 @@ namespace ps5shell
+ 			0.0, 0.05);
+ 		m_lastFrame = m_now;
+ 		m_iconLookedThisFrame = false;
++#ifdef LIMITLESS_BUNDLED
++		// Limitless has already displayed the launch animation. Poll the library
++		// and unpacker without presenting a second launcher or accepting input.
++		if (m_status.coreStarting)
++			PollCore();
++		PollGames();
++		PollAutoLaunch();
++		if (m_unpack.open)
++			PollUnpacking();
++		if (m_launch.active)
++			m_done = true;
++		sceKernelUsleep(16000);
++		return;
++#endif
+ 		if (++m_frames % 120 == 0)
+ 			ps5pad::Rescan(); // controllers joining or leaving, about every two seconds
+ 
+@@ -1458,7 +1477,12 @@ namespace ps5shell
+ 			ps5log::Line("[launcher] the tile's game did not start: {}", why);
+ 			if (m_status.autoLaunchFrontend)
+ 				ps5esde::BackToFrontend(m_settings, why); // EmulationStation's: it says why
++#ifdef LIMITLESS_BUNDLED
++			s_failure = why;
++			m_failed = true;
++#else
+ 			OpenHelp(Tr("The tile's game could not start"), why);
++#endif
+ 		};
+ 		if (m_side != m_status.autoLaunchSide)
+ 		{
+diff --git a/port/main_ps5.cpp b/port/main_ps5.cpp
+index 10829d6..d4fe7cc 100644
+--- a/port/main_ps5.cpp
++++ b/port/main_ps5.cpp
+@@ -58,6 +58,7 @@
+ #include <cctype>
+ #include <sys/sysctl.h>
+ #include <cstdio>
++#include <cstring>
+ #include <cstdlib>
+ #include <ctime>
+ #include <filesystem>
+@@ -234,6 +235,31 @@ namespace
+ 	TileGame ReadArguments(int argc, char* argv[], const ps5settings::Launcher& settings)
+ 	{
+ 		TileGame tile;
++#ifdef LIMITLESS_BUNDLED
++		const std::string request = ps5paths::AppDir() + "/playtendoh/launch-once.txt";
++		char rom[4096] = {}, side[16] = {};
++		FILE* file = std::fopen(request.c_str(), "r");
++		if (!file)
++			return tile;
++		const bool read = std::fgets(rom, sizeof(rom), file) && std::fgets(side, sizeof(side), file);
++		std::fclose(file);
++		if (unlink(request.c_str()) != 0 || !read || rom[0] != '/')
++			return tile;
++		char* newline = std::strchr(rom, '\n');
++		if (!newline || std::strchr(rom, '\r'))
++			return tile;
++		*newline = 0;
++		const std::string system(side);
++		if (system == "3ds\n")
++			tile.side = ps5launcher::System::N3ds;
++		else if (system == "ds\n")
++			tile.side = ps5launcher::System::Nds;
++		else if (system != "wiiu\n")
++			return tile;
++		tile.rom = ps5paths::Moved(rom);
++		tile.exitAfterGame = true;
++		return tile;
++#endif
+ 		for (int i = 0; i < argc; i++)
+ 		{
+ 			const std::string arg = argv[i] ? argv[i] : "";
+@@ -346,7 +372,9 @@ int main(int argc, char* argv[])
+ 		// the data folder may be on the one the app is installed on (app/paths.h, #52), and the boot
+ 		// log goes in it
+ 		ps5privilege::ReachFolders({early.gamesFolder, early.n3ds.gamesFolder, early.nds.gamesFolder});
++#ifndef LIMITLESS_BUNDLED
+ 		ps5paths::DecideRoot();
++#endif
+ 		// a folder for each system, asked for at the last start (or left unfinished by a power cut):
+ 		// moved before any system's folder is decided or a file of theirs opened (the log's rotation
+ 		// opens Cemu's log.txt), and said in the log once it is open
+@@ -381,6 +409,16 @@ int main(int argc, char* argv[])
+ 	// the update notice, on a fresh start only (not each time a game hands back to the library)
+ 	const bool freshStart = settings.side.empty();
+ 	const TileGame tile = ReadArguments(argc, argv, settings);
++#ifdef LIMITLESS_BUNDLED
++	const auto launchFolder = std::filesystem::path(tile.rom).parent_path().string();
++#endif
++#ifdef LIMITLESS_BUNDLED
++	if (tile.rom.empty() || !privileges.filesystem)
++	{
++		ps5emu::ExitApp();
++		return 1;
++	}
++#endif
+ 	// reports to the project (app/reports.h), only with the player's yes: the app and the console once,
+ 	// and the values the scrubber takes out by name
+ 	ps5reports::SetFolder(ps5paths::Root() + "/reports");
+@@ -398,7 +436,9 @@ int main(int argc, char* argv[])
+ 		ps5reports::SetSecrets(secrets);
+ 	}
+ 	// before anything below can end a game's report (Eden's result, ps5reports::Ended)
++#ifndef LIMITLESS_BUNDLED
+ 	ps5reports::SetEnabled(ps5reports::Available() && privileges.filesystem && settings.ui.reports);
++#endif
+ 	if (!tile.rom.empty())
+ 		ps5log::Line("[main] a home screen tile: --rom {}{} ({} side)", tile.rom, tile.exitAfterGame ? " --exit-after-game" : "",
+ 			ps5launcher::SideTitle(tile.side));
+@@ -767,8 +807,12 @@ int main(int argc, char* argv[])
+ 		{
+ 			ps5log::Line("[main] the 3DS side: Cemu's emulated Wii U is not started");
+ 			status.diagnostics.push_back(ps5lang::Tr("This session: Azahar (3DS); Cemu's emulated Wii U is not started"));
++#ifdef LIMITLESS_BUNDLED
++			ps5azahar::StartScan(launchFolder);
++#else
+ 			if (!keepList(system, settings.n3ds.gamesFolder))
+ 				ps5azahar::StartScan(settings.n3ds.gamesFolder);
++#endif
+ 			ps5emu::LogMemory(); // the 3DS side's start, against Cemu's
+ 			return;
+ 		}
+@@ -792,8 +836,12 @@ int main(int argc, char* argv[])
+ 		{
+ 			ps5log::Line("[main] the DS side: Cemu's emulated Wii U is not started");
+ 			status.diagnostics.push_back(ps5lang::Tr("This session: melonDS (DS); Cemu's emulated Wii U is not started"));
++#ifdef LIMITLESS_BUNDLED
++			ps5melonds::StartScan(launchFolder);
++#else
+ 			if (!keepList(system, settings.nds.gamesFolder))
+ 				ps5melonds::StartScan(settings.nds.gamesFolder);
++#endif
+ 			ps5emu::LogMemory();
+ 			return;
+ 		}
+@@ -805,7 +853,11 @@ int main(int argc, char* argv[])
+ 		// app opens at once (the launcher polls it, and says why when it fails)
+ 		status.coreStarting = true;
+ 		ps5emu::Options options = Options(settings);
++#ifdef LIMITLESS_BUNDLED
++		options.launchFolder = launchFolder;
++#else
+ 		options.keepGameList = keepList(system, settings.gamesFolder);
++#endif
+ 		ps5emu::StartCore(options);
+ 		if (!privileges.jit)
+ 			ps5notify::Send(ps5lang::Tr("No JIT memory: Wii U games will run much slower. Is PPSA99360 in your HEN's app jailbreak list?"));
+@@ -815,8 +867,10 @@ int main(int argc, char* argv[])
+ 	// to every user in /data/ps5cemu: at each start, as a game stops the walk
+ 	if (privileges.filesystem)
+ 		ps5filemodes::Start();
++#ifndef LIMITLESS_BUNDLED
+ 	if (freshStart && privileges.filesystem)
+ 		ps5update::Start();
++#endif
+ 	bool reportsFirstLook = true; // the session before this process's: its log is boot.prev.log
+ 	// how long the app took to get here, from the PS5 starting it: the launcher's first frame follows
+ 	ps5log::Line("[main] the launcher starts {} ms into the app", sceKernelGetProcessTime() / 1000);
+@@ -841,6 +895,15 @@ int main(int argc, char* argv[])
+ 		}
+ 		// how games run (the launcher's badges): the site's newest, fetched once a launch while the launcher is up
+ 		ps5compat::StartFetch();
++#ifdef LIMITLESS_BUNDLED
++		if (status.autoLaunch.empty())
++		{
++			if (!error.empty())
++				ps5notify::Send(error);
++			ps5emu::ExitApp();
++			return 1;
++		}
++#endif
+ 		std::optional<ps5launcher::Choice> choice;
+ 		const ps5shell::Outcome outcome = ps5shell::Run(settings, status, prepare, choice);
+ 		const uint64_t stopping = sceKernelGetProcessTime();
+@@ -873,9 +936,22 @@ int main(int argc, char* argv[])
+ 			ps5notify::Send(why.empty() ? ps5lang::TrF("The launcher could not start. See the boot log in {0}/logs.", ps5paths::Root()) :
+ 										  // tr: {0} is why; {1} the app's data folder: /data/ps5cemu, or the PS5CEMU-HAR-data folder on the app's drive
+ 										  ps5lang::TrF("The launcher could not start: {0}. The boot log in {1}/logs has more.", why, ps5paths::Root()));
++#ifdef LIMITLESS_BUNDLED
++			ps5emu::ExitApp();
++			return 1;
++#else
+ 			for (;;)
+ 				sceKernelUsleep(1000000);
++#endif
++		}
++#ifdef LIMITLESS_BUNDLED
++		if (choice->system != tile.side || !IsTileGame(tile, choice->game))
++		{
++			ps5emu::ExitApp();
++			return 1;
+ 		}
++		status.autoLaunch.clear();
++#endif
+ 		const ps5emu::Game& game = choice->game;
+ 		// what the emulator starts: an archived game's unpacked copy (app/game_archives.h); the game's
+ 		// settings, saves and tile stay the archive's
+@@ -903,7 +979,11 @@ int main(int argc, char* argv[])
+ 			ps5log::Line("[main] Playtendoh did not start again: {} starts in this process", game.name);
+ 		}
+ 		// a tile's game that closes the app after it: its in-game menu says so instead of the library (#48)
++#ifdef LIMITLESS_BUNDLED
++		ps5emu::SetExitAfterGame(true);
++#else
+ 		ps5emu::SetExitAfterGame(tile.exitAfterGame && IsTileGame(tile, game));
++#endif
+ 		// the side's settings, and the game's own over them
+ 		const ps5settings::Launcher forGame = ps5settings::ForGame(settings, side, game.titleId);
+ 		if (ps5settings::HasOwn(settings, side, game.titleId))
+@@ -1003,8 +1083,13 @@ int main(int argc, char* argv[])
+ 			if (ps5melonds::CoreTouched())
+ 			{
+ 				// the screens took VideoOut: show why from a fresh process
++#ifdef LIMITLESS_BUNDLED
++				ps5notify::Send(error);
++				ps5emu::ExitApp();
++#else
+ 				RememberSide("ds", error);
+ 				ps5emu::RestartToLibrary();
++#endif
+ 				return 1;
+ 			}
+ 			status.launchErrorDs = error;
+@@ -1031,8 +1116,13 @@ int main(int argc, char* argv[])
+ 			if (ps5azahar::CoreTouched())
+ 			{
+ 				// Azahar's core is half started: show why from a fresh process
++#ifdef LIMITLESS_BUNDLED
++				ps5notify::Send(error);
++				ps5emu::ExitApp();
++#else
+ 				RememberSide("3ds", error);
+ 				ps5emu::RestartToLibrary();
++#endif
+ 				return 1;
+ 			}
+ 			status.launchError3ds = error;
+@@ -1066,8 +1156,13 @@ int main(int argc, char* argv[])
+ 			continue;
+ 		}
+ 		// Cemu's renderer holds VideoOut: show the reason from a fresh process
++#ifdef LIMITLESS_BUNDLED
++		ps5notify::Send(error);
++		ps5emu::ExitApp();
++#else
+ 		RememberSide("wiiu", error);
+ 		ps5emu::RestartToLibrary();
++#endif
+ 		return 1;
+ 	}
+ }
+diff --git a/port/melonds/core.cpp b/port/melonds/core.cpp
+index 5c8c971..5b36c29 100644
+--- a/port/melonds/core.cpp
++++ b/port/melonds/core.cpp
+@@ -1232,7 +1232,7 @@ namespace ps5melonds
+ 				ps5log::Line("[ds] no state for the quit after 8 s: quitting without it");
+ 				s_stop = true;
+ 			}
+-			if (ps5ingame3ds::TakeLibraryRequest())
++			if (ps5ingame3ds::TakeLibraryRequest() || ps5pad::TakeReturnShortcut())
+ 			{
+ 				// a state to go on from first (Resume where you left off), made between two frames, then the quit
+ 				ps5log::Line("[ds] back to the library");
+diff --git a/port/ps5/pad.cpp b/port/ps5/pad.cpp
+index 8b42c79..63f8267 100644
+--- a/port/ps5/pad.cpp
++++ b/port/ps5/pad.cpp
+@@ -79,6 +79,7 @@ namespace ps5pad
+ 		bool s_initialized = false;
+ 		std::atomic<bool> s_vibrationEnabled{true};
+ 		std::atomic<Shortcut> s_pendingShortcut{Shortcut::None};
++		std::atomic<bool> s_returnShortcut{false};
+ 		std::array<std::atomic<bool>, kMaxPlayers> s_touchpadButton{};
+ 		std::atomic<uint32_t> s_turbo{0};
+ 		std::atomic<bool> s_stateShortcuts{false};
+@@ -281,6 +282,24 @@ namespace ps5pad
+ 		slot.filteredAt = now;
+ 		auto pressed = [&](uint32_t mask) { return (buttons & mask) && !(previous & mask); };
+ 		Filtered result{buttons & ~kTouchPad, false};
++#ifdef LIMITLESS_BUNDLED
++		constexpr uint32_t returnChord = kL1 | kR1 | kL2 | kR2 | kL3 | kR3;
++		if (player == 0 && (buttons & returnChord) == returnChord)
++		{
++			if ((previous & returnChord) != returnChord)
++				s_returnShortcut.store(true);
++			result.buttons &= ~returnChord;
++			return result;
++		}
++        constexpr uint32_t menuChord = kL1 | kOptions;
++        if (player == 0 && (buttons & menuChord) == menuChord)
++        {
++            if ((previous & menuChord) != menuChord)
++                s_pendingShortcut = Shortcut::Menu;
++            result.buttons &= ~menuChord;
++            return result;
++        }
++#endif
+ 		if (buttons & kTouchPad)
+ 		{
+ 			if (!(previous & kTouchPad))
+@@ -357,6 +376,11 @@ namespace ps5pad
+ 		return s_pendingShortcut.exchange(Shortcut::None);
+ 	}
+ 
++	bool TakeReturnShortcut()
++	{
++		return s_returnShortcut.exchange(false);
++	}
++
+ 	void SetStateShortcuts(bool on)
+ 	{
+ 		s_stateShortcuts = on;
+diff --git a/port/ps5/pad.h b/port/ps5/pad.h
+index 295e61a..2ed79c6 100644
+--- a/port/ps5/pad.h
++++ b/port/ps5/pad.h
+@@ -137,6 +137,7 @@ namespace ps5pad
+ 	uint32_t ApplyTurbo(uint32_t buttons);
+ 	// The next shortcut pressed since the last call (or None).
+ 	Shortcut TakeShortcut();
++	bool TakeReturnShortcut();
+ 	// Whether touchpad click + Square and + Triangle are the save state shortcuts: on while a 3DS or
+ 	// DS game runs, off otherwise (the Wii U's games keep the buttons)
+ 	void SetStateShortcuts(bool on);
+diff --git a/tools/build-cemu.sh b/tools/build-cemu.sh
+index f25f5dd..7cc559d 100644
+--- a/tools/build-cemu.sh
++++ b/tools/build-cemu.sh
+@@ -42,6 +42,7 @@ options=(
+     # here, so a new address configures again rather than the one the cache kept
+     -DPLAYTENDOH_REPORT_URL="$report_url"
+     # a debug build (make DEBUG=1, port/CMakeLists.txt): here too, so a change of it configures again
++    -DLIMITLESS_BUNDLED="${LIMITLESS_BUNDLED:-OFF}"
+     -DPLAYTENDOH_DEBUG="${PLAYTENDOH_DEBUG:-OFF}"
+     -DENABLE_VCPKG=OFF -DENABLE_WXWIDGETS=OFF -DENABLE_OPENGL=OFF -DENABLE_METAL=OFF -DENABLE_VULKAN=ON
+     -DENABLE_DISCORD_RPC=OFF -DENABLE_HIDAPI=OFF -DENABLE_SDL=OFF -DENABLE_LIBUSB=OFF -DENABLE_CUBEB=OFF
+diff --git a/tools/package.sh b/tools/package.sh
+index a7263e6..779b255 100644
+--- a/tools/package.sh
++++ b/tools/package.sh
+@@ -131,6 +131,7 @@ cp "$PS5CEMU_ROOT/sce_sys/pic0.dds" "$app/sce_sys/pic0.dds"
+ cp "$PS5CEMU_ROOT/sce_sys/pic0.dds" "$app/sce_sys/pic1.dds"
+ bash "$boilerplate/tools/validate-assets.sh" "$app/sce_sys" >/dev/null
+ 
++if [[ ${LIMITLESS_BUNDLED:-OFF} != ON ]]; then
+ # The /data helper elfldr runs when the HEN does not jailbreak PS5Cemu (port/ps5/privilege.h).
+ # It serves one title only: the boilerplate's, made PS5Cemu's.
+ helper=$work/elevation
+@@ -147,6 +148,8 @@ python3 -B "$boilerplate/tools/validate-elevation-helper.py" "$app/sandbox-eleva
+ # made into /data/homebrew, where the app's sandbox cannot make folders (port/payloads)
+ make -s -C "$PS5CEMU_ROOT/port/payloads" PS5_PAYLOAD_SDK="$PS5_PAYLOAD_SDK" OUTPUT="$app/tile-installer.elf"
+ 
++fi
++
+ # The launcher (port/ui): Lexend's four weights as one signed-distance atlas
+ # (tools/render-sdf-font.sh, committed), three as TrueType for the in-game menus' ImGui
+ # (tools/render-menu-fonts.py, committed) and their licence, the menu's sounds and the music
+@@ -169,6 +172,15 @@ cp "$work/icons/ui/icons/ps5cemu-72.tga" "$work/icons/ui/icons/azahar-72.tga" "$
+ # Cemu's read-only data: game profiles, and the Wii U's system fonts games draw text with.
+ mkdir -p "$app/assets/cemu/resources"
+ cp -a "$deps/Cemu/bin/gameProfiles" "$app/assets/cemu/"
++if [[ ${LIMITLESS_BUNDLED:-OFF} == ON ]]; then
++    mkdir -p "$app/assets/mihawkgen"
++    install -m644 "$deps/PS5_MihawkGen/framegen/models/network.fgw" "$app/assets/mihawkgen/"
++    install -m644 "$deps/PS5_MihawkGen/LICENSE.md" "$app/assets/mihawkgen/"
++    install -m644 "$PS5CEMU_ROOT/LICENSE" "$app/"
++    install -Dm644 "$deps/Cemu/LICENSE.txt" "$app/assets/licenses/Cemu.txt"
++    install -m644 "$deps/PS5_Azahar/license.txt" "$app/assets/licenses/Azahar.txt"
++    install -m644 "$deps/melonDS/LICENSE" "$app/assets/licenses/melonDS.txt"
++fi
+ # the certificate authorities curl checks GitHub against for the update notice (app/updates.cpp):
+ # the console has no store of its own, so the build system's goes along
+ cp /etc/ssl/certs/ca-certificates.crt "$app/assets/cacert.pem"
+diff --git a/patches/azahar/0037-Accept-verified-plaintext-NCCH-with-stale-crypto-flag.patch b/patches/azahar/0037-Accept-verified-plaintext-NCCH-with-stale-crypto-flag.patch
+new file mode 100644
+index 0000000..269ac8a
+--- /dev/null
++++ b/patches/azahar/0037-Accept-verified-plaintext-NCCH-with-stale-crypto-flag.patch
+@@ -0,0 +1,593 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Limitless Contributors <limitless@localhost>
++Date: Fri, 18 Dec 2026 16:00:00 +0000
++Subject: [PATCH] Read encrypted NCSD cartridges with local keys
++
++Authenticate headers, decrypt sections on demand, and leave CIA installation
++authorization in place. Accept verified plaintext with a stale crypto flag.
++---
++diff --git a/src/core/file_sys/ncch_container.cpp b/src/core/file_sys/ncch_container.cpp
++index 666d603..bcae3c9 100644
++--- a/src/core/file_sys/ncch_container.cpp
+++++ b/src/core/file_sys/ncch_container.cpp
++@@ -2,6 +2,8 @@
++ // Licensed under GPLv2 or any later version
++ // Refer to the license.txt file included.
++ 
+++#include <algorithm>
+++#include <array>
++ #include <cstring>
++ #include <memory>
++ #include <span>
++@@ -197,6 +199,138 @@ Loader::ResultStatus NCCHContainer::OpenFile(const std::string& filepath_, u32 n
++     return Loader::ResultStatus::Success;
++ }
++ 
+++// Key and counter selection follows the existing Azahar AM NCCH loader.
+++// The cartridge path never writes a decrypted copy or changes CIA authorization.
+++std::optional<NcchCrypto> NcchCrypto::FromHeader(const NCCH_Header& header) {
+++    using namespace HW::AES;
+++    NcchCrypto result;
+++    if (!header.fixed_key) {
+++        InitKeys();
+++        AESKey primary_y;
+++        std::copy_n(header.signature, primary_y.size(), primary_y.begin());
+++        AESKey secondary_y = primary_y;
+++        if (header.seed_crypto) {
+++            const auto seed = GetSeed(header.program_id);
+++            if (!seed) {
+++                return std::nullopt;
+++            }
+++            CryptoPP::SHA256 hash;
+++            hash.Update(primary_y.data(), primary_y.size());
+++            hash.Update(seed->data(), seed->size());
+++            std::array<u8, CryptoPP::SHA256::DIGESTSIZE> digest;
+++            hash.Final(digest.data());
+++            std::copy_n(digest.begin(), secondary_y.size(), secondary_y.begin());
+++        }
+++        std::size_t secondary_slot;
+++        switch (header.secondary_key_slot) {
+++        case 0: secondary_slot = NCCHSecure1; break;
+++        case 1: secondary_slot = NCCHSecure2; break;
+++        case 10: secondary_slot = NCCHSecure3; break;
+++        case 11: secondary_slot = NCCHSecure4; break;
+++        default: return std::nullopt;
+++        }
+++        const auto primary = DeriveNormalKey(NCCHSecure1, primary_y);
+++        const auto secondary = DeriveNormalKey(secondary_slot, secondary_y);
+++        if (!primary || !secondary) {
+++            return std::nullopt;
+++        }
+++        result.primary = *primary;
+++        result.secondary = *secondary;
+++    }
+++
+++    if (header.version == 0 || header.version == 2) {
+++        std::reverse_copy(header.partition_id, header.partition_id + 8, result.exheader.begin());
+++        result.exefs = result.romfs = result.exheader;
+++        result.exheader[8] = 1;
+++        result.exefs[8] = 2;
+++        result.romfs[8] = 3;
+++    } else if (header.version == 1) {
+++        const auto counter = [&](HW::AES::AESIV& iv, u64 offset) {
+++            if (offset > UINT32_MAX) {
+++                return false;
+++            }
+++            std::copy_n(header.partition_id, 8, iv.begin());
+++            for (unsigned byte = 0; byte < 4; ++byte) {
+++                iv[15 - byte] = static_cast<u8>(offset >> (8 * byte));
+++            }
+++            return true;
+++        };
+++        if (!counter(result.exheader, sizeof(NCCH_Header)) ||
+++            !counter(result.exefs, u64{header.exefs_offset} * kBlockSize) ||
+++            !counter(result.romfs, u64{header.romfs_offset} * kBlockSize)) {
+++            return std::nullopt;
+++        }
+++    } else {
+++        return std::nullopt;
+++    }
+++    return result;
+++}
+++
+++void NcchCrypto::Transform(std::span<u8> bytes, const HW::AES::AESKey& key,
+++                           const HW::AES::AESIV& iv, u64 offset) {
+++    if (bytes.empty()) {
+++        return;
+++    }
+++    CryptoPP::CTR_Mode<CryptoPP::AES>::Decryption cipher(key.data(), key.size(), iv.data());
+++    cipher.Seek(offset);
+++    cipher.ProcessData(bytes.data(), bytes.data(), bytes.size());
+++}
+++
+++// Some decrypted dumps retain the original crypto flag. Verify the plaintext
+++// hashes before accepting such a dump; never interpret ciphertext as headers.
+++static bool HasPlaintextHeaders(FileUtil::IOFileBase& file, const NCCH_Header& header,
+++                                const NcchCrypto* crypto = nullptr) {
+++    const u64 size = file.GetSize();
+++    const u64 block_size = header.content_size == size ? 1 : kBlockSize;
+++    auto matches = [&](u64 offset, u64 length, const u8* expected,
+++                       const HW::AES::AESKey NcchCrypto::*key,
+++                       const HW::AES::AESIV NcchCrypto::*iv) {
+++        if (!length || length > 16 * 1024 * 1024 || offset > size || length > size - offset) {
+++            return false;
+++        }
+++        CryptoPP::SHA256 hash;
+++        const u64 start = offset;
+++        std::array<u8, 4096> buffer;
+++        while (length) {
+++            const auto count = static_cast<std::size_t>(std::min<u64>(length, buffer.size()));
+++            if (file.ReadAtBytes(buffer.data(), count, offset) != count) {
+++                return false;
+++            }
+++            if (crypto) {
+++                NcchCrypto::Transform(std::span(buffer).first(count), crypto->*key, crypto->*iv,
+++                                      offset - start);
+++            }
+++            hash.Update(buffer.data(), count);
+++            offset += count;
+++            length -= count;
+++        }
+++        std::array<u8, CryptoPP::SHA256::DIGESTSIZE> digest;
+++        hash.Final(digest.data());
+++        return std::memcmp(digest.data(), expected, digest.size()) == 0;
+++    };
+++
+++    if (header.extended_header_size &&
+++        !matches(sizeof(NCCH_Header), header.extended_header_size, header.extended_header_hash,
+++                 &NcchCrypto::primary, &NcchCrypto::exheader)) {
+++        return false;
+++    }
+++    if (header.exefs_size &&
+++        (header.exefs_hash_region_size > header.exefs_size ||
+++         (crypto && crypto->primary != crypto->secondary &&
+++          header.exefs_hash_region_size * block_size > sizeof(ExeFs_Header)) ||
+++         !matches(header.exefs_offset * block_size, header.exefs_hash_region_size * block_size,
+++                  header.exefs_super_block_hash, &NcchCrypto::primary, &NcchCrypto::exefs))) {
+++        return false;
+++    }
+++    if (header.romfs_size &&
+++        (header.romfs_hash_region_size > header.romfs_size ||
+++         !matches(header.romfs_offset * block_size, header.romfs_hash_region_size * block_size,
+++                  header.romfs_super_block_hash, &NcchCrypto::secondary, &NcchCrypto::romfs))) {
+++        return false;
+++    }
+++    return header.extended_header_size || header.exefs_size || header.romfs_size;
+++}
+++
++ Loader::ResultStatus NCCHContainer::LoadHeader() {
++     if (has_header) {
++         return Loader::ResultStatus::Success;
++@@ -214,14 +348,22 @@ Loader::ResultStatus NCCHContainer::LoadHeader() {
++ 
++         // This is a NCSD file, open subfile as NCCH
++         if (FileUtil::MakeMagic('N', 'C', 'S', 'D') == ncch_header.magic) {
+++            if (is_ncsd) {
+++                return Loader::ResultStatus::ErrorInvalidFormat;
+++            }
++             is_ncsd = true;
++-            NCSD_Header ncsd_header;
++-            file->ReadAtBytes(&ncsd_header, sizeof(NCSD_Header), 0);
++-            ASSERT(FileUtil::MakeMagic('N', 'C', 'S', 'D') == ncsd_header.magic);
++-            ASSERT(partition < 8);
+++            NCSD_Header ncsd_header{};
+++            if (partition >= 8 ||
+++                file->ReadAtBytes(&ncsd_header, sizeof(ncsd_header), 0) != sizeof(ncsd_header)) {
+++                return Loader::ResultStatus::ErrorInvalidFormat;
+++            }
++ 
++-            size_t ncch_offset = ncsd_header.partitions[partition].offset * kBlockSize;
++-            size_t ncch_size = ncsd_header.partitions[partition].size * kBlockSize;
+++            const u64 ncch_offset = u64{ncsd_header.partitions[partition].offset} * kBlockSize;
+++            const u64 ncch_size = u64{ncsd_header.partitions[partition].size} * kBlockSize;
+++            if (!ncch_offset || ncch_offset > file->GetSize() || ncch_size < sizeof(NCCH_Header) ||
+++                ncch_size > file->GetSize() - ncch_offset) {
+++                return Loader::ResultStatus::ErrorInvalidFormat;
+++            }
++ 
++             file = std::make_unique<FileUtil::SubIOFile>(std::move(file), ncch_offset, ncch_size);
++ 
++@@ -237,8 +379,18 @@ Loader::ResultStatus NCCHContainer::LoadHeader() {
++     LOG_DEBUG(Service_FS, "NCCH type: {}", file->GetType().to_string());
++ 
++     if (!ncch_header.no_crypto) {
++-        // Encrypted NCCH are not supported
++-        return Loader::ResultStatus::ErrorEncrypted;
+++        if (HasPlaintextHeaders(*file, ncch_header)) {
+++            ncch_header.no_crypto.Assign(1);
+++            LOG_INFO(Service_FS, "Verified plaintext headers in misflagged NCCH {}", filepath);
+++        } else if (is_ncsd) {
+++            cartridge_crypto = NcchCrypto::FromHeader(ncch_header);
+++            if (!cartridge_crypto || !HasPlaintextHeaders(*file, ncch_header, &*cartridge_crypto)) {
+++                cartridge_crypto.reset();
+++                return Loader::ResultStatus::ErrorEncrypted;
+++            }
+++        } else {
+++            return Loader::ResultStatus::ErrorEncrypted;
+++        }
++     }
++ 
++     has_header = true;
++@@ -267,11 +419,6 @@ Loader::ResultStatus NCCHContainer::Load() {
++             block_size = 1;
++         }
++ 
++-        if (!ncch_header.no_crypto) {
++-            // Encrypted NCCH are not supported
++-            return Loader::ResultStatus::ErrorEncrypted;
++-        }
++-
++         // System archives and DLC don't have an extended header but have RomFS
++         // Proto apps don't have an ext header size
++         if (ncch_header.extended_header_size || is_proto) {
++@@ -285,6 +432,11 @@ Loader::ResultStatus NCCHContainer::Load() {
++                 return Loader::ResultStatus::Error;
++             }
++ 
+++            if (cartridge_crypto) {
+++                auto bytes = std::span(reinterpret_cast<u8*>(&exheader_header), sizeof(exheader_header));
+++                NcchCrypto::Transform(bytes, cartridge_crypto->primary, cartridge_crypto->exheader, 0);
+++            }
+++
++             const auto mods_path =
++                 fmt::format("{}mods/{:016X}/", FileUtil::GetUserPath(FileUtil::UserPath::LoadDir),
++                             GetModId(ncch_header.program_id));
++@@ -357,6 +509,10 @@ Loader::ResultStatus NCCHContainer::Load() {
++                 sizeof(ExeFs_Header))
++                 return Loader::ResultStatus::Error;
++ 
+++            if (cartridge_crypto) {
+++                auto bytes = std::span(reinterpret_cast<u8*>(&exefs_header), sizeof(exefs_header));
+++                NcchCrypto::Transform(bytes, cartridge_crypto->primary, cartridge_crypto->exefs, 0);
+++            }
++             has_exefs = true;
++         }
++ 
++@@ -388,6 +544,7 @@ Loader::ResultStatus NCCHContainer::LoadOverrides() {
++         exefs_file = std::make_unique<FileUtil::IOFile>(exefs_override, "rb");
++ 
++         if (exefs_file->ReadBytes(&exefs_header, sizeof(ExeFs_Header)) == sizeof(ExeFs_Header)) {
+++            exefs_override_active = true;
++             LOG_DEBUG(Service_FS, "Loading ExeFS section from {}", exefs_override);
++             is_tainted = true;
++             has_exefs = true;
++@@ -469,9 +626,10 @@ Loader::ResultStatus NCCHContainer::LoadSectionExeFS(const char* name, std::vect
++         const auto& section = exefs_header.section[section_number];
++ 
++         // Load the specified section...
++-        if (strcmp(section.name, name) == 0) {
+++        const std::string_view section_name(section.name, strnlen(section.name, sizeof(section.name)));
+++        if (section_name == name) {
++             LOG_DEBUG(Service_FS, "{} - offset: 0x{:08X}, size: 0x{:08X}, name: {}", section_number,
++-                      section.offset, section.size, section.name);
+++                      section.offset, section.size, section_name);
++ 
++             s64 section_offset =
++                 is_proto ? section.offset : (section.offset + sizeof(ExeFs_Header));
++@@ -479,13 +637,39 @@ Loader::ResultStatus NCCHContainer::LoadSectionExeFS(const char* name, std::vect
++ 
++             size_t section_size = is_proto ? Common::AlignUp(section.size, 0x10) : section.size;
++ 
++-            if (strcmp(section.name, ".code") == 0 && is_compressed) {
+++            if (section_offset < 0 || static_cast<u64>(section_offset) > exefs_file->GetSize() ||
+++                section_size > exefs_file->GetSize() - section_offset) {
+++                return Loader::ResultStatus::ErrorInvalidFormat;
+++            }
+++            const auto decode = [&](std::span<u8> bytes) {
+++                if (!cartridge_crypto || exefs_override_active) {
+++                    return true;
+++                }
+++                const bool primary = section_name == "icon" || section_name == "banner";
+++                NcchCrypto::Transform(bytes, primary ? cartridge_crypto->primary
+++                                                    : cartridge_crypto->secondary,
+++                                      cartridge_crypto->exefs, section_offset);
+++                std::array<u8, CryptoPP::SHA256::DIGESTSIZE> digest;
+++                CryptoPP::SHA256 hash;
+++                hash.CalculateDigest(digest.data(), bytes.data(), bytes.size());
+++                const auto& expected = exefs_header.hashes[kMaxSections - 1 - section_number];
+++                return std::memcmp(digest.data(), expected, digest.size()) == 0;
+++            };
+++
+++            if (section_name == ".code" && is_compressed) {
++                 // Section is compressed, read compressed .code section...
++                 std::vector<u8> temp_buffer(section_size);
++                 if (exefs_file->ReadBytes(temp_buffer.data(), temp_buffer.size()) !=
++                     temp_buffer.size())
++                     return Loader::ResultStatus::Error;
++ 
+++                if (!decode(temp_buffer)) {
+++                    return Loader::ResultStatus::ErrorEncrypted;
+++                }
+++                if (temp_buffer.size() < 8) {
+++                    return Loader::ResultStatus::ErrorInvalidFormat;
+++                }
+++
++                 // Decompress .code section...
++                 buffer.resize(LZSS_GetDecompressedSize(temp_buffer));
++                 if (!LZSS_Decompress(temp_buffer, buffer)) {
++@@ -496,6 +680,9 @@ Loader::ResultStatus NCCHContainer::LoadSectionExeFS(const char* name, std::vect
++                 buffer.resize(section_size);
++                 if (exefs_file->ReadBytes(buffer.data(), section_size) != section_size)
++                     return Loader::ResultStatus::Error;
+++                if (!decode(buffer)) {
+++                    return Loader::ResultStatus::ErrorEncrypted;
+++                }
++             }
++ 
++             return Loader::ResultStatus::Success;
++@@ -617,8 +804,13 @@ Loader::ResultStatus NCCHContainer::ReadRomFS(std::shared_ptr<RomFSReader>& romf
++     if (!file || !file->IsOpen())
++         return Loader::ResultStatus::Error;
++ 
++-    u32 romfs_offset = (ncch_header.romfs_offset * block_size) + 0x1000;
++-    u32 romfs_size = (ncch_header.romfs_size * block_size) - 0x1000;
+++    constexpr u64 romfs_prefix = 0x1000;
+++    const u64 full_romfs_size = u64{ncch_header.romfs_size} * block_size;
+++    if (full_romfs_size < romfs_prefix) {
+++        return Loader::ResultStatus::ErrorInvalidFormat;
+++    }
+++    const u64 romfs_offset = u64{ncch_header.romfs_offset} * block_size + romfs_prefix;
+++    const u64 romfs_size = full_romfs_size - romfs_prefix;
++ 
++     LOG_DEBUG(Service_FS, "RomFS offset:           0x{:08X}", romfs_offset);
++     LOG_DEBUG(Service_FS, "RomFS size:             0x{:08X}", romfs_size);
++@@ -633,9 +825,11 @@ Loader::ResultStatus NCCHContainer::ReadRomFS(std::shared_ptr<RomFSReader>& romf
++     if (!romfs_file_inner->IsOpen())
++         return Loader::ResultStatus::Error;
++ 
++-    std::shared_ptr<RomFSReader> direct_romfs =
++-        std::make_shared<DirectRomFSReader>(std::make_unique<FileUtil::SubIOFile>(
++-            std::move(romfs_file_inner), romfs_offset, romfs_size));
+++    auto direct_romfs = std::make_shared<DirectRomFSReader>(std::make_unique<FileUtil::SubIOFile>(
+++        std::move(romfs_file_inner), romfs_offset, romfs_size));
+++    if (cartridge_crypto) {
+++        direct_romfs->SetCartridgeCrypto(ncch_header, *cartridge_crypto);
+++    }
++ 
++     const auto path =
++         fmt::format("{}mods/{:016X}/", FileUtil::GetUserPath(FileUtil::UserPath::LoadDir),
++@@ -653,8 +847,8 @@ Loader::ResultStatus NCCHContainer::ReadRomFS(std::shared_ptr<RomFSReader>& romf
++ }
++ 
++ Loader::ResultStatus NCCHContainer::DumpRomFS(const std::string& target_path) {
++-    if (file->GetType().HasType(FileUtil::IOType::Type::CryptoFile)) {
++-        LOG_ERROR(Service_FS, "File {}, built-in romfs dumping of eShop titles is not allowed.",
+++    if (cartridge_crypto || file->GetType().HasType(FileUtil::IOType::Type::CryptoFile)) {
+++        LOG_ERROR(Service_FS, "File {}, built-in RomFS dumping of encrypted titles is not supported.",
++                   file->Filename());
++         return Loader::ResultStatus::ErrorEncrypted;
++     }
++diff --git a/src/core/file_sys/ncch_container.h b/src/core/file_sys/ncch_container.h
++index 1559ee5..527551f 100644
++--- a/src/core/file_sys/ncch_container.h
+++++ b/src/core/file_sys/ncch_container.h
++@@ -12,6 +12,7 @@
++ #include "common/common_types.h"
++ #include "common/file_util.h"
++ #include "common/swap.h"
+++#include "core/file_sys/ncch_crypto.h"
++ #include "core/file_sys/romfs_reader.h"
++ #include "core/loader/loader.h"
++ 
++@@ -360,6 +361,7 @@ public:
++     ExHeader_Header exheader_header;
++ 
++ private:
+++    bool exefs_override_active = false;
++     bool has_header = false;
++     bool has_exheader = false;
++     bool has_exefs = false;
++@@ -371,6 +373,7 @@ private:
++     bool is_loaded = false;
++     bool is_compressed = false;
++ 
+++    std::optional<NcchCrypto> cartridge_crypto;
++     u32 partition = 0;
++ 
++     std::string filepath;
++diff --git a/src/core/file_sys/romfs_reader.cpp b/src/core/file_sys/romfs_reader.cpp
++index 6b1387b..aa06096 100644
++--- a/src/core/file_sys/romfs_reader.cpp
+++++ b/src/core/file_sys/romfs_reader.cpp
++@@ -3,6 +3,7 @@
++ // Refer to the license.txt file included.
++ 
++ #include <algorithm>
+++#include <cstring>
++ #include <vector>
++ #include <cryptopp/aes.h>
++ #include <cryptopp/modes.h>
++@@ -11,6 +12,7 @@
++ #include "core/file_sys/archive_artic.h"
++ #include "core/file_sys/archive_backend.h"
++ #include "core/file_sys/romfs_reader.h"
+++#include "core/file_sys/ncch_container.h"
++ #include "core/hle/service/fs/fs_user.h"
++ #include "core/loader/loader.h"
++ 
++@@ -18,7 +20,35 @@ SERIALIZE_EXPORT_IMPL(FileSys::DirectRomFSReader)
++ 
++ namespace FileSys {
++ 
+++void DirectRomFSReader::SetCartridgeCrypto(const NCCH_Header& header, const NcchCrypto& crypto) {
+++    static_assert(sizeof(header) == 0x200);
+++    std::memcpy(cartridge_header.data(), &header, sizeof(header));
+++    cartridge_crypto = crypto;
+++    encrypted_cartridge = true;
+++}
+++
+++std::size_t DirectRomFSReader::Decode(u8* data, std::size_t count, std::size_t offset) {
+++    if (!encrypted_cartridge || !count) {
+++        return count;
+++    }
+++    if (!cartridge_crypto) {
+++        NCCH_Header header{};
+++        std::memcpy(&header, cartridge_header.data(), sizeof(header));
+++        cartridge_crypto = NcchCrypto::FromHeader(header);
+++        if (!cartridge_crypto) {
+++            return 0;
+++        }
+++    }
+++    // DirectRomFSReader's source begins after the first 4 KiB of the crypto stream.
+++    NcchCrypto::Transform(std::span(data, count), cartridge_crypto->secondary,
+++                          cartridge_crypto->romfs, u64{offset} + 0x1000);
+++    return count;
+++}
+++
++ std::size_t DirectRomFSReader::ReadFile(std::size_t offset, std::size_t length, u8* buffer) {
+++    if (offset >= GetSize()) {
+++        return 0;
+++    }
++     length = std::min(length, GetSize() - offset);
++     if (length == 0)
++         return 0; // Crypto++ does not like zero size buffer
++@@ -30,7 +60,7 @@ std::size_t DirectRomFSReader::ReadFile(std::size_t offset, std::size_t length,
++     if (segments.size() == 1 && segments[0].second > cache_line_size) {
++         length = file->ReadAtBytes(buffer, length, offset);
++         LOG_TRACE(Service_FS, "RomFS Cache SKIP: offset={}, length={}", offset, length);
++-        return length;
+++        return Decode(buffer, length, offset);
++     }
++ 
++     // TODO(PabloMK7): Make cache thread safe, read the comment in CacheReady function.
++@@ -56,8 +86,11 @@ std::size_t DirectRomFSReader::ReadFile(std::size_t offset, std::size_t length,
++         std::memcpy(buffer + read_progress, cache_entry.second.data() + (seg.first - page),
++                     copy_amount);
++         read_progress += copy_amount;
+++        if (copy_amount != seg.second) {
+++            break;
+++        }
++     }
++-    return read_progress;
+++    return Decode(buffer, read_progress, offset);
++ }
++ 
++ bool DirectRomFSReader::AllowsCachedReads() const {
++diff --git a/src/core/file_sys/romfs_reader.h b/src/core/file_sys/romfs_reader.h
++index 815ca53..74942d5 100644
++--- a/src/core/file_sys/romfs_reader.h
+++++ b/src/core/file_sys/romfs_reader.h
++@@ -9,13 +9,17 @@
++ #include <boost/serialization/array.hpp>
++ #include <boost/serialization/base_object.hpp>
++ #include <boost/serialization/export.hpp>
+++#include <boost/serialization/version.hpp>
++ #include "common/alignment.h"
++ #include "common/common_types.h"
++ #include "common/file_util.h"
++ #include "common/static_lru_cache.h"
++ #include "core/file_sys/artic_cache.h"
+++#include "core/file_sys/ncch_crypto.h"
++ #include "network/artic_base/artic_base_client.h"
++ 
+++struct NCCH_Header;
+++
++ namespace Loader {
++ enum class ResultStatus;
++ }
++@@ -49,6 +53,8 @@ public:
++ 
++     ~DirectRomFSReader() override = default;
++ 
+++    void SetCartridgeCrypto(const NCCH_Header& header, const NcchCrypto& crypto);
+++
++     std::size_t GetSize() const override {
++         return file->GetSize();
++     }
++@@ -61,6 +67,11 @@ public:
++ 
++ private:
++     std::unique_ptr<FileUtil::IOFileBase> file;
+++    std::optional<NcchCrypto> cartridge_crypto;
+++    // Save only the public cartridge header. Keys are resolved locally after loading a state.
+++    std::array<u8, 0x200> cartridge_header{};
+++    bool encrypted_cartridge = false;
+++    std::size_t Decode(u8* data, std::size_t count, std::size_t offset);
++ 
++     // Total cache size: 128KB
++     static constexpr std::size_t cache_line_size = (1 << 13); // About 8KB
++@@ -80,9 +91,18 @@ private:
++                                                                  std::size_t length);
++ 
++     template <class Archive>
++-    void serialize(Archive& ar, const unsigned int) {
+++    void serialize(Archive& ar, const unsigned int version) {
++         ar& boost::serialization::base_object<RomFSReader>(*this);
++         ar & file;
+++        if (version >= 1) {
+++            ar & encrypted_cartridge;
+++            if (encrypted_cartridge) {
+++                ar & cartridge_header;
+++            }
+++        }
+++        if constexpr (Archive::is_loading::value) {
+++            cartridge_crypto.reset();
+++        }
++     }
++     friend class boost::serialization::access;
++ };
++@@ -135,5 +155,6 @@ private:
++ 
++ } // namespace FileSys
++ 
+++BOOST_CLASS_VERSION(FileSys::DirectRomFSReader, 1)
++ BOOST_CLASS_EXPORT_KEY(FileSys::DirectRomFSReader)
++ BOOST_CLASS_EXPORT_KEY(FileSys::ArticRomFSReader)
++diff --git a/src/core/hw/aes/key.cpp b/src/core/hw/aes/key.cpp
++index 3df7ddb..4d7efd1 100644
++--- a/src/core/hw/aes/key.cpp
+++++ b/src/core/hw/aes/key.cpp
++@@ -358,6 +358,12 @@ AESKey GetNormalKey(std::size_t slot_id) {
++     return key_slots.at(slot_id).normal.value_or(AESKey{});
++ }
++ 
+++std::optional<AESKey> DeriveNormalKey(std::size_t slot_id, const AESKey& key_y) {
+++    auto slot = key_slots.at(slot_id);
+++    slot.SetKeyY(key_y);
+++    return slot.normal;
+++}
+++
++ void SelectCommonKeyIndex(u8 index) {
++     key_slots[KeySlotID::TicketCommonKey].SetKeyY(common_key_y_slots.at(index));
++ }
++diff --git a/src/core/hw/aes/key.h b/src/core/hw/aes/key.h
++index 0bdd5ff..c364145 100644
++--- a/src/core/hw/aes/key.h
+++++ b/src/core/hw/aes/key.h
++@@ -91,6 +91,7 @@ void SetNormalKey(std::size_t slot_id, const AESKey& key);
++ bool IsKeyXAvailable(std::size_t slot_id);
++ bool IsNormalKeyAvailable(std::size_t slot_id);
++ AESKey GetNormalKey(std::size_t slot_id);
+++std::optional<AESKey> DeriveNormalKey(std::size_t slot_id, const AESKey& key_y);
++ 
++ void SelectCommonKeyIndex(u8 index);
++ void SelectDlpNfcKeyYIndex(u8 index);
++diff --git a/src/core/file_sys/ncch_crypto.h b/src/core/file_sys/ncch_crypto.h
++new file mode 100644
++index 0000000..44a9256
++--- /dev/null
+++++ b/src/core/file_sys/ncch_crypto.h
++@@ -0,0 +1,23 @@
+++// Licensed under GPLv2 or any later version
+++// Refer to the license.txt file included.
+++
+++#pragma once
+++
+++#include <optional>
+++#include <span>
+++#include "core/hw/aes/key.h"
+++
+++struct NCCH_Header;
+++
+++namespace FileSys {
+++
+++struct NcchCrypto {
+++    HW::AES::AESKey primary{}, secondary{};
+++    HW::AES::AESIV exheader{}, exefs{}, romfs{};
+++
+++    static std::optional<NcchCrypto> FromHeader(const NCCH_Header& header);
+++    static void Transform(std::span<u8> bytes, const HW::AES::AESKey& key,
+++                          const HW::AES::AESIV& iv, u64 offset);
+++};
+++
+++} // namespace FileSys

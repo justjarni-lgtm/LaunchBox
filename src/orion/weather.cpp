@@ -41,7 +41,10 @@ int Weather::count(Kind kind)
     case Kind::snow:
         return 200;
     case Kind::rain:
+    case Kind::sandstorm:
         return 200;
+    case Kind::matrix:
+        return 92;
     case Kind::fireflies:
         return 42;
     case Kind::fire:
@@ -130,6 +133,15 @@ void Weather::update(float dt, bool still)
             p.y -= (45.0f + d * 120.0f) * dt;
             p.x += std::sin(clock_ * 2.0f + p.phase) * 24.0f * dt;
             break;
+        case Kind::sandstorm:
+            p.x += (350.0f + 610.0f * d) * dt;
+            p.y += std::sin(p.phase + clock_ * 3.5f) * 24.0f * dt;
+            break;
+        case Kind::matrix:
+            p.y += (95.0f + 620.0f * d) * dt;
+            break;
+        case Kind::fireworks:
+        case Kind::police:
         case Kind::lightning:
         case Kind::rainbow:
         case Kind::none:
@@ -174,6 +186,32 @@ void Weather::draw(gfx::DrawList &list) const
         for (int i = 0; i < 6; ++i)
             list.arc(1480 + shift, 650, 525 - i * 13, 12, -3.0f, -0.12f,
                      Color::rgb(bands[i], 0.24f));
+    }
+    if (kind_ == Kind::fireworks)
+    {
+        constexpr float centers[][2] = {{450, 235}, {1420, 210}, {1050, 390}};
+        constexpr std::uint32_t colors[] = {0xf58bff, 0x63d8ff, 0xffcf74};
+        for (int burst = 0; burst < 3; ++burst)
+        {
+            const float phase = still_ ? 0.48f : std::fmod(clock_ * 0.43f + burst * 0.33f, 1.0f);
+            const float radius = phase * (148.0f + burst * 38.0f);
+            const auto ink = Color::rgb(colors[burst], (1.0f - phase) * 0.76f);
+            for (int spark = 0; spark < 20; ++spark)
+            {
+                const float angle = spark * 0.314159f + burst;
+                const float dx = std::cos(angle) * radius;
+                const float dy = std::sin(angle) * radius;
+                const float x = centers[burst][0];
+                const float y = centers[burst][1] + phase * phase * 50.0f;
+                list.line(x + dx * 0.82f, y + dy * 0.82f, x + dx, y + dy, 2.5f, ink);
+            }
+        }
+    }
+    if (kind_ == Kind::police)
+    {
+        const float wave = still_ ? 0.0f : std::sin(clock_ * 5.6f);
+        list.glow({-230, 120, 690, 850}, 80, 130, Color::rgb(0xff2748, 0.13f + 0.10f * wave));
+        list.glow({1460, 120, 690, 850}, 80, 130, Color::rgb(0x277eff, 0.13f - 0.10f * wave));
     }
     const float sway_amount = still_ ? 0.0f : 1.0f;
     for (const Particle &p : particles_)
@@ -251,6 +289,25 @@ void Weather::draw(gfx::DrawList &list) const
         case Kind::fire:
             list.circle(p.x, p.y, 1.1f + 3.1f * d, Color::rgb(0xff6b26, 0.20f + 0.52f * d));
             break;
+        case Kind::sandstorm:
+            list.line(p.x, p.y, p.x - 13.0f - 36.0f * d, p.y + 3.0f,
+                      1.0f + 2.5f * d, Color::rgb(0xf7c289, 0.12f + 0.34f * d));
+            break;
+        case Kind::matrix:
+            for (int step = 0; step < 7; ++step)
+            {
+                const float shade = (7 - step) / 7.0f;
+                const float y = p.y - step * 12.0f;
+                const gfx::Rect bit{p.x, y, 2.0f + 4.0f * d, 8.0f};
+                if ((step + static_cast<int>(p.phase * 4)) % 3 == 0)
+                    list.bordered_rect(bit, 0, Color::rgb(0x071b10, 0.1f), 1,
+                                       Color::rgb(0x57fa9a, shade * 0.62f));
+                else
+                    list.rounded_rect(bit, 0, Color::rgb(0x35e880, shade * 0.54f));
+            }
+            break;
+        case Kind::police:
+        case Kind::fireworks:
         case Kind::rainbow:
         case Kind::lightning:
         case Kind::none:

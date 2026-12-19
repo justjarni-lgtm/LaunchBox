@@ -35,6 +35,10 @@ class Weather
         clouds,
         rainbow,
         fire,
+        fireworks,
+        sandstorm,
+        police,
+        matrix,
     };
 
     // A new kind scatters its particles over the whole screen at once: the

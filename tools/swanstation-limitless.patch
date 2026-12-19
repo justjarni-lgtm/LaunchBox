@@ -1,0 +1,762 @@
+diff --git a/src/app.h b/src/app.h
+index 2c79760..71e14b2 100644
+--- a/src/app.h
++++ b/src/app.h
+@@ -58,6 +58,7 @@ typedef struct
+ } App;
+ 
+ extern App app;
++bool app_returns_to_limitless(void);
+ 
+ void app_toast(const char *message); /* translated, shown for 2.5 s */
+ void app_nfs_notify(void); /* the next NFS mount says in a notice how it went */
+@@ -129,6 +130,7 @@ void profile_screen(uint32_t pressed);
+ void cheat_search_screen(uint32_t pressed);
+ void menu_open(void);
+ void settings_opened(void);
++void settings_assign_players(void);
+ void shelf_init(int last_game);
+ void shelf_select_game(int library_index);
+ /* Nothing is open on the shelf (no Continue box, no launch under way, no cover picker). */
+diff --git a/src/config.c b/src/config.c
+index 8078c83..d806bca 100644
+--- a/src/config.c
++++ b/src/config.c
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  */
+ #include "config.h"
++#include "platform/ps5_crash.h"
+ 
+ #include "i18n.h"
+ #include "platform/platform.h"
+@@ -12,10 +13,10 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
+-void config_defaults(Settings *s)
++static void config_defaults_for_language(Settings *s, int language)
+ {
+     memset(s, 0, sizeof(*s));
+-    s->language = plat_system_language(); /* until the ini says otherwise: the console's */
++    s->language = language;
+     s->smooth = false; /* sharp pixels; "Smooth final scaling" is opt-in */
+     s->internal_res = 9; /* 9x (4K) */
+     s->cd_speed = 1;
+@@ -71,6 +72,11 @@ void config_defaults(Settings *s)
+         s->ss_opt[i] = SS_OPTS[i].def;
+ }
+ 
++void config_defaults(Settings *s)
++{
++    config_defaults_for_language(s, plat_system_language());
++}
++
+ static int clamp_int(int v, int lo, int hi)
+ {
+     return v < lo ? lo : v > hi ? hi : v;
+@@ -361,6 +367,16 @@ void config_load(Settings *s, const char *path)
+     config_apply(s, path);
+ }
+ 
++void config_load_direct(Settings *s, const char *path)
++{
++    // Limitless already owns the frontend. Saved language still overrides this
++    // default, without invoking the console language service during LoadExec.
++    ps5_crash_step("initialize direct launch settings defaults");
++    config_defaults_for_language(s, LANG_EN);
++    ps5_crash_step("read global settings file");
++    config_apply(s, path);
++}
++
+ bool config_load_game(Settings *out, const Settings *global, const char *path)
+ {
+     *out = *global;
+@@ -393,6 +409,15 @@ bool config_load_game(Settings *out, const Settings *global, const char *path)
+     snprintf(out->usb_folder, sizeof(out->usb_folder), "%s", global->usb_folder);
+     snprintf(out->nfs_shares, sizeof(out->nfs_shares), "%s", global->nfs_shares);
+     out->nfs_timeout = global->nfs_timeout;
++    out->video_out = global->video_out;
++    out->menu_combo = global->menu_combo;
++    out->menu_hold = global->menu_hold;
++    out->ra_popups = global->ra_popups;
++    out->ra_popup_sound = global->ra_popup_sound;
++    out->ra_popup_style = global->ra_popup_style;
++    out->ra_tracker = global->ra_tracker;
++    out->ra_challenges = global->ra_challenges;
++    out->ra_lb_tracker = global->ra_lb_tracker;
+     out->nostalgia = global->nostalgia;
+     out->quick_resume = global->quick_resume;
+     return true;
+diff --git a/src/config.h b/src/config.h
+index 1d98367..880a261 100644
+--- a/src/config.h
++++ b/src/config.h
+@@ -9,6 +9,7 @@
+ 
+ void config_defaults(Settings *s);
+ void config_load(Settings *s, const char *path);
++void config_load_direct(Settings *s, const char *path);
+ /* A game's own settings: the console-wide ones with the game's file over
+  * them. Returns false (and *out = *global) when the game has no file. */
+ bool config_load_game(Settings *out, const Settings *global, const char *path);
+diff --git a/src/main.c b/src/main.c
+index 92090d1..86d80ab 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -40,6 +40,7 @@
+ #include "ui/text.h"
+ #include "ui/theme.h"
+ 
++#include <ctype.h>
+ #include <dirent.h>
+ #include <stdio.h>
+ #include <errno.h>
+@@ -803,6 +804,13 @@ static bool opened_by_daemon;  /* the disc daemon started the app (payload/discd
+  * that game starts at once, and with the flag the app closes when it ends. */
+ static char launch_rom[SwanStationPS5_PATH_MAX];
+ static bool exit_after_game;
++
++bool app_returns_to_limitless(void)
++{
++    return exit_after_game;
++}
++static bool limitless_ra_profile;
++static bool limitless_player_order;
+ static bool started_from_argument;
+ static uint64_t app_started_us;
+ 
+@@ -2103,6 +2111,8 @@ static void crop_ratio_text(char *out, size_t size, float r)
+ 
+ static const char *menu_combo_hint(void)
+ {
++    if (exit_after_game)
++        return "Press {L1} + {Options} to open the game menu.";
+     if (app.global.menu_hold == 0)
+         return app.global.menu_combo == 1   ? "Press {L3} + {R3} to open the game menu."
+                : app.global.menu_combo == 2 ? "Press {Options} + {Touchpad} to open the game menu."
+@@ -2141,8 +2151,14 @@ void app_start_game(int index, bool resume)
+     }
+     SwanStationPS5_log("start: %s (%s) from %s%s", shelf_game_title(g), g->serial, g->path,
+               app.game_has_own ? " with its own settings" : "");
+-    if (!host_load(g->path, g->serial, &app.paths, &app.settings, error, sizeof(error)))
+-    {
++    Settings boot_settings = app.settings;
++    if (app_returns_to_limitless())
++        boot_settings.boot_intro = false;
++    if (!host_load(g->path, g->serial, &app.paths, &boot_settings, error, sizeof(error)))
++    {
++        SwanStationPS5_log("start: core rejected the game: %s", error);
++        if (exit_after_game)
++            plat_notify(error);
+         controls_stop();
+         app.settings = app.global;
+         if (strstr(error, "libcrypt protection"))
+@@ -2365,8 +2381,12 @@ void app_stop_game(void)
+         ra_game_unloaded();
+     controls_stop();
+     host_unload();
+-    plat_audio_open(UI_RATE);
+-    plat_audio_clear();
++    const bool returning = started_from_argument && exit_after_game;
++    if (!returning)
++    {
++        plat_audio_open(UI_RATE);
++        plat_audio_clear();
++    }
+     cheats_clear(&app.cheats);
+     app.game = NULL;
+     sfx_silence(false);
+@@ -2605,6 +2625,9 @@ static void game_screen(PadState *pads)
+     const bool menu_held = menu_combo == 1 ? (first_pad & BIT(BTN_L3)) && (first_pad & BIT(BTN_R3)) && !(first_pad & shoulders)
+                            : menu_combo == 2 ? touch_of[0] && !chord_of[0] && (first_pad & BIT(BTN_START))
+                                              : touch_of[0] && !chord_of[0] && (first_pad & BIT(BTN_R3));
++    const uint32_t limitless_menu = BIT(BTN_L1) | BIT(BTN_START);
++    if (exit_after_game && (first_pad & limitless_menu) == limitless_menu)
++        open_menu = true;
+     if (!menu_held)
+         menu_since = 0;
+     else if (!menu_since)
+@@ -2908,8 +2931,50 @@ static int stop_services(void *done)
+ }
+ #endif
+ 
++#if defined(__PROSPERO__)
++static void launch_trace(const char *stage)
++{
++    FILE *log = fopen("/data/orion/swanstation-launch.log", "a");
++    if (!log)
++        log = fopen("/app0/swanstation/swanstation-launch.log", "a");
++    if (log)
++    {
++        fprintf(log, "SwanStationPS5: %s\n", stage);
++        fclose(log);
++    }
++}
++#endif
++
+ int main(int argc, char **argv)
+ {
++#if defined(__PROSPERO__)
++    launch_trace("entered main");
++    const char *request = "/app0/swanstation/launch-once.txt";
++    FILE *launch_file = fopen(request, "r");
++    if (launch_file)
++    {
++        exit_after_game = true;
++        if (fgets(launch_rom, sizeof(launch_rom), launch_file))
++        {
++            char *end = strchr(launch_rom, '\n');
++            if (end && launch_rom[0] == '/')
++            {
++                *end = '\0';
++                char action[24];
++                if (fgets(action, sizeof(action), launch_file))
++                    limitless_player_order = strcmp(action, "player-order\n") == 0;
++            }
++            else
++            {
++                limitless_ra_profile = strcmp(launch_rom, "@ra-profile\n") == 0;
++                launch_rom[0] = '\0';
++            }
++        }
++        fclose(launch_file);
++        remove(request);
++        launch_trace(launch_rom[0] || limitless_ra_profile ? "launch request accepted" : "launch request invalid");
++    }
++#endif
+     for (int i = 1; i < argc; ++i)
+     {
+         if (strcmp(argv[i], "--rom") == 0 && i + 1 < argc)
+@@ -2926,7 +2991,22 @@ int main(int argc, char **argv)
+ 
+     /* Unlock before SDL starts any thread: the HEN changes this process's
+      * credentials, which Porpoise did not survive with threads running. */
++#if defined(__PROSPERO__)
++    if (!launch_file)
++        launch_trace("launch request missing or unreadable");
++    launch_trace("probing storage");
++#endif
+     app.sandboxed = !plat_prepare_storage(app.sandbox_reason, sizeof(app.sandbox_reason));
++#if defined(__PROSPERO__)
++    launch_trace(app.sandboxed ? "storage probe returned sandboxed" : "storage probe returned ready");
++#endif
++    make_dirs(app.paths.root);
++    make_dirs(app.paths.logs);
++    char log_path[SwanStationPS5_PATH_MAX];
++    path_join(log_path, sizeof(log_path), app.paths.logs, "SwanStationPS5.log");
++    SwanStationPS5_log_open(log_path);
++    ps5_crash_install(log_path);
++    SwanStationPS5_log("startup: storage ready; direct launch=%d", launch_rom[0] != '\0');
+     /* An empty file called reset-settings, beside the settings file, asks for clean settings by hand: removed before
+      * anything reads it (and the signed-in profile's once the profiles are known). */
+     char reset_marker[SwanStationPS5_PATH_MAX];
+@@ -2969,10 +3049,23 @@ int main(int argc, char **argv)
+     {
+         char msg[300];
+         snprintf(msg, sizeof(msg), "SwanStationPS5: %s", plat_init_error());
++        SwanStationPS5_log("startup: %s", msg);
+         plat_notify(msg);
++#if defined(__PROSPERO__)
++        extern int sceSystemServiceLoadExec(const char *path, const char **arguments);
++        fflush(NULL);
++        (void)sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
++        (void)sceSystemServiceLoadExec("exit", NULL);
+         for (;;)
+             plat_sleep_us(1000000);
++#else
++        return 1;
++#endif
+     }
++    SwanStationPS5_log("startup: display initialized");
++#if defined(__PROSPERO__)
++    launch_trace("display initialized");
++#endif
+     if (!text_init())
+         plat_notify("SwanStationPS5: interface font missing from assets/fonts");
+ 
+@@ -2995,10 +3088,6 @@ int main(int argc, char **argv)
+     else
+         snprintf(app.storage_error, sizeof(app.storage_error),
+                  "%s isn't writable. Is the HEN running? (%s)", app.paths.root, app.sandbox_reason);
+-    char log_path[SwanStationPS5_PATH_MAX];
+-    path_join(log_path, sizeof(log_path), app.paths.logs, "SwanStationPS5.log");
+-    SwanStationPS5_log_open(log_path);
+-    ps5_crash_install(log_path);
+ #if defined(__PROSPERO__)
+     /* the log's stderr lines go to klog: nc <PS5 IP> 3232 shows them live */
+     extern int ps5_klog_capture_stderr(const char *prefix);
+@@ -3064,9 +3153,14 @@ int main(int argc, char **argv)
+     SwanStationPS5_log(app.sandboxed ? "storage: sandboxed (%s)" : "storage: unlocked%s",
+               app.sandboxed ? app.sandbox_reason : "");
+     SwanStationPS5_log("storage probe before unlock: %s", plat_sandbox_probe());
+-    vk_probe(app.paths.root); /* v2: proves the Vulkan driver runs; logs only */
++    // The active display already proved Vulkan works. Direct launch does not
++    // need to create and tear down a second Vulkan instance for diagnostics.
++    if (!exit_after_game)
++        vk_probe(app.paths.root);
++    ps5_crash_step("startup settings");
+     app.unlock_setting = !plat_unlock_disabled();
+ 
++    ps5_crash_step("startup profiles");
+     if (!app.storage_error[0])
+         profiles_startup(); /* whose saves, settings and stats */
+     if (settings_reset)
+@@ -3076,29 +3170,42 @@ int main(int argc, char **argv)
+         remove_game_settings();
+         SwanStationPS5_log("settings: clean start, asked for by hand");
+     }
+-    if (version_changed)
++    if (version_changed && !exit_after_game && !limitless_ra_profile)
+     {
+         SwanStationPS5_log("settings: saved by %s, this is %s: asking", saved_version[0] ? saved_version : "an older version",
+                            SwanStationPS5_VERSION);
+         reset_question_open();
+     }
+-    config_load(&app.global, app.paths.config);
++    ps5_crash_step("load global settings");
++    if (exit_after_game)
++        config_load_direct(&app.global, app.paths.config);
++    else
++        config_load(&app.global, app.paths.config);
+     app.settings = app.global;
++    ps5_crash_step("startup content paths");
++    if (!exit_after_game || app.global.nfs_shares[0])
+     {
+         char sbi_dir[SwanStationPS5_PATH_MAX];
+         path_join(sbi_dir, sizeof(sbi_dir), app.paths.cache, "nfs-sbi");
++        ps5_crash_step("set NFS SBI cache directory");
+         nfs_set_sbi_dir(sbi_dir);
+     }
+     if (app.global.nfs_shares[0])
+     {
+         char nfs_error[256];
++        ps5_crash_step("load configured NFS shares");
+         if (!nfs_set_shares(app.global.nfs_shares, nfs_error, sizeof(nfs_error)))
+             SwanStationPS5_log("nfs: %s", nfs_error);
+     }
++    ps5_crash_step("apply startup language");
+     i18n_set(app.global.language);
++    ps5_crash_step("apply startup theme");
+     theme_apply(app.global.theme);
++    ps5_crash_step("load play history");
+     stats_load(app.paths.user);
++    ps5_crash_step("initialize save-state worker");
+     state_save_init();
++    ps5_crash_step("startup audio");
+     plat_audio_open(UI_RATE);
+     sfx_init(UI_RATE);
+     sfx_configure(app.global.ui_sound, (app.global.ui_volume + 1) * 25);
+@@ -3109,23 +3216,55 @@ int main(int argc, char **argv)
+         gamedb_start(); /* DuckStation's game database, downloaded once */
+     }
+     remote_update(app.global.remote && !app.storage_error[0]);
+-    if (app.global.update_check && !app.storage_error[0])
+-        update_check();
++    ps5_crash_step("startup game library");
+     shelf_init(app.global.last_game);
+-    if (!app.storage_error[0])
++    if (!app.storage_error[0] && !(exit_after_game && launch_rom[0]))
+         app_rescan();
+     shelf_select_game(app.global.last_game);
+     if (launch_rom[0] && !app.storage_error[0])
+     {
+-        const int index = game_for_launch_path(launch_rom);
++#if defined(__PROSPERO__)
++        launch_trace("looking up game");
++#endif
++        int index = game_for_launch_path(launch_rom);
++        if (index < 0 && exit_after_game && library_add_image(&app.library, launch_rom))
++            index = app.library.count - 1;
++        if (index < 0)
++        {
++            char directory[SwanStationPS5_PATH_MAX];
++            str_copy(directory, sizeof(directory), launch_rom);
++            struct stat requested;
++            const bool is_directory = stat(directory, &requested) == 0 && S_ISDIR(requested.st_mode);
++            char *separator = strrchr(directory, '/');
++            if (is_directory || (separator && separator != directory))
++            {
++                if (!is_directory)
++                    *separator = '\0';
++                ps5_crash_step("scan requested game directory");
++                const char *roots[] = {directory};
++                library_scan_append(&app.library, roots, 1);
++                index = game_for_launch_path(launch_rom);
++            }
++        }
+         SwanStationPS5_log("forwarder: --rom %s -> %s%s", launch_rom,
+                            index >= 0 ? app.library.games[index].path : "not in the library",
+                            exit_after_game ? " (exit after the game)" : "");
+         if (index >= 0)
+         {
+             shelf_select_game(index);
++#if defined(__PROSPERO__)
++            launch_trace("starting core");
++#endif
+             app_start_game(index, false);
+             started_from_argument = app.screen == SCREEN_GAME;
++            if (limitless_player_order && started_from_argument)
++            {
++                app_open_settings(SCREEN_GAME);
++                settings_assign_players();
++            }
++#if defined(__PROSPERO__)
++            launch_trace(started_from_argument ? "core start returned ready" : "core start failed");
++#endif
+         }
+     }
+     SwanStationPS5_log("build: %s %s", __DATE__, __TIME__);
+@@ -3133,13 +3272,28 @@ int main(int argc, char **argv)
+     plat_notify("SwanStationPS5 ready");
+     */
+ 
+-    bool quit = false;
++    if (limitless_ra_profile && !app.storage_error[0])
++        profile_open(SCREEN_LIBRARY);
++    bool quit = exit_after_game && !started_from_argument &&
++                !(limitless_ra_profile && !app.storage_error[0]);
++#if defined(__PROSPERO__)
++    if (quit)
++        launch_trace("direct launch ended before gameplay");
++    bool report_first_frame = started_from_argument;
++#endif
+     PadState pads[SwanStationPS5_MAX_PADS];
+     uint64_t last = plat_ticks_us();
+     const uint64_t opened = last;
+     bool auto_update_tried = false;
+     while (!quit)
+     {
++#if defined(__PROSPERO__)
++        if (report_first_frame && host_frames_new() > 0)
++        {
++            launch_trace("core delivered its first new frame");
++            report_first_frame = false;
++        }
++#endif
+         uint64_t now = plat_ticks_us();
+         app.dt = (float)(now - last) / 1e6f;
+         if (app.dt > 0.1f)
+@@ -3155,6 +3309,19 @@ int main(int argc, char **argv)
+         }
+ 
+         plat_poll(pads, &quit);
++#if defined(__PROSPERO__)
++        const uint32_t exit_combo = BIT(BTN_L1) | BIT(BTN_R1) | BIT(BTN_L2) |
++                                    BIT(BTN_R2) | BIT(BTN_L3) | BIT(BTN_R3);
++        uint32_t exit_buttons = pads[0].buttons;
++        if (pads[0].l2 >= 200)
++            exit_buttons |= BIT(BTN_L2);
++        if (pads[0].r2 >= 200)
++            exit_buttons |= BIT(BTN_R2);
++        if (exit_after_game && pads[0].connected && (exit_buttons & exit_combo) == exit_combo)
++            quit = true;
++        if (quit)
++            break;
++#endif
+         if (app.quit_requested)
+             quit = true;
+         memcpy(app.pads, pads, sizeof(app.pads));
+@@ -3302,6 +3469,8 @@ int main(int argc, char **argv)
+         case SCREEN_TEXT_INPUT: textinput_screen(pressed); break;
+         default: break;
+         }
++        if (limitless_ra_profile && app.screen == SCREEN_LIBRARY)
++            quit = true;
+         last_screen = this_screen;
+         count_play_time();
+         badges_prefetch_tick();
+@@ -3429,35 +3598,37 @@ int main(int argc, char **argv)
+     /* extern int sceSystemServiceGetAppIdOfRunningBigApp(void);
+      * extern int sceSystemServiceKillApp(int app_id, int how, int reason, int core_dump); */
+     SwanStationPS5_log("shutdown: closing the title");
++    static SDL_atomic_t services_done;
++    SDL_Thread *stopper = SDL_CreateThread(stop_services, "stop-services", &services_done);
++    const int timeout_ms = exit_after_game ? 300 : 2000;
++    for (int waited = 0; stopper && !SDL_AtomicGet(&services_done) && waited < timeout_ms; waited += 10)
++        plat_sleep_us(10000);
++    if (stopper && SDL_AtomicGet(&services_done))
++    {
++        SDL_WaitThread(stopper, NULL);
++        SwanStationPS5_log("shutdown: network and RetroAchievements stopped");
++        icons_shutdown();
++        ra_badges_shutdown();
++        text_shutdown();
++        library_free(&app.library);
++        SwanStationPS5_log("shutdown: interface freed");
++    }
++    else
+     {
+-        static SDL_atomic_t services_done;
+-        SDL_Thread *stopper = SDL_CreateThread(stop_services, "stop-services", &services_done);
+-        for (int waited = 0; stopper && !SDL_AtomicGet(&services_done) && waited < 2000; waited += 10)
+-            plat_sleep_us(10000);
+-        if (stopper && SDL_AtomicGet(&services_done))
+-        {
+-            SDL_WaitThread(stopper, NULL);
+-            SwanStationPS5_log("shutdown: network and RetroAchievements stopped");
+-        }
+-        else
+-        {
+-            if (stopper)
+-                SDL_DetachThread(stopper);
+-            SwanStationPS5_log("shutdown: services did not stop in 2 s, closing anyway");
+-        }
++        if (stopper)
++            SDL_DetachThread(stopper);
++        // The process will release these on handoff. The worker may still
++        // be using the library and badge assets until then.
++        SwanStationPS5_log("shutdown: services still stopping after %d ms; returning", timeout_ms);
+     }
+-    icons_shutdown();
+-    ra_badges_shutdown();
+-    text_shutdown();
+-    library_free(&app.library);
+-    SwanStationPS5_log("shutdown: interface freed");
+     plat_release();
+     fflush(NULL);
+     for (;;)
+     {
+         /* sceSystemServiceKillApp(sceSystemServiceGetAppIdOfRunningBigApp(), -1, 0, 0); */
+-        int rc = sceSystemServiceLoadExec("exit", NULL);
+-        SwanStationPS5_log("shutdown: LoadExec exit refused rc=0x%x", (unsigned)rc);
++        int rc = sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
++        SwanStationPS5_log("shutdown: Limitless return refused rc=0x%x", (unsigned)rc);
++        (void)sceSystemServiceLoadExec("exit", NULL);
+         plat_sleep_us(1000000); /* until the shell takes the title down; asked again if it did not */
+     }
+ #endif
+diff --git a/src/platform/plat_sdl.c b/src/platform/plat_sdl.c
+index 472360b..eda027f 100644
+--- a/src/platform/plat_sdl.c
++++ b/src/platform/plat_sdl.c
+@@ -146,6 +146,14 @@ static bool init_ps5_screen(void)
+     const int output = output_wanted > 0 && output_wanted < 3 ? output_wanted : 0;
+     vkp_want_size(OUTPUT_W[output], OUTPUT_H[output]);
+     use_vulkan = vkp_open(PS5_SCREEN_W, PS5_SCREEN_H, error, sizeof(error));
++    if (!use_vulkan && output != 0)
++    {
++        // vkp_open releases partially initialized display resources on failure.
++        SwanStationPS5_log("screen: retrying Vulkan at 1080p/60 Hz after %s", error);
++        plat_want_high_refresh(false);
++        vkp_want_size(OUTPUT_W[0], OUTPUT_H[0]);
++        use_vulkan = vkp_open(PS5_SCREEN_W, PS5_SCREEN_H, error, sizeof(error));
++    }
+     if (use_vulkan)
+     {
+         snprintf(screen_info, sizeof(screen_info), "Vulkan, %s", vkp_describe());
+@@ -2465,8 +2473,8 @@ void plat_asset_path(char *out, size_t size, const char *relative)
+     /* /app0 exists only inside the sandbox. Once the HEN frees SwanStationPS5 its
+      * file system is the console's real one, where the title is mounted at
+      * /system_ex/app/<id> (ShadowMountPlus) and stored in /data/homebrew/<id>. */
+-    static const char *const bases[] = {"/app0/assets", "/system_ex/app/PPSA98510/assets",
+-                                        "/data/homebrew/PPSA98510/assets"};
++    static const char *const bases[] = {"/app0/swanstation/assets", "/system_ex/app/PPSA99062/swanstation/assets",
++                                        "/data/homebrew/PPSA99062/swanstation/assets"};
+     static int chosen = -1;
+     if (chosen < 0)
+     {
+diff --git a/src/ui/settings_screen.c b/src/ui/settings_screen.c
+index 014860c..e14d1bc 100644
+--- a/src/ui/settings_screen.c
++++ b/src/ui/settings_screen.c
+@@ -2062,6 +2062,15 @@ void settings_nfs_shares_set(const char *text)
+     app_rescan();
+ }
+ 
++void settings_assign_players(void)
++{
++    S.players = true;
++    S.assigned = 0;
++    for (int i = 0; i < SwanStationPS5_MAX_PADS; ++i)
++        S.pad_prev[i] = app.pads[i].buttons; /* the Cross that opened the page doesn't count */
++    sfx_play(SFX_SELECT);
++}
++
+ static void activate(const Row *r)
+ {
+     switch (r->special)
+@@ -2087,11 +2096,7 @@ static void activate(const Row *r)
+         profile_open(SCREEN_SETTINGS);
+         return;
+     case SP_PLAYERS:
+-        S.players = true;
+-        S.assigned = 0;
+-        for (int i = 0; i < SwanStationPS5_MAX_PADS; ++i)
+-            S.pad_prev[i] = app.pads[i].buttons; /* the Cross that opened the page doesn't count */
+-        sfx_play(SFX_SELECT);
++        settings_assign_players();
+         return;
+     case SP_STATS:
+         sfx_play(SFX_SELECT);
+diff --git a/src/update.c b/src/update.c
+index 38ee6a3..e91d700 100644
+--- a/src/update.c
++++ b/src/update.c
+@@ -149,6 +149,10 @@ static int check_thread(void *unused)
+ 
+ void update_check(void)
+ {
++#if defined(__PROSPERO__)
++    fail("Update the bundled emulator through Limitless");
++    return;
++#endif
+     int s = update_state();
+     if (s == UPDATE_CHECKING || s == UPDATE_INSTALLING || s == UPDATE_INSTALLED)
+         return;
+@@ -295,6 +299,10 @@ static int install_thread(void *unused)
+ 
+ void update_install(void)
+ {
++#if defined(__PROSPERO__)
++    fail("Update the bundled emulator through Limitless");
++    return;
++#endif
+     if (update_state() != UPDATE_AVAILABLE)
+         return;
+     SDL_AtomicSet(&state, UPDATE_INSTALLING);
+diff --git a/third_party/swanstation b/third_party/swanstation
+--- a/third_party/swanstation
++++ b/third_party/swanstation
+@@ -1 +1 @@
+-Subproject commit 631f0fb31b809e0f889d7c551fe695788e39c1d3
++Subproject commit 631f0fb31b809e0f889d7c551fe695788e39c1d3-dirty
+diff --git a/src/stats.c b/src/stats.c
+index 1375357..85b5bc2 100644
+--- a/src/stats.c
++++ b/src/stats.c
+@@ -142,9 +142,9 @@ void stats_load(const char *root)
+     {
+         if (line[0] == '#')
+             continue;
+-        char *fields[6] = {0};
++        char *fields[8] = {0};
+         int n = 0;
+-        for (char *p = line; p && n < 7;)
++        for (char *p = line; p && n < (int)(sizeof(fields) / sizeof(fields[0]));)
+         {
+             fields[n++] = p;
+             p = strchr(p, '\t');
+diff --git a/src/ui/text.c b/src/ui/text.c
+index bf36e95..a67966e 100644
+--- a/src/ui/text.c
++++ b/src/ui/text.c
+@@ -105,7 +105,8 @@ static bool load_fonts(const char *regular, const char *bold)
+         font_info[w] = info;
+         font_ok[w] = true;
+     }
+-    if (!font_ok[FONT_BOLD] && font_ok[FONT_REGULAR])
++    /* The fallback points into the regular face, which can change with the theme. */
++    if (!font_data[FONT_BOLD] && font_ok[FONT_REGULAR])
+     {
+         font_info[FONT_BOLD] = font_info[FONT_REGULAR];
+         font_ok[FONT_BOLD] = true;
+diff --git a/src/library.c b/src/library.c
+index 495d544..b9af504 100644
+--- a/src/library.c
++++ b/src/library.c
+@@ -396,6 +396,49 @@ static bool write_m3u(const char *path, NameBuf *discs, int count)
+     return fclose(f) == 0;
+ }
+ 
++static bool append_image(Library *lib, const char *full, const char *root, const char *leaf, int rank)
++{
++    Game *g = add_game(lib);
++    if (!g)
++        return false;
++    clean_title(leaf, g->title, sizeof(g->title));
++    extract_serial(leaf, g->serial, sizeof(g->serial));
++    str_copy(g->path, sizeof(g->path), full);
++    str_copy(g->folder, sizeof(g->folder), root);
++    set_disc_name(g, leaf);
++    g->discs = 1;
++    if (rank == 6)
++    {
++        /* a playlist: one disc per line */
++        FILE *f = fopen(full, "r");
++        char line[300];
++        int lines = 0;
++        while (f && fgets(line, sizeof(line), f))
++            lines += line[0] && line[0] != '\n' && line[0] != '\r' && line[0] != '#';
++        if (f)
++            fclose(f);
++        g->discs = lines > 0 ? lines : 1;
++    }
++    finish_game(g);
++    return true;
++}
++
++bool library_add_image(Library *lib, const char *path)
++{
++    const char *leaf = strrchr(path, '/');
++    struct stat info;
++    if (!leaf || leaf == path || !leaf[1] || stat(path, &info) != 0 || !S_ISREG(info.st_mode))
++        return false;
++    const int rank = image_rank(leaf + 1);
++    char root[SwanStationPS5_PATH_MAX];
++    const size_t length = (size_t)(leaf - path);
++    if (!rank || strlen(path) >= sizeof(root))
++        return false;
++    memcpy(root, path, length);
++    root[length] = '\0';
++    return append_image(lib, path, root, leaf + 1, rank);
++}
++
+ static void scan_root(Library *lib, const char *root);
+ 
+ /* A folder of disc files is one game when they are its discs ("Game (Disc 1)", "Game CD2"...): else it is a folder of
+@@ -654,28 +697,8 @@ static void scan_root(Library *lib, const char *root)
+         int rank = image_rank(entries[i]);
+         if (rank == 0 || (rank == 1 && root_has_sheet))
+             continue;
+-        Game *g = add_game(lib);
+-        if (!g)
++        if (!append_image(lib, full, root, entries[i], rank))
+             break; /* the library is full */
+-        clean_title(entries[i], g->title, sizeof(g->title));
+-        extract_serial(entries[i], g->serial, sizeof(g->serial));
+-        str_copy(g->path, sizeof(g->path), full);
+-        str_copy(g->folder, sizeof(g->folder), root);
+-        set_disc_name(g, entries[i]);
+-        g->discs = 1;
+-        if (rank == 6)
+-        {
+-            /* a playlist: one disc per line */
+-            FILE *f = fopen(full, "r");
+-            char line[300];
+-            int lines = 0;
+-            while (f && fgets(line, sizeof(line), f))
+-                lines += line[0] && line[0] != '\n' && line[0] != '\r' && line[0] != '#';
+-            if (f)
+-                fclose(f);
+-            g->discs = lines > 0 ? lines : 1;
+-        }
+-        finish_game(g);
+     }
+ 
+     ++depth;
+diff --git a/src/library.h b/src/library.h
+index ed30f2e..6d1efe5 100644
+--- a/src/library.h
++++ b/src/library.h
+@@ -50,6 +50,7 @@ void library_serial_cache_load(const char *file);
+ /* Adds a game that is not in a folder (a disc played from the drive) as the last one; library_remove_path takes it out
+  * again by its path. Both leave the games before it where they are. */
+ bool library_add_game(Library *lib, const Game *g);
++bool library_add_image(Library *lib, const char *path);
+ bool library_remove_path(Library *lib, const char *path);
+ 
+ /* Deletes the files that make the game appear on the shelf: the file the core loads (.cue, .m3u, .chd, .pbp, .iso...),
+diff --git a/src/ui/menu_screen.c b/src/ui/menu_screen.c
+index e214ee8..61cc867 100644
+--- a/src/ui/menu_screen.c
++++ b/src/ui/menu_screen.c
+@@ -482,7 +482,7 @@ void menu_screen(uint32_t pressed)
+             continue;
+         uint32_t c = i == MI_QUIT ? TH_DANGER : TH_TEXT;
+         icon_draw(ITEMS[i].icon, x + 22, y + 16, 32, i == MI_QUIT ? TH_DANGER : TH_FOCUS);
+-        text_draw(x + 74, y + 17, 28, FONT_REGULAR, c, ALIGN_LEFT, tr(ITEMS[i].name));
++        text_draw(x + 74, y + 17, 28, FONT_REGULAR, c, ALIGN_LEFT, tr(i == MI_QUIT && app_returns_to_limitless() ? "Exit to Limitless" : ITEMS[i].name));
+         char value[64] = "";
+         if (i == MI_AUTO && autos > 0)
+         {

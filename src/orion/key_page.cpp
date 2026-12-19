@@ -38,6 +38,7 @@ constexpr std::int64_t kQuietMs = 30000; // a connection that long without a req
 constexpr const char *kLogFiles[] = {
     "boot.txt",           "scan.txt",
     "launch.txt",         "launch-helper.txt",
+    "psp5-launch.log",    "swanstation-launch.log",
     "launcher.txt",       "autostart.txt",
     "resume.txt",         "art.txt",
     "art-trace.txt",      "title-music.txt",
@@ -135,7 +136,7 @@ std::string page(const Shown &now, std::string_view note, bool good, std::string
         std::string(tab) +
         "\"><main><h1>Limitless</h1><nav><a href=\"#art\">Box art</a>"
         "<a href=\"#romm\">RomM</a><a href=\"#smb\">Network drive</a><a href=\"#logs\">Logs</a>"
-        "</nav>";
+        "</nav><p><a style=\"color:#9db4ff\" href=\"/payloads\">Payload dashboard</a></p>";
     if (!note.empty())
         html += std::string("<div class=\"note ") + (good ? "good" : "bad") + "\">" +
                 escaped(std::string(note)) + "</div>";
@@ -191,6 +192,44 @@ std::string page(const Shown &now, std::string_view note, bool good, std::string
         "addEventListener('hashchange',show);show()</script>"
         "</main></body></html>";
     return html;
+}
+
+std::string payload_dashboard(const std::string &state_dir)
+{
+    std::string page =
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        "<title>Limitless Payloads</title><style>"
+        "body{font:1rem system-ui;background:#0b1020;color:#e8ecf6;margin:2rem auto;"
+        "max-width:48rem;padding:0 1rem}a{color:#9db4ff}table{border-collapse:collapse;width:100%}"
+        "th,td{text-align:left;padding:.7rem;border-bottom:1px solid #2c3550}"
+        "</style><main><h1>Limitless Payloads</h1>"
+        "<p><a href=\"/\">Settings</a> · <a href=\"/payloads\">Refresh</a></p>"
+        "<table><thead><tr><th>Installed file</th><th>Startup queue</th></tr></thead><tbody>";
+    std::string autoload;
+    std::vector<save::DirectoryEntry> files;
+    if (!state_dir.empty())
+    {
+        save::read_file(state_dir + "/payload-autoload.txt", &autoload, 32u << 10);
+        files = save::list_directory(state_dir + "/payloads");
+    }
+    autoload.insert(0, "\n");
+    std::sort(files.begin(), files.end(),
+              [](const auto &a, const auto &b) { return a.name < b.name; });
+    bool any = false;
+    for (const auto &file : files)
+    {
+        if (file.directory || !file.name.ends_with(".elf") || file.name.starts_with('.') ||
+            file.name.find_first_of("\t\r\n") != std::string::npos)
+            continue;
+        any = true;
+        const bool queued = autoload.find("\n" + file.name + "\t") != std::string::npos;
+        page += "<tr><td>" + escaped(file.name) + "</td><td>" +
+                (queued ? "Queued" : "Off") + "</td></tr>";
+    }
+    if (!any)
+        page += "<tr><td colspan=\"2\">No payloads installed</td></tr>";
+    return page + "</tbody></table></main></html>";
 }
 
 int hex_digit(char c)
@@ -287,6 +326,8 @@ std::string answer_key_request(std::string_view request, const std::string &stat
     {
         if (line.rfind("GET / ", 0) == 0 || line.rfind("GET /key ", 0) == 0)
             return response("200 OK", page(shown(state_dir), "", true));
+        if (line.rfind("GET /payloads ", 0) == 0)
+            return response("200 OK", payload_dashboard(state_dir));
         if (line.rfind("GET /romm ", 0) == 0)
             return response("200 OK", page(shown(state_dir), "", true, "romm"));
         if (line.rfind("GET /smb ", 0) == 0)

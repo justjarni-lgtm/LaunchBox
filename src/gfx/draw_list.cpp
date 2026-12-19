@@ -259,14 +259,14 @@ void DrawList::star(float cx, float cy, float radius, Color fill, float outline)
     set4(i.params, 0.0f, outline * transform_.scale, 0.0f, static_cast<float>(Shape::star));
 }
 
-void DrawList::image(std::uint32_t texture, const Rect &r, const Rect &uv, Color tint, float radius)
+void DrawList::image(std::uint32_t texture, const Rect &r, const Rect &uv, Color tint, float radius, float blur)
 {
     Instance &i = append(texture);
     const Rect t = apply(r);
     set4(i.rect, t.x, t.y, t.w, t.h);
     set_color(i.color_top, tint);
     set_color(i.color_bottom, tint);
-    set4(i.params, radius * transform_.scale, 0.0f, 0.0f, static_cast<float>(Shape::image));
+    set4(i.params, radius * transform_.scale, blur, 0.0f, static_cast<float>(Shape::image));
     set4(i.extra, uv.x, uv.y, uv.x + uv.w, uv.y + uv.h);
 }
 

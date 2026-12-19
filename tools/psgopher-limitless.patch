@@ -1,0 +1,310 @@
+diff --git a/ps5/host/main.cpp b/ps5/host/main.cpp
+index 2a5ef06..31c5d32 100644
+--- a/ps5/host/main.cpp
++++ b/ps5/host/main.cpp
+@@ -101,7 +101,7 @@ static uint64_t ns(clockid_t clock)
+    return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+ }
+ 
+-static void probe()
++[[maybe_unused]] static void probe()
+ {
+    struct timespec res = {};
+    clock_getres(CLOCK_MONOTONIC, &res);
+@@ -161,7 +161,7 @@ struct Benchmark {
+ };
+ static Benchmark bench;
+ 
+-static void read_benchmark(const std::string &path)
++[[maybe_unused]] static void read_benchmark(const std::string &path)
+ {
+    FILE *f = fopen(path.c_str(), "r");
+    if (!f)
+@@ -243,7 +243,7 @@ static int play(const std::string &rom, int load_state);
+ /* The benchmark's sweep (benchmark.txt, or a probe's Benchmark on the board): one run a factor, each
+  * from the same probe, the whole sweep `repeat` times interleaved; Gopher64's upscale is put back
+  * after. *results gets each factor's average speed ("1x 98% · 2x 85% ..."). */
+-static int run_sweep(const psgopher::TitleSettings &settings, const std::string &rom, std::string *results)
++[[maybe_unused]] static int run_sweep(const psgopher::TitleSettings &settings, const std::string &rom, std::string *results)
+ {
+    const int64_t upscale_before = psgopher_setting_get("video.upscale");
+    std::vector<int> runs = bench.upscales;
+@@ -316,7 +316,7 @@ static int run_sweep(const psgopher::TitleSettings &settings, const std::string
+ }
+ 
+ /* autostart.txt's ROM: a path, or a file name in /data/psgopher/roms */
+-static std::string autostart_rom()
++[[maybe_unused]] static std::string autostart_rom()
+ {
+    std::string named = first_line(std::string(ROOT) + "/autostart.txt");
+    if (!named.empty() && named[0] != '/')
+@@ -429,8 +429,25 @@ static int play(const std::string &chosen_rom, int load_state = -1)
+ int main()
+ {
+    /* out of the sandbox before anything starts a thread (platform_init's klog capture does) */
+-   static char title_dir[192] = "/app0";
+-   (void)psgopher_sandbox_leave(title_dir, sizeof(title_dir));
++   static char title_dir[192] = "/app0/psgopher";
++   const std::string request = std::string(title_dir) + "/launch-once.txt";
++   char path[4096] = {}, key[32] = {};
++   FILE *input = fopen(request.c_str(), "r");
++   if (!input)
++      return 1;
++   const bool read = fgets(path, sizeof(path), input) && fgets(key, sizeof(key), input);
++   fclose(input);
++   const std::string game_id(key);
++   if (unlink(request.c_str()) != 0 || !read || path[0] != '/' ||
++       game_id.size() != 17 || game_id.compare(0, 4, "rom-") != 0 || game_id.back() != '\n' ||
++       game_id.substr(4, 12).find_first_not_of("0123456789abcdef") != std::string::npos)
++      return 1;
++   char *newline = strchr(path, '\n');
++   if (!newline || strchr(path, '\r'))
++      return 1;
++   *newline = 0;
++   if (!exists(path))
++      return 1;
+    /* the boot log, as OGBox's and Crux2's: in the title folder, the run before kept beside it; in
+     * /data/psgopher when the title folder takes no file */
+    mkdir(ROOT, 0777);
+@@ -455,8 +472,6 @@ int main()
+    psgopher::helperSetTitleFolder(title_dir);
+    /* an update an interrupted install left half done is undone before anything reads the title's
+     * files; then the updater is set up (it asks nothing until the front end does) */
+-   psgopher::update::RecoverTitle(title_dir);
+-   psgopher::update::StartTitle(title_dir);
+    /* Crux2: outside the sandbox the effective group can differ from the real one, and Mesa's
+     * shader cache is off while they differ */
+    if (getegid() != getgid()) {
+@@ -488,93 +503,18 @@ int main()
+       settings.save();
+    }
+ 
+-   if (exists(std::string(ROOT) + "/probe.txt")) {
+-      probe();
+-      say("probe: done (remove %s/probe.txt to play)", ROOT);
+-      return 0;
+-   }
+-   read_benchmark(std::string(ROOT) + "/benchmark.txt");
+-   if (bench.on) {
+-      if (bench.rom.empty()) {
+-         say("benchmark: benchmark.txt names no rom");
+-         return 2;
+-      }
+-      const std::string rom = bench.rom[0] == '/' ? bench.rom : std::string(ROOT) + "/roms/" + bench.rom;
+-      std::string results;
+-      return run_sweep(settings, rom, &results);
+-   }
+-
+-   psgopher::startShares(title_dir);
+-   /* the covers and descriptions the front end shows, fetched as it shows them */
+-   psgopher::webStart(std::string(ROOT) + "/cache/covers");
++   std::string profile = game_id.substr(0, 16), crc;
++   bool from_header = false;
+    psgopher::library().load();
+-   {
+-      /* each share woken (Crux2's): read a little of a cartridge the last list had on it, so a
+-       * NAS's disks are turning before the search lists it (on the console a listing timed out
+-       * after the USB search, and the list came back empty) */
+-      std::vector<std::string> preferred;
+-      for (const psgopher::Game &g : psgopher::library().games())
+-         if (g.tab == psgopher::TabNetwork && g.size >= (8u << 20))
+-            preferred.push_back(g.path);
+-      ps5vfs_wake_mounts(std::move(preferred));
+-   }
+-   psgopher::library().rescan();
+-
+-   std::string notice;
+-   const std::string first = autostart_rom();
+-   if (!first.empty()) {
+-      settings.applyHdr();
+-      if (play(first) != 0)
+-         notice = last_error();
+-   }
+-   for (;;) {
+-      if (!notice.empty() && !log_path.empty())
+-         notice += " (" + log_path + ")";
+-      const psgopher::MenuResult chosen = psgopher::runMenu(notice);
+-      if (!chosen.play)
+-         break;
+-      settings.load(); /* the list may have changed HDR10 */
+-      if (chosen.benchmark) {
+-         settings.applyHdr(); /* (a benchmark runs as set: a game's own settings are not applied) */
+-         /* a probe's Benchmark on the board: 1x 2x 4x 8x twice, interleaved, from the probe; a short
+-          * window (600 VIs, 10 s of the game, after 300 of warm-up), the speed limiter as set */
+-         bench = Benchmark{};
+-         bench.on = true, bench.state = chosen.load_state, bench.upscales = { 1, 2, 4, 8 };
+-         bench.warmup_vis = 300, bench.measure_vis = 600, bench.repeat = 2;
+-         say("benchmark: %s from probe %d: 1x 2x 4x 8x, twice; 300 VIs of warm-up, 600 measured", chosen.rom.c_str(),
+-             chosen.load_state);
+-         std::string results;
+-         const int status = run_sweep(settings, chosen.rom, &results);
+-         bench = Benchmark{};
+-         notice = status == 0 ? "Benchmark: " + results + " (each part in the boot log)" : last_error();
++   for (const psgopher::Game &game : psgopher::library().games()) {
++      if (game.path != path)
+          continue;
+-      }
+-      if (chosen.layoutBenchmark) {
+-         /* a probe's R1 on the board: Thread Layout Shared, then Cores of Their Own, three times, interleaved,
+-          * from the probe with the game's own settings; the speed limiter off, so each run's speed is how fast
+-          * the console emulates the scene (1200 VIs measured after 300 of warm-up) */
+-         psgopher::GameScope scope(chosen.key, chosen.keyFromHeader, settings, chosen.crc);
+-         bench = Benchmark{};
+-         bench.on = true, bench.state = chosen.load_state, bench.layouts = true, bench.unlimited = true;
+-         bench.warmup_vis = 300, bench.measure_vis = 1200, bench.repeat = 3;
+-         say("benchmark: %s from probe %d: Thread Layout Shared and Cores of Their Own, three times; the speed limiter off; "
+-             "300 VIs of warm-up, 1200 measured", chosen.rom.c_str(), chosen.load_state);
+-         std::string results;
+-         const int status = run_sweep(scope.settings(), chosen.rom, &results);
+-         bench = Benchmark{};
+-         notice = status == 0 ? "Thread layouts: " + results + " (each run in the boot log)" : last_error();
+-         continue;
+-      }
+-      const double started = now_seconds();
+-      {
+-         /* the game's own settings over the global ones for its length (game_settings.h) */
+-         psgopher::GameScope scope(chosen.key, chosen.keyFromHeader, settings, chosen.crc);
+-         scope.settings().applyHdr();
+-         notice = play(chosen.rom, chosen.load_state) == 0 ? std::string() : last_error();
+-      }
+-      if (!chosen.name.empty() && now_seconds() - started > 5) /* (one that did not start is no play) */
+-         psgopher::addPlayed(chosen.name, now_seconds() - started);
++      crc = game.crc;
++      if (!exists(psgopher::gameSettingsFile(profile)))
++         profile = psgopher::gameKey(game, &from_header);
++      break;
+    }
+-   say("closing");
+-   return 0;
++   psgopher::GameScope scope(profile, from_header, settings, crc);
++   scope.settings().applyHdr();
++   return play(path);
+ }
+diff --git a/ps5/host/platform.c b/ps5/host/platform.c
+index 2faefac..66b623b 100644
+--- a/ps5/host/platform.c
++++ b/ps5/host/platform.c
+@@ -161,7 +161,7 @@ catchReturnFromMain(int status)
+ {
+    say("exit status %d: asking the shell to close the title", status);
+    fflush(NULL);
+-   (void)sceSystemServiceLoadExec("exit", NULL);
++   (void)sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
+    for (;;)
+       sceKernelUsleep(100000);
+ }
+diff --git a/ps5/host/quickmenu.cpp b/ps5/host/quickmenu.cpp
+index f292d05..73a8d25 100644
+--- a/ps5/host/quickmenu.cpp
++++ b/ps5/host/quickmenu.cpp
+@@ -376,13 +376,19 @@ extern "C" int psgopher_probe_picture_write(const char *path, int width, int hei
+    return psgopher::writePng(path, width, height, rgb) ? 0 : -1;
+ }
+ 
++extern "C" int psgopher_sdl3_return_held(void);
++
+ extern "C" int psgopher_quickmenu_wanted(void)
+ {
+-   return psgopher_sdl3_take_tap();
++   return psgopher_sdl3_return_held() || psgopher_sdl3_take_tap();
+ }
+ 
+ extern "C" psgopher_quickmenu_answer psgopher_quickmenu_run(void)
+ {
++   if (psgopher_sdl3_return_held()) {
++      psgopher_sdl3_hold_until_released();
++      return {4, 0}; // quit through the core so it can flush saves
++   }
+    QuickMenu menu;
+    char name[64] = {}, states[512] = {};
+    psgopher_game_info(name, sizeof(name), states, sizeof(states));
+@@ -424,6 +430,10 @@ extern "C" psgopher_quickmenu_answer psgopher_quickmenu_run(void)
+    struct pad p = {};
+    while (!menu.done) {
+       psgopher_sdl3_menu_pad(&p);
++      if (psgopher_sdl3_return_held()) {
++         menu.finish(4);
++         break;
++      }
+       if (!released)
+          released = p.held == 0;
+       if (!released)
+diff --git a/ps5/rust/x86_64-sie-ps5.json b/ps5/rust/x86_64-sie-ps5.json
+index b4ef169..8008fd2 100644
+--- a/ps5/rust/x86_64-sie-ps5.json
++++ b/ps5/rust/x86_64-sie-ps5.json
+@@ -16,7 +16,6 @@
+   "metadata": {
+     "description": "PSGopher: the PS5 (FreeBSD's ABI and libc, thread-locals emulated as the console's clang makes them); OGBox's spec with vendor sie, Zen 2 and frame pointers",
+     "host_tools": false,
+-    "std": true,
+     "tier": 3
+   },
+   "os": "freebsd",
+diff --git a/ps5/sdl3/psgopher_sdl3.cpp b/ps5/sdl3/psgopher_sdl3.cpp
+index 22e9da4..68c0b5d 100644
+--- a/ps5/sdl3/psgopher_sdl3.cpp
++++ b/ps5/sdl3/psgopher_sdl3.cpp
+@@ -504,10 +504,33 @@ static void poll_pads()
+       hold_until_released = false;
+ }
+ 
++extern "C" int psgopher_sdl3_return_held(void)
++{
++   struct pad player = {};
++   constexpr uint32_t left_trigger = 0x100u;
++   constexpr uint32_t right_trigger = 0x200u;
++   constexpr uint32_t chord = PAD_L1 | PAD_R1 | left_trigger | right_trigger | PAD_L3 | PAD_R3;
++   if (!pad_player(0, &player))
++      return false;
++   uint32_t buttons = player.held;
++   if (player.l2 >= 0.8f) buttons |= left_trigger;
++   if (player.r2 >= 0.8f) buttons |= right_trigger;
++   return (buttons & chord) == chord;
++}
++
+ extern "C" int psgopher_sdl3_take_tap(void)
+ {
+    const bool seen = tap_seen;
+    tap_seen = false;
++   // This shortcut remains available when touchpad taps are disabled.
++   static bool menu_was_held = false;
++   struct pad player = {};
++   constexpr uint32_t menu_chord = 0x00000408u; // L1 + Options
++   const bool menu_held = pad_player(0, &player) && (player.held & menu_chord) == menu_chord;
++   const bool menu_pressed = menu_held && !menu_was_held;
++   menu_was_held = menu_held;
++   if (menu_pressed && !hold_until_released)
++      return 1;
+    /* the quick menu's tap can be off (psgopher.ini's quickmenu_tap; the title keeps it on when no
+     * hotkey leaves the game) */
+    const char *on = getenv("PSGOPHER_QUICKMENU_TAP");
+diff --git a/ps5/tests/test_quickmenu.cpp b/ps5/tests/test_quickmenu.cpp
+index 655c30e..ef8443e 100644
+--- a/ps5/tests/test_quickmenu.cpp
++++ b/ps5/tests/test_quickmenu.cpp
+@@ -111,6 +111,11 @@ static std::vector<uint32_t> g_script;
+ static size_t g_at = 0;
+ static uint32_t g_held = 0;
+ static bool g_tap = false;
++extern "C" int psgopher_sdl3_return_held(void)
++{
++   constexpr uint32_t chord = 0x00000f06u;
++   return (g_held & chord) == chord;
++}
+ extern "C" int psgopher_sdl3_take_tap(void)
+ {
+    const bool t = g_tap;
+diff --git a/ps5/tools/build-core.sh b/ps5/tools/build-core.sh
+index fa21544..09b2779 100755
+--- a/ps5/tools/build-core.sh
++++ b/ps5/tools/build-core.sh
+@@ -41,7 +41,7 @@ flags="-fno-omit-frame-pointer -ffunction-sections -fdata-sections -DZSTD_TRACE=
+ export PSGOPHER_SDK="$sdk" "CC_$t=$root/ps5/tools/sdk-cc" "CXX_$t=$root/ps5/tools/sdk-cxx" \
+     "AR_$t=$sdk/bin/llvm-ar" "RANLIB_$t=$sdk/bin/llvm-ranlib" \
+     "CFLAGS_$t=$flags" "CXXFLAGS_$t=$flags" \
+-    "BINDGEN_EXTRA_CLANG_ARGS_$t=--target=x86_64-sie-ps5 -isysroot $sdk -isystem $sdk/target/include/c++/v1 -isystem $sdk/target/include -isystem $sdk/target/include_common -femulated-tls"
++    "BINDGEN_EXTRA_CLANG_ARGS_$t=--target=x86_64-unknown-freebsd -isysroot $sdk -isystem $sdk/target/include/c++/v1 -isystem $sdk/target/include -isystem $sdk/target/include_common -femulated-tls"
+ export PSGOPHER_SDL3_INCLUDE="$include"
+ export CARGO_TARGET_DIR="$out"
+ # (build scripts and proc macros run on this machine, with its own compilers)

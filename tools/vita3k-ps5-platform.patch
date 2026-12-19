@@ -1,0 +1,2282 @@
+--- a/external/CMakeLists.txt
++++ b/external/CMakeLists.txt
+@@ -101,7 +101,17 @@
+ target_compile_definitions(7zip PRIVATE Z7_ST)
+ 
+ if(NOT VITA3K_USE_SYSTEM_SDL)
++	if(VITA3K_PS5_PORTS)
++		set(SDL_DIALOG OFF)
++		set(SDL_TRAY OFF)
++		foreach(_desktop_feature USBHID WCSNLEN WCSLCPY WCSLCAT)
++			set(HAVE_${_desktop_feature} OFF)
++		endforeach()
++	endif()
+ 	add_subdirectory(sdl)
++	if(VITA3K_PS5_PORTS)
++		target_sources(SDL3-static PRIVATE sdl/src/audio/SDL_ps5audio.c)
++	endif()
+ endif()
+ 
+ # Cubeb setup, from https://github.com/RPCS3/rpcs3/blob/master/3rdparty/cubeb/CMakeLists.txt
+@@ -321,6 +331,12 @@
+ 		set(OPENSSL_ROOT_DIR "${BREW_OPENSSL}")
+ 		set(OPENSSL_USE_STATIC_LIBS TRUE)
+ 	endif()
++endif()
++
++if(VITA3K_PS5_PORTS)
++	set(ZLIB_INCLUDE_DIR "${VITA3K_PS5_PORTS}/include")
++	set(ZLIB_LIBRARY "${VITA3K_PS5_PORTS}/lib/libz.a")
++	find_package(ZLIB REQUIRED)
+ endif()
+ 
+ if(NOT FORCE_BUILD_OPENSSL_MAC)
+@@ -441,7 +457,7 @@
+ option(BUILD_SHARED_LIBS "Build shared library" OFF)
+ option(XXHASH_BUILD_XXHSUM "Build the xxhsum binary" OFF)
+ option(XXH_X86DISPATCH_ALLOW_AVX "Allow building XXH3 with AVX even if it crashes on SSE2-Only CPUs" OFF)
+-if((NOT APPLE) AND (ARCHITECTURE STREQUAL "x86_64"))
++if(NOT APPLE AND NOT VITA3K_PS5_PORTS AND ARCHITECTURE STREQUAL "x86_64")
+ 	set(DISPATCH 1)
+ endif()
+ add_subdirectory(xxHash/cmake_unofficial EXCLUDE_FROM_ALL)
+@@ -502,7 +518,7 @@
+ # Use XDG desktop portals on Linux
+ set(NFD_PORTAL ON)
+ 
+-if(NOT ANDROID)
++if(NOT ANDROID AND NOT VITA3K_PS5_PORTS)
+ 	# nativefiledialog-extended
+ 	add_subdirectory(nativefiledialog-extended)
+ 
+--- a/external/cubeb/CMakeLists.txt
++++ b/external/cubeb/CMakeLists.txt
+@@ -323,7 +323,7 @@
+ endif()
+ 
+ check_include_files(sys/soundcard.h HAVE_SYS_SOUNDCARD_H)
+-if(HAVE_SYS_SOUNDCARD_H)
++if(HAVE_SYS_SOUNDCARD_H AND NOT VITA3K_PS5_PORTS)
+   try_compile(USE_OSS "${PROJECT_BINARY_DIR}/compile_tests"
+     ${PROJECT_SOURCE_DIR}/cmake/compile_tests/oss_is_v4.c)
+   if(USE_OSS)
+--- a/external/dynarmic/src/dynarmic/backend/x64/block_of_code.cpp
++++ b/external/dynarmic/src/dynarmic/backend/x64/block_of_code.cpp
+@@ -24,6 +24,10 @@
+ #include <mcl/assert.hpp>
+ #include <mcl/bit/bit_field.hpp>
+ #include <xbyak/xbyak.h>
++
++#ifdef __PROSPERO__
++#    include <ps5platform/exec.h>
++#endif
+ 
+ #include "dynarmic/backend/x64/a32_jitstate.h"
+ #include "dynarmic/backend/x64/abi.h"
+@@ -59,7 +63,21 @@
+ 
+ class CustomXbyakAllocator : public Xbyak::Allocator {
+ public:
+-#ifdef _WIN32
++#if defined(__PROSPERO__)
++    uint8_t* alloc(size_t size) override {
++        auto* code = static_cast<uint8_t*>(ps5_exec_allocate(size, reinterpret_cast<uintptr_t>(this)));
++        if (code == nullptr) {
++            throw Xbyak::Error(Xbyak::ERR_CANT_ALLOC);
++        }
++        return code;
++    }
++
++    void free(uint8_t* code) override {
++        ps5_exec_release(code);
++    }
++
++    bool useProtect() const override { return false; }
++#elif defined(_WIN32)
+     uint8_t* alloc(size_t size) override {
+         void* p = VirtualAlloc(nullptr, size, MEM_RESERVE, PAGE_READWRITE);
+         if (p == nullptr) {
+@@ -116,7 +134,7 @@
+ // This is threadsafe as Xbyak::Allocator does not contain any state; it is a pure interface.
+ CustomXbyakAllocator s_allocator;
+ 
+-#ifdef DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT
++#if defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT) && !defined(__PROSPERO__)
+ void ProtectMemory(const void* base, size_t size, bool is_executable) {
+ #    ifdef _WIN32
+     DWORD oldProtect = 0;
+@@ -238,7 +256,7 @@
+ }
+ 
+ void BlockOfCode::EnableWriting() {
+-#ifdef DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT
++#if defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT) && !defined(__PROSPERO__)
+ #    ifdef _WIN32
+     ProtectMemory(getCode(), committed_size, false);
+ #    else
+@@ -248,7 +266,7 @@
+ }
+ 
+ void BlockOfCode::DisableWriting() {
+-#ifdef DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT
++#if defined(DYNARMIC_ENABLE_NO_EXECUTE_SUPPORT) && !defined(__PROSPERO__)
+ #    ifdef _WIN32
+     ProtectMemory(getCode(), committed_size, true);
+ #    else
+--- a/external/ffmpeg/CMakeLists.txt
++++ b/external/ffmpeg/CMakeLists.txt
+@@ -3,6 +3,18 @@
+ endif()
+ 
+ add_library(${FFMPEG_CORE_NAME} INTERFACE)
++
++if(VITA3K_PS5_PORTS)
++	set(_vita3k_ps5_ffmpeg_modules libavformat libavcodec libswscale libavutil libavfilter libswresample)
++	foreach(_module IN LISTS _vita3k_ps5_ffmpeg_modules)
++		if(NOT EXISTS "${VITA3K_PS5_PORTS}/lib/${_module}.a")
++			message(FATAL_ERROR "Missing PS5 FFmpeg archive: ${_module}.a")
++		endif()
++		target_link_libraries(${FFMPEG_CORE_NAME} INTERFACE "${VITA3K_PS5_PORTS}/lib/${_module}.a")
++	endforeach()
++	target_include_directories(${FFMPEG_CORE_NAME} INTERFACE "${VITA3K_PS5_PORTS}/include")
++	return()
++endif()
+ 
+ target_include_directories(${FFMPEG_CORE_NAME} INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+ 
+--- a/external/psvpfstools/libzrif/src/licdec.cpp
++++ b/external/psvpfstools/libzrif/src/licdec.cpp
+@@ -17,7 +17,9 @@
+ #include <zRIF/keyflate.h>
+ #include <zRIF/rif.h>
+ 
++extern "C" {
+ #include <b64/cdecode.h>
++}
+ 
+ #define MIN_KEY_SIZE 512
+ #define MAX_KEY_SIZE 2048
+--- a/external/sdl/src/audio/SDL_audio.c
++++ b/external/sdl/src/audio/SDL_audio.c
+@@ -25,7 +25,14 @@
+ #include "../thread/SDL_systhread.h"
+ 
+ // Available audio drivers
++#if defined(__PROSPERO__)
++extern AudioBootStrap PS5AUDIO_bootstrap;
++#endif
++
+ static const AudioBootStrap *const bootstrap[] = {
++#if defined(__PROSPERO__)
++    &PS5AUDIO_bootstrap,
++#endif
+ #ifdef SDL_AUDIO_DRIVER_PRIVATE
+     &PRIVATEAUDIO_bootstrap,
+ #endif
+--- a/vita3k/CMakeLists.txt
++++ b/vita3k/CMakeLists.txt
+@@ -38,7 +38,7 @@
+ 	add_compile_options(-Wformat -Werror=format-security)
+ endif()
+ 
+-if(NOT ANDROID)
++if(NOT ANDROID AND NOT VITA3K_PS5_PORTS)
+ 	include(${CMAKE_SOURCE_DIR}/cmake/qt6.cmake)
+ endif()
+ 
+@@ -57,7 +57,7 @@
+ add_subdirectory(features)
+ add_subdirectory(glutil)
+ add_subdirectory(updater)
+-if(NOT ANDROID)
++if(NOT ANDROID AND NOT VITA3K_PS5_PORTS)
+ 	add_subdirectory(gui-qt)
+ endif()
+ add_subdirectory(gxm)
+@@ -145,14 +145,19 @@
+ endif()
+ 
+ target_link_libraries(vita3k PRIVATE app audio cheat compat config ctrl dialog display ime lang gdbstub gxm io miniz modules motion packages patch renderer sdl-frontend shader touch util psvpfsparser)
+-if(NOT ANDROID)
++if(NOT ANDROID AND NOT VITA3K_PS5_PORTS)
+ 	target_link_libraries(vita3k PRIVATE gui-qt)
++endif()
++if(VITA3K_PS5_PORTS)
++	target_compile_definitions(vita3k PRIVATE VITA3K_SDL_ONLY)
++	target_sources(vita3k PRIVATE ps5_posix.c)
++	target_link_libraries(vita3k PRIVATE pugixml::pugixml)
+ endif()
+ if(USE_DISCORD_RICH_PRESENCE)
+ 	target_link_libraries(vita3k PRIVATE discord-rpc)
+ endif()
+ 
+-if(NOT ANDROID)
++if(NOT ANDROID AND NOT VITA3K_PS5_PORTS)
+ 	file(GLOB VITA3K_QT_TS_FILES CONFIGURE_DEPENDS
+ 		"${CMAKE_SOURCE_DIR}/i18n/qt/*.ts")
+ 	set(VITA3K_QT_QM_DIR "${CMAKE_BINARY_DIR}/qt_translations")
+--- a/vita3k/app/src/app_init.cpp
++++ b/vita3k/app/src/app_init.cpp
+@@ -240,6 +240,10 @@
+ 
+ void set_current_config(EmuEnvState &emuenv, const std::string &app_path) {
+     config::set_current_config(emuenv.cfg, emuenv.config_path, app_path);
++#if defined(__PROSPERO__)
++    emuenv.cfg.current_config.backend_renderer = "Vulkan";
++    emuenv.cfg.current_config.audio_backend = "SDL";
++#endif
+     set_backend_renderer(emuenv, emuenv.cfg.current_config.backend_renderer);
+     emuenv.audio.set_global_volume(emuenv.cfg.current_config.audio_volume / 100.f);
+     lang::set_locale(emuenv.cfg.current_config.sys_lang);
+@@ -249,7 +253,17 @@
+ // Returns true if in portable mode, false otherwise
+ bool init_paths(Root &root_paths) {
+     bool portable = false;
+-#ifdef __ANDROID__
++#if defined(__PROSPERO__)
++    const fs::path storage_root = "/data/Vita3K";
++    root_paths.set_static_assets_path("/app0/vita3k");
++    root_paths.set_vita_fs_path(storage_root);
++    root_paths.set_log_path(storage_root);
++    root_paths.set_config_path(storage_root);
++    root_paths.set_shared_path(storage_root);
++    root_paths.set_cache_path(storage_root / "cache");
++    root_paths.set_patch_path(storage_root / "patch");
++    root_paths.set_cheat_path(storage_root / "cheats");
++#elif defined(__ANDROID__)
+     fs::path internal_storage_path = fs::path(SDL_GetAndroidExternalStoragePath());
+     fs::path vita_storage_path = internal_storage_path / "vita/";
+ 
+--- a/vita3k/codec/src/aac.cpp
++++ b/vita3k/codec/src/aac.cpp
+@@ -17,6 +17,9 @@
+ 
+ #include <codec/state.h>
+ 
++#include <climits>
++#include <cstring>
++
+ #define DEBUG
+ 
+ extern "C" {
+@@ -25,7 +28,9 @@
+ #include <libavutil/opt.h>
+ #include <libswresample/swresample.h>
+ 
++#if !defined(__PROSPERO__)
+ #include <libavcodec/codec_internal.h>
++#endif
+ }
+ 
+ #include <util/log.h>
+@@ -73,6 +78,36 @@
+ }
+ 
+ bool AacDecoderState::send(const uint8_t *data, uint32_t size) {
++#if defined(__PROSPERO__)
++    // The public decoder consumes a complete AAC packet. Use the ADTS frame
++    // length when present so callers may advance through concatenated frames.
++    uint32_t packet_size = size;
++    if (size >= 7 && data[0] == 0xff && (data[1] & 0xf6) == 0xf0) {
++        packet_size = (static_cast<uint32_t>(data[3] & 0x03) << 11) |
++                      (static_cast<uint32_t>(data[4]) << 3) | (data[5] >> 5);
++        if (packet_size < ((data[1] & 1) ? 7u : 9u) || packet_size > size)
++            return false;
++    }
++    if (packet_size == 0 || packet_size > INT_MAX)
++        return false;
++    AVPacket *packet = av_packet_alloc();
++    if (!packet)
++        return false;
++    int result = av_new_packet(packet, static_cast<int>(packet_size));
++    if (result >= 0) {
++        std::memcpy(packet->data, data, packet_size);
++        av_frame_unref(frame);
++        result = avcodec_send_packet(context, packet);
++        if (result >= 0)
++            result = avcodec_receive_frame(context, frame);
++    }
++    av_packet_free(&packet);
++    if (result < 0) {
++        LOG_WARN("Error decoding AAC packet: {}.", codec_error_name(result));
++        return false;
++    }
++    es_size_used = packet_size;
++#else
+     AVPacket *packet = av_packet_alloc();
+     packet->data = const_cast<uint8_t *>(data);
+     packet->size = size;
+@@ -92,6 +127,7 @@
+ 
+     es_size_used = static_cast<uint32_t>(len);
+ 
++#endif
+     return true;
+ }
+ 
+--- a/vita3k/io/src/io.cpp
++++ b/vita3k/io/src/io.cpp
+@@ -1354,6 +1354,11 @@
+     if (_wstati64(file_path.generic_wstring().c_str(), &sb) < 0)
+         return false;
+     const bool host_read_only = !(sb.st_mode & _S_IWRITE);
++#elif defined(__FreeBSD__)
++    struct stat sb;
++    if (stat(file_path.c_str(), &sb) < 0)
++        return false;
++    const bool host_read_only = !(sb.st_mode & S_IWUSR);
+ #else
+     struct stat64 sb;
+     if (stat64(file_path.generic_string().c_str(), &sb) < 0)
+--- a/vita3k/kernel/include/kernel/sync_primitives.h
++++ b/vita3k/kernel/include/kernel/sync_primitives.h
+@@ -24,6 +24,7 @@
+ #include <util/intrusive_list.h>
+ 
+ #include <atomic>
++#include <util/atomic_ref.h>
+ #include <condition_variable>
+ #include <expected>
+ #include <limits>
+@@ -426,8 +427,8 @@
+ 
+ // Words 0 and 1 of a lightweight mutex work area, the owner in the low half and the wait count in
+ // the high half, as one atomic.
+-inline std::atomic_ref<std::uint64_t> lw_owner_and_waits(SceKernelLwMutexWork &work) {
+-    return std::atomic_ref(*reinterpret_cast<std::uint64_t *>(&work.owner));
++inline util::atomic_ref<std::uint64_t> lw_owner_and_waits(SceKernelLwMutexWork &work) {
++    return util::atomic_ref(*reinterpret_cast<std::uint64_t *>(&work.owner));
+ }
+ 
+ // A mutex whose owner and lock count live in its work area in guest memory
+--- a/vita3k/kernel/src/sync_primitives.cpp
++++ b/vita3k/kernel/src/sync_primitives.cpp
+@@ -15,6 +15,7 @@
+ // with this program; if not, write to the Free Software Foundation, Inc.,
+ // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ 
++#include <util/atomic_ref.h>
+ #include <kernel/state.h>
+ #include <kernel/sync_primitives.h>
+ 
+@@ -1216,11 +1217,11 @@
+         return SCE_KERNEL_ERROR_INVALID_MEMORY_ACCESS;
+     SceKernelLwMutexWork &words = *work.get(mem);
+     copy = {};
+-    copy.owner = std::atomic_ref(words.owner).load(std::memory_order_relaxed);
+-    copy.waitCount = std::atomic_ref(words.waitCount).load(std::memory_order_relaxed);
+-    copy.lockCount = std::atomic_ref(words.lockCount).load(std::memory_order_relaxed);
+-    copy.attr = std::atomic_ref(words.attr).load(std::memory_order_relaxed);
+-    copy.uid = std::atomic_ref(words.uid).load(std::memory_order_relaxed);
++    copy.owner = util::atomic_ref(words.owner).load(std::memory_order_relaxed);
++    copy.waitCount = util::atomic_ref(words.waitCount).load(std::memory_order_relaxed);
++    copy.lockCount = util::atomic_ref(words.lockCount).load(std::memory_order_relaxed);
++    copy.attr = util::atomic_ref(words.attr).load(std::memory_order_relaxed);
++    copy.uid = util::atomic_ref(words.uid).load(std::memory_order_relaxed);
+     return SCE_KERNEL_OK;
+ }
+ 
+@@ -1228,7 +1229,7 @@
+ static SceInt32 write_count(MemState &mem, Ptr<SceKernelLwMutexWork> work, SceUInt32 count) {
+     if (!is_mapped(mem, work))
+         return SCE_KERNEL_ERROR_INVALID_MEMORY_ACCESS;
+-    std::atomic_ref(work.get(mem)->lockCount).store(count);
++    util::atomic_ref(work.get(mem)->lockCount).store(count);
+     return SCE_KERNEL_OK;
+ }
+ 
+@@ -1237,7 +1238,7 @@
+ static SceInt32 take_word(MemState &mem, Ptr<SceKernelLwMutexWork> work, SceUID uid) {
+     if (!is_mapped(mem, work))
+         return SCE_KERNEL_ERROR_INVALID_MEMORY_ACCESS;
+-    const std::atomic_ref<std::uint64_t> words = lw_owner_and_waits(*work.get(mem));
++    const util::atomic_ref<std::uint64_t> words = lw_owner_and_waits(*work.get(mem));
+     std::uint64_t old = words.load();
+     while (true) {
+         const bool owned = static_cast<std::uint32_t>(old) != 0;
+@@ -1252,8 +1253,8 @@
+     if (!is_mapped(mem, work))
+         return SCE_KERNEL_ERROR_INVALID_MEMORY_ACCESS;
+     SceKernelLwMutexWork &words = *work.get(mem);
+-    std::atomic_ref(words.lockCount).store(0);
+-    std::atomic_ref(words.owner).store(0);
++    util::atomic_ref(words.lockCount).store(0);
++    util::atomic_ref(words.owner).store(0);
+     return SCE_KERNEL_OK;
+ }
+ 
+@@ -1262,7 +1263,7 @@
+     if (!is_mapped(mem, work))
+         return SCE_KERNEL_ERROR_INVALID_MEMORY_ACCESS;
+     SceKernelLwMutexWork &words = *work.get(mem);
+-    std::atomic_ref(words.lockCount).store(count);
++    util::atomic_ref(words.lockCount).store(count);
+     lw_owner_and_waits(words).store((static_cast<std::uint64_t>(waits) << 32) | static_cast<std::uint32_t>(owner));
+     return SCE_KERNEL_OK;
+ }
+--- a/vita3k/main.cpp
++++ b/vita3k/main.cpp
+@@ -23,11 +23,13 @@
+ #include <config/functions.h>
+ #include <config/version.h>
+ #include <emuenv/state.h>
++#if !defined(VITA3K_SDL_ONLY)
+ #include <gui-qt/gui_language.h>
+ #include <gui-qt/gui_settings.h>
+ #include <gui-qt/log_widget.h>
+ #include <gui-qt/main_window.h>
+ #include <gui-qt/persistent_settings.h>
++#endif
+ #include <io/state.h>
+ #include <modules/module_parent.h>
+ #include <packages/functions.h>
+@@ -40,9 +42,11 @@
+ #include <util/string_utils.h>
+ #include <util/sysinfo.h>
+ 
++#if !defined(VITA3K_SDL_ONLY)
+ #include <QApplication>
+ #include <QMessageBox>
+ #include <QSysInfo>
++#endif
+ 
+ #if USE_DISCORD
+ #include <app/discord.h>
+@@ -57,7 +61,9 @@
+ #include <tracy/Tracy.hpp>
+ #endif
+ 
++#if !defined(VITA3K_SDL_ONLY)
+ #include "gui-qt/qt_utils.h"
++#endif
+ 
+ #include <SDL3/SDL_cpuinfo.h>
+ #include <SDL3/SDL_gamepad.h>
+@@ -68,14 +74,109 @@
+ #include <cstdlib>
+ #include <optional>
+ 
++#if defined(__PROSPERO__)
++#include <fstream>
++#include <system_error>
++
++extern "C" int sceSystemServiceLoadExec(const char *path, const char *const *argv);
++extern "C" int sceSystemServiceHideSplashScreen();
++
++static void return_to_limitless() {
++    sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
++    sceSystemServiceLoadExec("exit", nullptr);
++}
++
++bool install_limitless_vpk(EmuEnvState &emuenv, const fs::path &archive_path, const std::string &title_id);
++
++static void report_launch_failure(const char *message) {
++    std::ofstream status("/data/Vita3K/launch-status.txt", std::ios::trunc);
++    status << message;
++}
++
++static std::string read_launch_request(fs::path &selected_root, fs::path &package) {
++    const fs::path request = "/data/Vita3K/launch-once.txt";
++    const fs::path consumed = "/data/Vita3K/launch-reading.txt";
++    std::error_code error;
++    fs::rename(request, consumed, error);
++    if (error)
++        return {};
++    std::ifstream input(consumed);
++    // Keep requests bounded and compare the complete lines. The request
++    // is only two or three fields, each terminated by a newline.
++    const auto line = [&input](std::string &value) {
++        char buffer[1024]{};
++        if (!input.getline(buffer, sizeof(buffer)) || input.eof())
++            return false;
++        value.assign(buffer, static_cast<std::size_t>(input.gcount() - 1));
++        return value.find('\0') == std::string::npos;
++    };
++    std::string id, volume_root, archive;
++    bool valid = line(id) && line(volume_root);
++    if (valid && input.peek() != std::ifstream::traits_type::eof())
++        valid = line(archive) && !archive.empty() && input.peek() == std::ifstream::traits_type::eof();
++    input.close();
++    fs::remove(consumed, error);
++    if (!valid || id.size() != 9 ||
++        id.substr(0, 4).find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos ||
++        id.substr(4).find_first_not_of("0123456789") != std::string::npos)
++        return {};
++    const fs::path root_path(volume_root);
++    const bool supported_root =
++        (volume_root.starts_with("/data/") || volume_root.starts_with("/mnt/")) &&
++        volume_root.find_first_of("\r\n\\") == std::string::npos &&
++        std::ranges::find(root_path, fs::path("..")) == root_path.end();
++    if (!supported_root)
++        return {};
++    if (archive.empty() &&
++        !fs::is_regular_file(root_path / "ux0" / "app" / id / "eboot.bin", error))
++        return {};
++    if (!archive.empty()) {
++        const fs::path path(archive);
++        if (volume_root != "/data/Vita3K" ||
++            (!archive.starts_with("/data/") && !archive.starts_with("/mnt/")) ||
++            archive.find_first_of("\r\n\\") != std::string::npos ||
++            std::ranges::find(path, fs::path("..")) != path.end() ||
++            string_utils::tolower(path.extension().string()) != ".vpk" ||
++            !fs::is_regular_file(path, error))
++            return {};
++        package = path;
++    }
++    selected_root = volume_root;
++    return id;
++}
++#endif
++
+ int main(int argc, char *argv[]) {
++#if defined(__PROSPERO__)
++    std::atexit(return_to_limitless);
++    fs::path selected_root;
++    fs::path package;
++    const std::string title_id = read_launch_request(selected_root, package);
++    if (title_id.empty()) {
++        report_launch_failure("Vita3K could not read the launch request or find the selected game.");
++        return 1;
++    }
++    std::string binary_name = "Vita3K";
++    std::string installed_option = "--installed-path";
++    std::string installed_title = title_id;
++    char *launch_args[] = { binary_name.data(), installed_option.data(), installed_title.data(), nullptr };
++    // An imported VPK has no installed title for the CLI to resolve yet.
++    // The installer below selects the title after extracting its app.
++    if (!title_id.empty() && package.empty()) {
++        argc = 3;
++        argv = launch_args;
++    }
++    sceSystemServiceHideSplashScreen();
++#endif
+ #ifdef __APPLE__
+     qputenv("QT_MTL_NO_TRANSACTION", "1");
+     qputenv("QT_MAC_NO_CONTAINER_LAYER", "1");
+ #endif
+ 
++#if !defined(VITA3K_SDL_ONLY)
+     QCoreApplication::setOrganizationName(QStringLiteral("Vita3K"));
+     QCoreApplication::setApplicationName(QStringLiteral("Vita3K"));
++#endif
+ 
+ #ifdef TRACY_ENABLE
+     ZoneScoped; // Tracy - Track main function scope
+@@ -83,16 +184,25 @@
+ 
+     Root root_paths;
+     bool portable = app::init_paths(root_paths);
++#if defined(__PROSPERO__)
++    if (!selected_root.empty()) {
++        root_paths.set_vita_fs_path(selected_root);
++        portable = true;
++    }
++#endif
+ 
+     if (!fs::exists(root_paths.get_vita_fs_path())) {
+         fs::create_directories(root_paths.get_vita_fs_path());
+     }
+ 
++#if !defined(VITA3K_SDL_ONLY)
+     LogWidget::register_callback();
++#endif
+     if (logging::init(root_paths, true) != Success) {
+         return InitConfigFailed;
+     }
+ 
++#if !defined(VITA3K_SDL_ONLY)
+     // Check admin privs before init starts to avoid creating of file as other user by accident
+     bool admin_priv = false;
+ #ifdef _WIN32
+@@ -119,6 +229,7 @@
+         admin_priv = true;
+ #endif
+ 
++#endif
+     Config cfg{};
+     EmuEnvState emuenv;
+     const auto config_err = config::init_config(cfg, argc, argv, root_paths, portable);
+@@ -162,17 +273,24 @@
+             return Success;
+         }
+         LOG_ERROR("Failed to initialise config");
++#if defined(__PROSPERO__)
++        report_launch_failure("Vita3K could not initialize its configuration. See the Vita3K log.");
++#endif
+         return InitConfigFailed;
+     }
+ 
+     fs::create_directories(cfg.get_vita_fs_path());
+ 
++#if defined(VITA3K_SDL_ONLY)
++    cfg.frontend = Frontend::sdl;
++#else
+     // The SDL frontend runs without Qt, so it needs no display server
+     std::optional<QApplication> qt_app;
+     if (cfg.frontend == Frontend::qt) {
+         qt_app.emplace(argc, argv);
+         gui::i18n::apply_ui_language(*qt_app, cfg.user_lang, emuenv.static_assets_path);
+     }
++#endif
+ 
+ #ifdef _WIN32
+     {
+@@ -194,6 +312,7 @@
+         SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_JOY_CONS, "1");
+ 
+         // The SDL frontend initializes SDL for each session itself
++#if !defined(VITA3K_SDL_ONLY)
+         if (qt_app) {
+             std::atexit(SDL_Quit);
+             if (!SDL_Init(SDL_INIT_AUDIO | SDL_INIT_GAMEPAD | SDL_INIT_HAPTIC | SDL_INIT_SENSOR)) {
+@@ -204,30 +323,82 @@
+             if (!SDL_InitSubSystem(SDL_INIT_CAMERA))
+                 LOG_WARN("SDL camera initialisation failed, continuing without it: {}", SDL_GetError());
+         }
++#endif
+     }
+ 
+     LOG_INFO("{}", window_title);
++#if !defined(VITA3K_SDL_ONLY)
+     LOG_INFO("OS: {}", QSysInfo::prettyProductName().toStdString());
++#endif
+     LOG_INFO("CPU: {}", util::get_system_info());
+     LOG_INFO("Available ram memory: {} MiB", SDL_GetSystemRAM());
+ 
++#if defined(__PROSPERO__)
++    // The CLI could not resolve a VPK before installation. Select its config
++    // now so renderer initialization also sees the game's settings.
++    if (!package.empty())
++        cfg.run_app_path = title_id;
++#endif
+     app::AppRunType run_type = app::AppRunType::Unknown;
+     if (cfg.run_app_path)
+         run_type = app::AppRunType::Extracted;
+ 
+     if (!app::init(emuenv, cfg, root_paths)) {
+         LOG_ERROR("Emulated environment initialization failed.");
++#if defined(__PROSPERO__)
++        report_launch_failure("Vita3K could not initialize the game environment. See the Vita3K log.");
++#endif
++#if !defined(VITA3K_SDL_ONLY)
+         if (qt_app)
+             QMessageBox::critical(nullptr, "Error", "Emulated environment initialization failed.");
++#endif
+         return 1;
+     }
+ 
+     init_libraries(emuenv);
+ 
++#if defined(__PROSPERO__)
++    if (!package.empty()) {
++        const auto installed_app = emuenv.vita_fs_path / "ux0" / "app" / title_id;
++        std::error_code error;
++        if (!fs::is_regular_file(installed_app / "eboot.bin", error) ||
++            !fs::is_regular_file(installed_app / "sce_sys" / "param.sfo", error)) {
++            LOG_INFO("Installing Vita package selected in Limitless: {}", package.string());
++            if (!install_limitless_vpk(emuenv, package, title_id) ||
++                !fs::is_regular_file(installed_app / "eboot.bin", error)) {
++                LOG_ERROR("VPK installation did not produce expected game {}", title_id);
++                report_launch_failure("Could not install this Vita package. See the Vita3K log for details.");
++                return 1;
++            }
++        }
++        emuenv.cfg.run_app_path = title_id;
++    }
++#endif
++
++#if defined(__PROSPERO__)
++    // Direct launch only needs the selected entry. The full shelf cache
++    // validates every installed game's timestamps, even after a cache hit.
++    std::error_code game_error;
++    const auto executable = emuenv.vita_fs_path / "ux0/app" / title_id / "eboot.bin";
++    if (!fs::is_regular_file(executable, game_error)) {
++        report_launch_failure("Vita3K could not find the selected game's executable.");
++        return 1;
++    }
++    app::load_app_times(emuenv);
++    {
++        auto &library = emuenv.app.apps_list;
++        // Read metadata before locking the list; callbacks can read the list
++        // themselves when the frontend is running.
++        auto entry = app::read_app_info(emuenv, title_id);
++        std::lock_guard lock(library.mutex);
++        library.apps.push_back(std::move(entry));
++    }
++#else
+     if (!app::init_apps_list(emuenv)) {
+         LOG_ERROR("Failed to initialize apps list.");
+         return 1;
+     }
++#endif
+ 
+     app::load_users(emuenv);
+ 
+@@ -285,12 +456,17 @@
+         };
+ 
+         const int exit_code = sdl_frontend::run(emuenv, session, AppLaunchRequest{ .app_path = *emuenv.cfg.run_app_path }, hooks);
++#if defined(__PROSPERO__)
++        if (exit_code != 0)
++            report_launch_failure("Vita3K could not run the game. See the Vita3K log.");
++#endif
+ #ifdef _WIN32
+         CoUninitialize();
+ #endif
+         return exit_code;
+     }
+ 
++#if !defined(VITA3K_SDL_ONLY)
+     const QString gui_configs_dir = gui::utils::to_qt_path(emuenv.config_path / "gui-configs");
+     auto gui_settings = std::make_shared<GuiSettings>(gui_configs_dir, emuenv.static_assets_path / "data" / "gui-configs" / "custom-themes");
+     auto persistent_settings = std::make_shared<PersistentSettings>(gui_configs_dir);
+@@ -300,6 +476,7 @@
+     mainwindow.show();
+     if (mainwindow.prompt_startup_warnings())
+         qt_app->exec();
++#endif
+ 
+ #ifdef _WIN32
+     CoUninitialize();
+--- a/vita3k/mem/src/allocator.cpp
++++ b/vita3k/mem/src/allocator.cpp
+@@ -19,6 +19,7 @@
+ 
+ #include <algorithm>
+ #include <atomic>
++#include <util/atomic_ref.h>
+ #include <bit>
+ 
+ BitmapAllocator::BitmapAllocator(const std::size_t total_bits)
+@@ -42,9 +43,9 @@
+ // Frees (or_mode) or allocates the slots in mask, atomically since free_slot_count runs without the lock
+ static void fill_word(std::uint32_t &word, const std::uint32_t mask, const bool or_mode) {
+     if (or_mode)
+-        std::atomic_ref(word).fetch_or(mask, std::memory_order_relaxed);
++        util::atomic_ref(word).fetch_or(mask, std::memory_order_relaxed);
+     else
+-        std::atomic_ref(word).fetch_and(~mask, std::memory_order_relaxed);
++        util::atomic_ref(word).fetch_and(~mask, std::memory_order_relaxed);
+ }
+ 
+ int BitmapAllocator::force_fill(const std::uint32_t offset, const std::uint32_t size, const bool or_mode) {
+@@ -129,7 +130,7 @@
+ 
+         const int left_shift = start_bit & 31;
+         const int right_shift = (31 - (next_end_bit - 1) & 31);
+-        const std::uint32_t word = std::atomic_ref(const_cast<std::uint32_t &>(words[start_bit >> 5])).load(std::memory_order_relaxed);
++        const std::uint32_t word = util::atomic_ref(const_cast<std::uint32_t &>(words[start_bit >> 5])).load(std::memory_order_relaxed);
+         const std::uint32_t word_to_scan = word << left_shift >> right_shift >> left_shift;
+         free_count += std::popcount(word_to_scan);
+ 
+@@ -143,7 +144,7 @@
+     // Slots are numbered from the most significant bit, and an allocated slot is a clear bit
+     for (std::uint32_t end = offset_end; end > offset;) {
+         const std::uint32_t first = std::max(offset, (end - 1) & ~31U);
+-        const std::uint32_t word = std::atomic_ref(const_cast<std::uint32_t &>(words[first >> 5])).load(std::memory_order_relaxed);
++        const std::uint32_t word = util::atomic_ref(const_cast<std::uint32_t &>(words[first >> 5])).load(std::memory_order_relaxed);
+         const std::uint32_t mask = (0xFFFFFFFFU >> (first & 31)) & ~(0xFFFFFFFFU >> ((end - 1) & 31) >> 1);
+         if (const std::uint32_t used = ~word & mask)
+             return static_cast<int>((first & ~31U) + 31 - std::countr_zero(used));
+@@ -155,7 +156,7 @@
+ std::uint32_t BitmapAllocator::first_free(std::uint32_t offset, const std::uint32_t offset_end) const {
+     // A free slot is a set bit, so the free slots from offset on are the set bits left of it after a shift
+     while (offset < offset_end) {
+-        const std::uint32_t word = std::atomic_ref(const_cast<std::uint32_t &>(words[offset >> 5])).load(std::memory_order_relaxed);
++        const std::uint32_t word = util::atomic_ref(const_cast<std::uint32_t &>(words[offset >> 5])).load(std::memory_order_relaxed);
+         if (const std::uint32_t visible = word << (offset & 31))
+             return std::min(offset + std::countl_zero(visible), offset_end);
+         offset = (offset & ~31U) + 32;
+@@ -166,7 +167,7 @@
+ std::uint32_t BitmapAllocator::first_used(std::uint32_t offset, const std::uint32_t offset_end) const {
+     // An allocated slot is a clear bit, so the inverted word finds it like first_free finds a free one
+     while (offset < offset_end) {
+-        const std::uint32_t word = std::atomic_ref(const_cast<std::uint32_t &>(words[offset >> 5])).load(std::memory_order_relaxed);
++        const std::uint32_t word = util::atomic_ref(const_cast<std::uint32_t &>(words[offset >> 5])).load(std::memory_order_relaxed);
+         if (const std::uint32_t visible = ~word << (offset & 31))
+             return std::min(offset + std::countl_zero(visible), offset_end);
+         offset = (offset & ~31U) + 32;
+--- a/vita3k/mem/src/mem.cpp
++++ b/vita3k/mem/src/mem.cpp
+@@ -957,6 +957,8 @@
+ #else
+ #ifdef __APPLE__
+     const uint64_t err = context->uc_mcontext->__es.__err;
++#elif defined(__FreeBSD__)
++    const uint64_t err = context->uc_mcontext.mc_err;
+ #else
+     const uint64_t err = context->uc_mcontext.gregs[REG_ERR];
+ #endif
+--- a/vita3k/modules/SceGxm/SceGxm.cpp
++++ b/vita3k/modules/SceGxm/SceGxm.cpp
+@@ -29,7 +29,7 @@
+ #include <span>
+ #include <stack>
+ #include <string_view>
+-#if defined(__x86_64__) && !defined(__APPLE__)
++#if defined(__x86_64__) && !defined(__APPLE__) && !defined(__PROSPERO__)
+ #include <xxh_x86dispatch.h>
+ #else
+ #define XXH_INLINE_ALL
+--- a/vita3k/modules/SceLibKernel/SceLibKernel.cpp
++++ b/vita3k/modules/SceLibKernel/SceLibKernel.cpp
+@@ -39,6 +39,7 @@
+ #include <util/tracy.h>
+ 
+ #include <atomic>
++#include <util/atomic_ref.h>
+ #include <cmath>
+ #include <cstdlib>
+ #include <type_traits>
+@@ -711,7 +712,7 @@
+ // Sets *store to new_value if it holds value, and returns the old value either way
+ template <typename T>
+ static T atomic_compare_and_set(T *store, T value, T new_value) {
+-    std::atomic_ref(*store).compare_exchange_strong(value, new_value);
++    util::atomic_ref(*store).compare_exchange_strong(value, new_value);
+     return value;
+ }
+ 
+@@ -721,7 +722,7 @@
+ template <typename T>
+ static SceBool atomic_add_unless(T *store, T value, T limit) {
+     using Sum = std::conditional_t<sizeof(T) == 8, SceInt64, SceInt32>;
+-    std::atomic_ref ref(*store);
++    util::atomic_ref ref(*store);
+     T old = ref.load();
+     Sum sum;
+     do {
+@@ -733,7 +734,7 @@
+ // Decrements *store if it's positive, or at 8 and 16 bits also if it's 0, and returns the old value
+ template <typename T>
+ static T atomic_dec_if_positive(T *store) {
+-    std::atomic_ref ref(*store);
++    util::atomic_ref ref(*store);
+     T old = ref.load();
+     while ((sizeof(T) <= 2 ? old >= 0 : old > 0) && !ref.compare_exchange_weak(old, static_cast<T>(old - 1))) {
+     }
+@@ -742,22 +743,22 @@
+ 
+ EXPORT(SceInt16, sceKernelAtomicAddAndGet16, SceInt16 *store, SceInt16 value) {
+     TRACY_FUNC(sceKernelAtomicAddAndGet16, store, value);
+-    return wrap_add(std::atomic_ref(*store).fetch_add(value), value);
++    return wrap_add(util::atomic_ref(*store).fetch_add(value), value);
+ }
+ 
+ EXPORT(SceInt32, sceKernelAtomicAddAndGet32, SceInt32 *store, SceInt32 value) {
+     TRACY_FUNC(sceKernelAtomicAddAndGet32, store, value);
+-    return wrap_add(std::atomic_ref(*store).fetch_add(value), value);
++    return wrap_add(util::atomic_ref(*store).fetch_add(value), value);
+ }
+ 
+ EXPORT(SceInt64, sceKernelAtomicAddAndGet64, SceInt64 *store, SceInt64 value) {
+     TRACY_FUNC(sceKernelAtomicAddAndGet64, store, value);
+-    return wrap_add(std::atomic_ref(*store).fetch_add(value), value);
++    return wrap_add(util::atomic_ref(*store).fetch_add(value), value);
+ }
+ 
+ EXPORT(SceInt8, sceKernelAtomicAddAndGet8, SceInt8 *store, SceInt8 value) {
+     TRACY_FUNC(sceKernelAtomicAddAndGet8, store, value);
+-    return wrap_add(std::atomic_ref(*store).fetch_add(value), value);
++    return wrap_add(util::atomic_ref(*store).fetch_add(value), value);
+ }
+ 
+ EXPORT(SceBool, sceKernelAtomicAddUnless16, SceInt16 *store, SceInt16 value, SceInt16 limit) {
+@@ -782,62 +783,62 @@
+ 
+ EXPORT(SceInt16, sceKernelAtomicAndAndGet16, SceInt16 *store, SceInt16 value) {
+     TRACY_FUNC(sceKernelAtomicAndAndGet16, store, value);
+-    return static_cast<SceInt16>(std::atomic_ref(*store).fetch_and(value) & value);
++    return static_cast<SceInt16>(util::atomic_ref(*store).fetch_and(value) & value);
+ }
+ 
+ EXPORT(SceInt32, sceKernelAtomicAndAndGet32, SceInt32 *store, SceInt32 value) {
+     TRACY_FUNC(sceKernelAtomicAndAndGet32, store, value);
+-    return static_cast<SceInt32>(std::atomic_ref(*store).fetch_and(value) & value);
++    return static_cast<SceInt32>(util::atomic_ref(*store).fetch_and(value) & value);
+ }
+ 
+ EXPORT(SceInt64, sceKernelAtomicAndAndGet64, SceInt64 *store, SceInt64 value) {
+     TRACY_FUNC(sceKernelAtomicAndAndGet64, store, value);
+-    return static_cast<SceInt64>(std::atomic_ref(*store).fetch_and(value) & value);
++    return static_cast<SceInt64>(util::atomic_ref(*store).fetch_and(value) & value);
+ }
+ 
+ EXPORT(SceInt8, sceKernelAtomicAndAndGet8, SceInt8 *store, SceInt8 value) {
+     TRACY_FUNC(sceKernelAtomicAndAndGet8, store, value);
+-    return static_cast<SceInt8>(std::atomic_ref(*store).fetch_and(value) & value);
++    return static_cast<SceInt8>(util::atomic_ref(*store).fetch_and(value) & value);
+ }
+ 
+ EXPORT(SceInt16, sceKernelAtomicClearAndGet16, SceInt16 *store, SceInt16 value) {
+     TRACY_FUNC(sceKernelAtomicClearAndGet16, store, value);
+-    return static_cast<SceInt16>(std::atomic_ref(*store).fetch_and(static_cast<SceInt16>(~value)) & ~value);
++    return static_cast<SceInt16>(util::atomic_ref(*store).fetch_and(static_cast<SceInt16>(~value)) & ~value);
+ }
+ 
+ EXPORT(SceInt32, sceKernelAtomicClearAndGet32, SceInt32 *store, SceInt32 value) {
+     TRACY_FUNC(sceKernelAtomicClearAndGet32, store, value);
+-    return static_cast<SceInt32>(std::atomic_ref(*store).fetch_and(static_cast<SceInt32>(~value)) & ~value);
++    return static_cast<SceInt32>(util::atomic_ref(*store).fetch_and(static_cast<SceInt32>(~value)) & ~value);
+ }
+ 
+ EXPORT(SceInt64, sceKernelAtomicClearAndGet64, SceInt64 *store, SceInt64 value) {
+     TRACY_FUNC(sceKernelAtomicClearAndGet64, store, value);
+-    return static_cast<SceInt64>(std::atomic_ref(*store).fetch_and(static_cast<SceInt64>(~value)) & ~value);
++    return static_cast<SceInt64>(util::atomic_ref(*store).fetch_and(static_cast<SceInt64>(~value)) & ~value);
+ }
+ 
+ EXPORT(SceInt8, sceKernelAtomicClearAndGet8, SceInt8 *store, SceInt8 value) {
+     TRACY_FUNC(sceKernelAtomicClearAndGet8, store, value);
+-    return static_cast<SceInt8>(std::atomic_ref(*store).fetch_and(static_cast<SceInt8>(~value)) & ~value);
++    return static_cast<SceInt8>(util::atomic_ref(*store).fetch_and(static_cast<SceInt8>(~value)) & ~value);
+ }
+ 
+ EXPORT(void, sceKernelAtomicClearMask16, SceInt16 *store, SceInt16 value) {
+     TRACY_FUNC(sceKernelAtomicClearMask16, store, value);
+-    std::atomic_ref(*store).fetch_and(static_cast<SceInt16>(~value));
++    util::atomic_ref(*store).fetch_and(static_cast<SceInt16>(~value));
+ }
+ 
+ EXPORT(void, sceKernelAtomicClearMask32, SceInt32 *store, SceInt32 value) {
+     TRACY_FUNC(sceKernelAtomicClearMask32, store, value);
+-    std::atomic_ref(*store).fetch_and(static_cast<SceInt32>(~value));
++    util::atomic_ref(*store).fetch_and(static_cast<SceInt32>(~value));
+ }
+ 
+ EXPORT(void, sceKernelAtomicClearMask64, SceInt64 *store, SceInt64 value) {
+     TRACY_FUNC(sceKernelAtomicClearMask64, store, value);
+-    std::atomic_ref(*store).fetch_and(static_cast<SceInt64>(~value));
++    util::atomic_ref(*store).fetch_and(static_cast<SceInt64>(~value));
+ }
+ 
+ EXPORT(void, sceKernelAtomicClearMask8, SceInt8 *store, SceInt8 value) {
+     TRACY_FUNC(sceKernelAtomicClearMask8, store, value);
+-    std::atomic_ref(*store).fetch_and(static_cast<SceInt8>(~value));
++    util::atomic_ref(*store).fetch_and(static_cast<SceInt8>(~value));
+ }
+ 
+ EXPORT(SceInt16, sceKernelAtomicCompareAndSet16, SceInt16 *store, SceInt16 value, SceInt16 new_value) {
+@@ -882,222 +883,222 @@
+ 
+ EXPORT(SceInt16, sceKernelAtomicGetAndAdd16, SceInt16 *store, SceInt16 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndAdd16, store, value);
+-    return std::atomic_ref(*store).fetch_add(value);
++    return util::atomic_ref(*store).fetch_add(value);
+ }
+ 
+ EXPORT(SceInt32, sceKernelAtomicGetAndAdd32, SceInt32 *store, SceInt32 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndAdd32, store, value);
+-    return std::atomic_ref(*store).fetch_add(value);
++    return util::atomic_ref(*store).fetch_add(value);
+ }
+ 
+ EXPORT(SceInt64, sceKernelAtomicGetAndAdd64, SceInt64 *store, SceInt64 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndAdd64, store, value);
+-    return std::atomic_ref(*store).fetch_add(value);
++    return util::atomic_ref(*store).fetch_add(value);
+ }
+ 
+ EXPORT(SceInt8, sceKernelAtomicGetAndAdd8, SceInt8 *store, SceInt8 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndAdd8, store, value);
+-    return std::atomic_ref(*store).fetch_add(value);
++    return util::atomic_ref(*store).fetch_add(value);
+ }
+ 
+ EXPORT(SceInt16, sceKernelAtomicGetAndAnd16, SceInt16 *store, SceInt16 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndAnd16, store, value);
+-    return std::atomic_ref(*store).fetch_and(value);
++    return util::atomic_ref(*store).fetch_and(value);
+ }
+ 
+ EXPORT(SceInt32, sceKernelAtomicGetAndAnd32, SceInt32 *store, SceInt32 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndAnd32, store, value);
+-    return std::atomic_ref(*store).fetch_and(value);
++    return util::atomic_ref(*store).fetch_and(value);
+ }
+ 
+ EXPORT(SceInt64, sceKernelAtomicGetAndAnd64, SceInt64 *store, SceInt64 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndAnd64, store, value);
+-    return std::atomic_ref(*store).fetch_and(value);
++    return util::atomic_ref(*store).fetch_and(value);
+ }
+ 
+ EXPORT(SceInt8, sceKernelAtomicGetAndAnd8, SceInt8 *store, SceInt8 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndAnd8, store, value);
+-    return std::atomic_ref(*store).fetch_and(value);
++    return util::atomic_ref(*store).fetch_and(value);
+ }
+ 
+ EXPORT(SceInt16, sceKernelAtomicGetAndClear16, SceInt16 *store, SceInt16 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndClear16, store, value);
+-    return std::atomic_ref(*store).fetch_and(static_cast<SceInt16>(~value));
++    return util::atomic_ref(*store).fetch_and(static_cast<SceInt16>(~value));
+ }
+ 
+ EXPORT(SceInt32, sceKernelAtomicGetAndClear32, SceInt32 *store, SceInt32 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndClear32, store, value);
+-    return std::atomic_ref(*store).fetch_and(static_cast<SceInt32>(~value));
++    return util::atomic_ref(*store).fetch_and(static_cast<SceInt32>(~value));
+ }
+ 
+ EXPORT(SceInt64, sceKernelAtomicGetAndClear64, SceInt64 *store, SceInt64 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndClear64, store, value);
+-    return std::atomic_ref(*store).fetch_and(static_cast<SceInt64>(~value));
++    return util::atomic_ref(*store).fetch_and(static_cast<SceInt64>(~value));
+ }
+ 
+ EXPORT(SceInt8, sceKernelAtomicGetAndClear8, SceInt8 *store, SceInt8 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndClear8, store, value);
+-    return std::atomic_ref(*store).fetch_and(static_cast<SceInt8>(~value));
++    return util::atomic_ref(*store).fetch_and(static_cast<SceInt8>(~value));
+ }
+ 
+ EXPORT(SceInt16, sceKernelAtomicGetAndOr16, SceInt16 *store, SceInt16 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndOr16, store, value);
+-    return std::atomic_ref(*store).fetch_or(value);
++    return util::atomic_ref(*store).fetch_or(value);
+ }
+ 
+ EXPORT(SceInt32, sceKernelAtomicGetAndOr32, SceInt32 *store, SceInt32 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndOr32, store, value);
+-    return std::atomic_ref(*store).fetch_or(value);
++    return util::atomic_ref(*store).fetch_or(value);
+ }
+ 
+ EXPORT(SceInt64, sceKernelAtomicGetAndOr64, SceInt64 *store, SceInt64 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndOr64, store, value);
+-    return std::atomic_ref(*store).fetch_or(value);
++    return util::atomic_ref(*store).fetch_or(value);
+ }
+ 
+ EXPORT(SceInt8, sceKernelAtomicGetAndOr8, SceInt8 *store, SceInt8 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndOr8, store, value);
+-    return std::atomic_ref(*store).fetch_or(value);
++    return util::atomic_ref(*store).fetch_or(value);
+ }
+ 
+ EXPORT(SceInt16, sceKernelAtomicGetAndSet16, SceInt16 *store, SceInt16 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndSet16, store, value);
+-    return std::atomic_ref(*store).exchange(value);
++    return util::atomic_ref(*store).exchange(value);
+ }
+ 
+ EXPORT(SceInt32, sceKernelAtomicGetAndSet32, SceInt32 *store, SceInt32 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndSet32, store, value);
+-    return std::atomic_ref(*store).exchange(value);
++    return util::atomic_ref(*store).exchange(value);
+ }
+ 
+ EXPORT(SceInt64, sceKernelAtomicGetAndSet64, SceInt64 *store, SceInt64 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndSet64, store, value);
+-    return std::atomic_ref(*store).exchange(value);
++    return util::atomic_ref(*store).exchange(value);
+ }
+ 
+ EXPORT(SceInt8, sceKernelAtomicGetAndSet8, SceInt8 *store, SceInt8 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndSet8, store, value);
+-    return std::atomic_ref(*store).exchange(value);
++    return util::atomic_ref(*store).exchange(value);
+ }
+ 
+ EXPORT(SceInt16, sceKernelAtomicGetAndSub16, SceInt16 *store, SceInt16 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndSub16, store, value);
+-    return std::atomic_ref(*store).fetch_sub(value);
++    return util::atomic_ref(*store).fetch_sub(value);
+ }
+ 
+ EXPORT(SceInt32, sceKernelAtomicGetAndSub32, SceInt32 *store, SceInt32 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndSub32, store, value);
+-    return std::atomic_ref(*store).fetch_sub(value);
++    return util::atomic_ref(*store).fetch_sub(value);
+ }
+ 
+ EXPORT(SceInt64, sceKernelAtomicGetAndSub64, SceInt64 *store, SceInt64 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndSub64, store, value);
+-    return std::atomic_ref(*store).fetch_sub(value);
++    return util::atomic_ref(*store).fetch_sub(value);
+ }
+ 
+ EXPORT(SceInt8, sceKernelAtomicGetAndSub8, SceInt8 *store, SceInt8 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndSub8, store, value);
+-    return std::atomic_ref(*store).fetch_sub(value);
++    return util::atomic_ref(*store).fetch_sub(value);
+ }
+ 
+ EXPORT(SceInt16, sceKernelAtomicGetAndXor16, SceInt16 *store, SceInt16 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndXor16, store, value);
+-    return std::atomic_ref(*store).fetch_xor(value);
++    return util::atomic_ref(*store).fetch_xor(value);
+ }
+ 
+ EXPORT(SceInt32, sceKernelAtomicGetAndXor32, SceInt32 *store, SceInt32 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndXor32, store, value);
+-    return std::atomic_ref(*store).fetch_xor(value);
++    return util::atomic_ref(*store).fetch_xor(value);
+ }
+ 
+ EXPORT(SceInt64, sceKernelAtomicGetAndXor64, SceInt64 *store, SceInt64 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndXor64, store, value);
+-    return std::atomic_ref(*store).fetch_xor(value);
++    return util::atomic_ref(*store).fetch_xor(value);
+ }
+ 
+ EXPORT(SceInt8, sceKernelAtomicGetAndXor8, SceInt8 *store, SceInt8 value) {
+     TRACY_FUNC(sceKernelAtomicGetAndXor8, store, value);
+-    return std::atomic_ref(*store).fetch_xor(value);
++    return util::atomic_ref(*store).fetch_xor(value);
+ }
+ 
+ EXPORT(SceInt16, sceKernelAtomicOrAndGet16, SceInt16 *store, SceInt16 value) {
+     TRACY_FUNC(sceKernelAtomicOrAndGet16, store, value);
+-    return static_cast<SceInt16>(std::atomic_ref(*store).fetch_or(value) | value);
++    return static_cast<SceInt16>(util::atomic_ref(*store).fetch_or(value) | value);
+ }
+ 
+ EXPORT(SceInt32, sceKernelAtomicOrAndGet32, SceInt32 *store, SceInt32 value) {
+     TRACY_FUNC(sceKernelAtomicOrAndGet32, store, value);
+-    return static_cast<SceInt32>(std::atomic_ref(*store).fetch_or(value) | value);
++    return static_cast<SceInt32>(util::atomic_ref(*store).fetch_or(value) | value);
+ }
+ 
+ EXPORT(SceInt64, sceKernelAtomicOrAndGet64, SceInt64 *store, SceInt64 value) {
+     TRACY_FUNC(sceKernelAtomicOrAndGet64, store, value);
+-    return static_cast<SceInt64>(std::atomic_ref(*store).fetch_or(value) | value);
++    return static_cast<SceInt64>(util::atomic_ref(*store).fetch_or(value) | value);
+ }
+ 
+ EXPORT(SceInt8, sceKernelAtomicOrAndGet8, SceInt8 *store, SceInt8 value) {
+     TRACY_FUNC(sceKernelAtomicOrAndGet8, store, value);
+-    return static_cast<SceInt8>(std::atomic_ref(*store).fetch_or(value) | value);
++    return static_cast<SceInt8>(util::atomic_ref(*store).fetch_or(value) | value);
+ }
+ 
+ EXPORT(void, sceKernelAtomicSet16, SceInt16 *store, SceInt16 value) {
+     TRACY_FUNC(sceKernelAtomicSet16, store, value);
+-    std::atomic_ref(*store).store(value);
++    util::atomic_ref(*store).store(value);
+ }
+ 
+ EXPORT(void, sceKernelAtomicSet32, SceInt32 *store, SceInt32 value) {
+     TRACY_FUNC(sceKernelAtomicSet32, store, value);
+-    std::atomic_ref(*store).store(value);
++    util::atomic_ref(*store).store(value);
+ }
+ 
+ EXPORT(void, sceKernelAtomicSet64, SceInt64 *store, SceInt64 value) {
+     TRACY_FUNC(sceKernelAtomicSet64, store, value);
+-    std::atomic_ref(*store).store(value);
++    util::atomic_ref(*store).store(value);
+ }
+ 
+ EXPORT(void, sceKernelAtomicSet8, SceInt8 *store, SceInt8 value) {
+     TRACY_FUNC(sceKernelAtomicSet8, store, value);
+-    std::atomic_ref(*store).store(value);
++    util::atomic_ref(*store).store(value);
+ }
+ 
+ EXPORT(SceInt16, sceKernelAtomicSubAndGet16, SceInt16 *store, SceInt16 value) {
+     TRACY_FUNC(sceKernelAtomicSubAndGet16, store, value);
+-    return wrap_sub(std::atomic_ref(*store).fetch_sub(value), value);
++    return wrap_sub(util::atomic_ref(*store).fetch_sub(value), value);
+ }
+ 
+ EXPORT(SceInt32, sceKernelAtomicSubAndGet32, SceInt32 *store, SceInt32 value) {
+     TRACY_FUNC(sceKernelAtomicSubAndGet32, store, value);
+-    return wrap_sub(std::atomic_ref(*store).fetch_sub(value), value);
++    return wrap_sub(util::atomic_ref(*store).fetch_sub(value), value);
+ }
+ 
+ EXPORT(SceInt64, sceKernelAtomicSubAndGet64, SceInt64 *store, SceInt64 value) {
+     TRACY_FUNC(sceKernelAtomicSubAndGet64, store, value);
+-    return wrap_sub(std::atomic_ref(*store).fetch_sub(value), value);
++    return wrap_sub(util::atomic_ref(*store).fetch_sub(value), value);
+ }
+ 
+ EXPORT(SceInt8, sceKernelAtomicSubAndGet8, SceInt8 *store, SceInt8 value) {
+     TRACY_FUNC(sceKernelAtomicSubAndGet8, store, value);
+-    return wrap_sub(std::atomic_ref(*store).fetch_sub(value), value);
++    return wrap_sub(util::atomic_ref(*store).fetch_sub(value), value);
+ }
+ 
+ EXPORT(SceInt16, sceKernelAtomicXorAndGet16, SceInt16 *store, SceInt16 value) {
+     TRACY_FUNC(sceKernelAtomicXorAndGet16, store, value);
+-    return static_cast<SceInt16>(std::atomic_ref(*store).fetch_xor(value) ^ value);
++    return static_cast<SceInt16>(util::atomic_ref(*store).fetch_xor(value) ^ value);
+ }
+ 
+ EXPORT(SceInt32, sceKernelAtomicXorAndGet32, SceInt32 *store, SceInt32 value) {
+     TRACY_FUNC(sceKernelAtomicXorAndGet32, store, value);
+-    return static_cast<SceInt32>(std::atomic_ref(*store).fetch_xor(value) ^ value);
++    return static_cast<SceInt32>(util::atomic_ref(*store).fetch_xor(value) ^ value);
+ }
+ 
+ EXPORT(SceInt64, sceKernelAtomicXorAndGet64, SceInt64 *store, SceInt64 value) {
+     TRACY_FUNC(sceKernelAtomicXorAndGet64, store, value);
+-    return static_cast<SceInt64>(std::atomic_ref(*store).fetch_xor(value) ^ value);
++    return static_cast<SceInt64>(util::atomic_ref(*store).fetch_xor(value) ^ value);
+ }
+ 
+ EXPORT(SceInt8, sceKernelAtomicXorAndGet8, SceInt8 *store, SceInt8 value) {
+     TRACY_FUNC(sceKernelAtomicXorAndGet8, store, value);
+-    return static_cast<SceInt8>(std::atomic_ref(*store).fetch_xor(value) ^ value);
++    return static_cast<SceInt8>(util::atomic_ref(*store).fetch_xor(value) ^ value);
+ }
+ 
+ EXPORT(SceInt32, sceKernelBacktrace, SceUID thread, Ptr<void> frames, SceSize size, Ptr<SceUInt32> count, SceInt32 mode) {
+@@ -1578,13 +1579,13 @@
+         return SCE_KERNEL_ERROR_UNKNOWN_LW_MUTEX_ID;
+     if (count <= 0)
+         return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
+-    SceUInt32 owner = std::atomic_ref(work.owner).load();
++    SceUInt32 owner = util::atomic_ref(work.owner).load();
+     if (owner == 0) {
+         if (!(attr & SCE_KERNEL_MUTEX_ATTR_RECURSIVE) && count != 1)
+             return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
+-        if (!std::atomic_ref(work.owner).compare_exchange_strong(owner, static_cast<SceUInt32>(caller)))
++        if (!util::atomic_ref(work.owner).compare_exchange_strong(owner, static_cast<SceUInt32>(caller)))
+             return SCE_KERNEL_ERROR_LW_MUTEX_FAILED_TO_OWN;
+-        std::atomic_ref(work.lockCount).store(static_cast<SceUInt32>(count));
++        util::atomic_ref(work.lockCount).store(static_cast<SceUInt32>(count));
+         return SCE_KERNEL_OK;
+     }
+     if (owner != static_cast<SceUInt32>(caller))
+@@ -1592,10 +1593,10 @@
+     if (!(attr & SCE_KERNEL_MUTEX_ATTR_RECURSIVE))
+         return SCE_KERNEL_ERROR_LW_MUTEX_RECURSIVE;
+     // The count wraps past the maximum, and a lock whose true sum isn't above 0 fails
+-    const SceInt64 sum = static_cast<SceInt64>(static_cast<SceInt32>(std::atomic_ref(work.lockCount).load())) + count;
++    const SceInt64 sum = static_cast<SceInt64>(static_cast<SceInt32>(util::atomic_ref(work.lockCount).load())) + count;
+     if (sum <= 0)
+         return SCE_KERNEL_ERROR_LW_MUTEX_LOCK_OVF;
+-    std::atomic_ref(work.lockCount).store(static_cast<SceUInt32>(sum));
++    util::atomic_ref(work.lockCount).store(static_cast<SceUInt32>(sum));
+     return SCE_KERNEL_OK;
+ }
+ 
+@@ -1624,21 +1625,21 @@
+         return CALL_EXPORT(_sceKernelUnlockLwMutex, workarea, unlock_count);
+     if (!(work.attr & SCE_KERNEL_MUTEX_ATTR_RECURSIVE) && unlock_count != 1)
+         return SCE_KERNEL_ERROR_ILLEGAL_COUNT;
+-    if (std::atomic_ref(work.owner).load() != static_cast<SceUInt32>(thread_id))
++    if (util::atomic_ref(work.owner).load() != static_cast<SceUInt32>(thread_id))
+         return SCE_KERNEL_ERROR_LW_MUTEX_NOT_OWNED;
+-    const SceUInt32 held = std::atomic_ref(work.lockCount).load();
++    const SceUInt32 held = util::atomic_ref(work.lockCount).load();
+     if (unlock_count > static_cast<SceInt32>(held))
+         return SCE_KERNEL_ERROR_LW_MUTEX_UNLOCK_UDF;
+     const SceInt32 left = static_cast<SceInt32>(held) - unlock_count;
+-    std::atomic_ref(work.lockCount).store(static_cast<SceUInt32>(left));
++    util::atomic_ref(work.lockCount).store(static_cast<SceUInt32>(left));
+     if (left > 0)
+         return SCE_KERNEL_OK;
+     // The owner and the wait count are cleared together only while no thread waits
+-    const std::atomic_ref<std::uint64_t> words = lw_owner_and_waits(work);
++    const util::atomic_ref<std::uint64_t> words = lw_owner_and_waits(work);
+     std::uint64_t old = words.load();
+     while (true) {
+         if (old >> 32) {
+-            std::atomic_ref(work.lockCount).store(held);
++            util::atomic_ref(work.lockCount).store(held);
+             return CALL_EXPORT(_sceKernelUnlockLwMutex, workarea, unlock_count);
+         }
+         if (words.compare_exchange_weak(old, 0))
+--- a/vita3k/modules/SceLibc/SceLibc.cpp
++++ b/vita3k/modules/SceLibc/SceLibc.cpp
+@@ -30,6 +30,7 @@
+ #include <v3kprintf.h>
+ 
+ #include <atomic>
++#include <util/atomic_ref.h>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <thread>
+@@ -218,15 +219,15 @@
+ 
+ // Helper to read/write the 32-bit guard word in guest memory.
+ static uint32_t load_guard_word(uint32_t *guard) {
+-    return std::atomic_ref(*guard).load(std::memory_order_acquire);
++    return util::atomic_ref(*guard).load(std::memory_order_acquire);
+ }
+ 
+ static void store_guard_word(uint32_t *guard, uint32_t val, std::memory_order order) {
+-    std::atomic_ref(*guard).store(val, order);
++    util::atomic_ref(*guard).store(val, order);
+ }
+ 
+ static bool compare_exchange_guard_word(uint32_t *guard, uint32_t &expected, uint32_t desired) {
+-    return std::atomic_ref(*guard).compare_exchange_weak(expected, desired, std::memory_order_acq_rel, std::memory_order_acquire);
++    return util::atomic_ref(*guard).compare_exchange_weak(expected, desired, std::memory_order_acq_rel, std::memory_order_acquire);
+ }
+ 
+ EXPORT(void, __cxa_guard_abort, uint32_t *guard) {
+--- a/vita3k/modules/SceNet/SceNet.cpp
++++ b/vita3k/modules/SceNet/SceNet.cpp
+@@ -31,6 +31,10 @@
+ #ifdef __APPLE__
+ #include "macos_net_helper.h"
+ #include <net/if.h>
++#elif defined(__FreeBSD__)
++#include <ifaddrs.h>
++#include <net/if.h>
++#include <net/if_dl.h>
+ #endif
+ 
+ #include <util/tracy.h>
+@@ -317,6 +321,25 @@
+         }
+     }
+     RET_NET_ERRNO(SCE_NET_ERROR_EINVAL);
++#elif defined(__FreeBSD__)
++    ifaddrs *interfaces = nullptr;
++    if (getifaddrs(&interfaces) != 0)
++        RET_NET_ERRNO(SCE_NET_ERROR_EINVAL);
++    bool found = false;
++    for (const ifaddrs *iface = interfaces; iface; iface = iface->ifa_next) {
++        if (!iface->ifa_addr || !iface->ifa_name || iface->ifa_addr->sa_family != AF_LINK ||
++            iface->ifa_flags & IFF_LOOPBACK || selected_addr.name != iface->ifa_name)
++            continue;
++        const auto *link = reinterpret_cast<const sockaddr_dl *>(iface->ifa_addr);
++        if (link->sdl_alen != sizeof(addr->data))
++            continue;
++        memcpy(addr->data, LLADDR(link), sizeof(addr->data));
++        found = true;
++        break;
++    }
++    freeifaddrs(interfaces);
++    if (!found)
++        RET_NET_ERRNO(SCE_NET_ERROR_EINVAL);
+ #elif defined(__unix__)
+     struct ifreq ifr{};
+ 
+@@ -535,8 +558,17 @@
+ 
+ EXPORT(int, sceNetResolverStartAton, int rid, const SceNetInAddr *addr, char *hostname, int len, int timeout, int retry, int flags) {
+     TRACY_FUNC(sceNetResolverStartAton, rid, addr, hostname, len, timeout, retry, flags);
+-    struct hostent *resolved = gethostbyaddr(reinterpret_cast<const char *>(addr), len, AF_INET);
+-    strcpy(hostname, resolved->h_name);
++#if defined(__PROSPERO__)
++    // The console POSIX libraries do not provide gethostbyaddr.
++    RET_NET_ERRNO(SCE_NET_ERROR_EHOSTUNREACH);
++#else
++    if (!addr || !hostname || len <= 0)
++        RET_NET_ERRNO(SCE_NET_ERROR_EINVAL);
++    struct hostent *resolved = gethostbyaddr(reinterpret_cast<const char *>(addr), sizeof(*addr), AF_INET);
++    if (!resolved || !resolved->h_name)
++        RET_NET_ERRNO(SCE_NET_ERROR_EHOSTUNREACH);
++    snprintf(hostname, len, "%s", resolved->h_name);
++#endif
+     return 0;
+ }
+ 
+--- a/vita3k/renderer/src/texture/cache.cpp
++++ b/vita3k/renderer/src/texture/cache.cpp
+@@ -28,7 +28,7 @@
+ #include <algorithm>
+ #include <cstring>
+ #include <numeric>
+-#if defined(__x86_64__) && !defined(__APPLE__)
++#if defined(__x86_64__) && !defined(__APPLE__) && !defined(__PROSPERO__)
+ #include <xxh_x86dispatch.h>
+ #else
+ #define XXH_INLINE_ALL
+--- a/vita3k/renderer/src/vulkan/renderer.cpp
++++ b/vita3k/renderer/src/vulkan/renderer.cpp
+@@ -379,6 +379,10 @@
+     return true;
+ }
+ 
++#if defined(__PROSPERO__)
++extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance instance, const char *name);
++#endif
++
+ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &config) {
+ #ifdef __ANDROID__
+     const bool custom_driver_requested = !config.current_config.custom_driver_name.empty();
+@@ -395,6 +399,8 @@
+ 
+         if (!detect_patch_bcn(&texture_cache.support_dxt))
+             return false;
++#elif defined(__PROSPERO__)
++        VULKAN_HPP_DEFAULT_DISPATCHER.init(vk_icdGetInstanceProcAddr);
+ #else
+         VULKAN_HPP_DEFAULT_DISPATCHER.init();
+ #endif
+@@ -422,6 +428,9 @@
+             instance_extensions.push_back(vk::KHRWin32SurfaceExtensionName);
+ #elif defined(__APPLE__)
+             instance_extensions.push_back(vk::EXTMetalSurfaceExtensionName);
++#elif defined(__PROSPERO__)
++            LOG_ERROR("The PS5 build needs a RADV display surface provider.");
++            return false;
+ #elif !defined(__ANDROID__)
+             if (!select_linux_surface_extension(*this, frame_host->handle(), instance_extensions))
+                 return false;
+--- a/vita3k/sdl-frontend/src/frame_host.cpp
++++ b/vita3k/sdl-frontend/src/frame_host.cpp
+@@ -25,7 +25,12 @@
+ #include <renderer/vulkan/screen_renderer.h>
+ #endif
+ 
++#include <algorithm>
+ #include <cstdlib>
++
++#if defined(__PROSPERO__)
++extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance instance, const char *name);
++#endif
+ 
+ namespace sdl_frontend {
+ 
+@@ -43,6 +48,9 @@
+ }
+ 
+ std::vector<const char *> FrameHost::instance_extensions() const {
++#if defined(__PROSPERO__)
++    return { VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_DISPLAY_EXTENSION_NAME };
++#else
+     Uint32 count = 0;
+     const char *const *extensions = SDL_Vulkan_GetInstanceExtensions(&count);
+     if (!extensions) {
+@@ -50,9 +58,57 @@
+         return {};
+     }
+     return { extensions, extensions + count };
++#endif
+ }
+ 
+ VkSurfaceKHR FrameHost::create_surface(VkInstance instance) const {
++#if defined(__PROSPERO__)
++    const auto enumerate_devices = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
++        vk_icdGetInstanceProcAddr(instance, "vkEnumeratePhysicalDevices"));
++    const auto get_displays = reinterpret_cast<PFN_vkGetPhysicalDeviceDisplayPropertiesKHR>(
++        vk_icdGetInstanceProcAddr(instance, "vkGetPhysicalDeviceDisplayPropertiesKHR"));
++    const auto get_modes = reinterpret_cast<PFN_vkGetDisplayModePropertiesKHR>(
++        vk_icdGetInstanceProcAddr(instance, "vkGetDisplayModePropertiesKHR"));
++    const auto create_surface = reinterpret_cast<PFN_vkCreateDisplayPlaneSurfaceKHR>(
++        vk_icdGetInstanceProcAddr(instance, "vkCreateDisplayPlaneSurfaceKHR"));
++    if (!enumerate_devices || !get_displays || !get_modes || !create_surface)
++        return VK_NULL_HANDLE;
++
++    uint32_t count = 1;
++    VkPhysicalDevice device = VK_NULL_HANDLE;
++    if (enumerate_devices(instance, &count, &device) < 0 || !count)
++        return VK_NULL_HANDLE;
++    count = 1;
++    VkDisplayPropertiesKHR display{};
++    if (get_displays(device, &count, &display) < 0 || !count)
++        return VK_NULL_HANDLE;
++
++    if (get_modes(device, display.display, &count, nullptr) != VK_SUCCESS || !count)
++        return VK_NULL_HANDLE;
++    std::vector<VkDisplayModePropertiesKHR> modes(count);
++    if (get_modes(device, display.display, &count, modes.data()) != VK_SUCCESS || !count)
++        return VK_NULL_HANDLE;
++    modes.resize(count);
++    const auto mode = std::ranges::min_element(modes, [](const auto &a, const auto &b) {
++        const auto difference = [](uint32_t rate) { return std::abs(static_cast<int>(rate) - 60000); };
++        return difference(a.parameters.refreshRate) < difference(b.parameters.refreshRate);
++    });
++    const VkDisplaySurfaceCreateInfoKHR info{
++        .sType = VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR,
++        .displayMode = mode->displayMode,
++        .planeIndex = 0,
++        .planeStackIndex = 0,
++        .transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
++        .globalAlpha = 1.0f,
++        .alphaMode = VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR,
++        .imageExtent = mode->parameters.visibleRegion,
++    };
++    VkSurfaceKHR surface = VK_NULL_HANDLE;
++    if (create_surface(instance, &info, nullptr, &surface) != VK_SUCCESS)
++        return VK_NULL_HANDLE;
++    display_size = { static_cast<int>(info.imageExtent.width), static_cast<int>(info.imageExtent.height) };
++    return surface;
++#else
+     if (!window) {
+         LOG_WARN("SDL window is not ready yet; deferring Vulkan surface recreation");
+         return VK_NULL_HANDLE;
+@@ -64,16 +120,29 @@
+         return VK_NULL_HANDLE;
+     }
+     return surface;
++#endif
+ }
+ 
+ void FrameHost::destroy_surface(VkInstance instance, VkSurfaceKHR surface) const {
++#if defined(__PROSPERO__)
++    const auto destroy = reinterpret_cast<PFN_vkDestroySurfaceKHR>(
++        vk_icdGetInstanceProcAddr(instance, "vkDestroySurfaceKHR"));
++    if (destroy && surface)
++        destroy(instance, surface, nullptr);
++    display_size = { 0, 0 };
++#else
+     SDL_Vulkan_DestroySurface(instance, surface, nullptr);
++#endif
+ }
+ 
+ std::pair<int, int> FrameHost::drawable_size() const {
+ #ifdef __ANDROID__
+     if (!renderer::vulkan::has_android_surface())
+         return { 0, 0 };
++#endif
++#if defined(__PROSPERO__)
++    if (display_size.first != 0)
++        return display_size;
+ #endif
+     int width = 960;
+     int height = 544;
+--- a/vita3k/sdl-frontend/src/frame_host.h
++++ b/vita3k/sdl-frontend/src/frame_host.h
+@@ -50,6 +50,9 @@
+     // The window size in pixels, or 0x0 while Android has no surface to draw on
+     std::pair<int, int> drawable_size() const;
+ 
++#if defined(__PROSPERO__)
++    mutable std::pair<int, int> display_size{ 0, 0 };
++#endif
+     SDL_Window *window = nullptr;
+     SDL_GLContext *gl_context = nullptr;
+ };
+--- a/vita3k/sdl-frontend/src/session.cpp
++++ b/vita3k/sdl-frontend/src/session.cpp
+@@ -35,11 +35,29 @@
+ #include <util/log.h>
+ #include <util/string_utils.h>
+ 
++#include <SDL3/SDL_hints.h>
+ #include <SDL3/SDL.h>
+ 
+ #include <cstring>
+ #include <mutex>
+ #include <optional>
++
++#if defined(__PROSPERO__)
++#include <SDL3/SDL_joystick.h>
++#include <SDL3/SDL_timer.h>
++
++extern "C" {
++int scePadInit();
++int scePadOpen(int user, int type, int index, const void *parameters);
++int scePadRead(int handle, void *data, int count);
++int scePadClose(int handle);
++int scePadGetControllerInformation(int handle, void *information);
++int scePadSetMotionSensorState(int handle, bool enabled);
++int scePadSetVibration(int handle, const void *vibration);
++int sceUserServiceInitialize(const void *parameters);
++int sceUserServiceGetInitialUser(int *user);
++}
++#endif
+ 
+ namespace sdl_frontend {
+ 
+@@ -189,6 +207,179 @@
+     notify_ime_changed(hooks);
+ }
+ 
++#if defined(__PROSPERO__)
++class PS5Gamepad {
++    struct Sample {
++        uint32_t buttons;
++        uint8_t axes[6];
++        uint8_t reserved[2];
++        float orientation[4];
++        float acceleration[3];
++        float angular_velocity[3];
++        uint8_t touch_count;
++        uint8_t touch_reserved[7];
++        struct {
++            uint16_t x;
++            uint16_t y;
++            uint8_t id;
++            uint8_t reserved[3];
++        } touches[2];
++        int32_t connected;
++        uint64_t timestamp;
++        uint8_t extra[32];
++    };
++    static_assert(sizeof(Sample) == 120);
++    static_assert(offsetof(Sample, touch_count) == 0x34);
++    static_assert(offsetof(Sample, connected) == 0x4c);
++
++    struct ControllerInfo {
++        float touch_density;
++        uint16_t touch_width, touch_height;
++        uint8_t left_deadzone, right_deadzone, connection_type, connected_count;
++        int32_t connected, device_class;
++        uint8_t reserved[8];
++    };
++    static_assert(sizeof(ControllerInfo) == 28);
++
++    int handle = -1;
++    SDL_JoystickID id = 0;
++    SDL_Joystick *joystick = nullptr;
++    uint64_t return_hold = 0;
++    float touch_width = 1920.0f;
++    float touch_height = 1080.0f;
++    int touch_ids[2] = { -1, -1 };
++
++    static bool SDLCALL rumble(void *userdata, Uint16 low, Uint16 high) {
++        const auto *pad = static_cast<const PS5Gamepad *>(userdata);
++        const uint8_t motors[] = { static_cast<uint8_t>(low >> 8), static_cast<uint8_t>(high >> 8) };
++        return scePadSetVibration(pad->handle, motors) >= 0;
++    }
++
++public:
++    bool open() {
++        int user = -1;
++        sceUserServiceInitialize(nullptr);
++        scePadInit();
++        if (sceUserServiceGetInitialUser(&user) < 0)
++            return false;
++        handle = scePadOpen(user, 0, 0, nullptr);
++        if (handle < 0)
++            return false;
++
++        ControllerInfo information{};
++        if (scePadGetControllerInformation(handle, &information) == 0 &&
++            information.touch_width && information.touch_height) {
++            touch_width = information.touch_width;
++            touch_height = information.touch_height;
++        }
++        const bool motion = scePadSetMotionSensorState(handle, true) >= 0;
++        static constexpr SDL_VirtualJoystickTouchpadDesc touchpad{ .nfingers = 2 };
++        static constexpr SDL_VirtualJoystickSensorDesc sensors[] = {
++            { SDL_SENSOR_ACCEL, 0.0f }, { SDL_SENSOR_GYRO, 0.0f }
++        };
++        SDL_VirtualJoystickDesc desc{};
++        SDL_INIT_INTERFACE(&desc);
++        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
++        desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
++        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
++        desc.name = "PS5 Controller";
++        desc.ntouchpads = 1;
++        desc.touchpads = &touchpad;
++        if (motion) {
++            desc.nsensors = std::size(sensors);
++            desc.sensors = sensors;
++        }
++        desc.userdata = this;
++        desc.Rumble = rumble;
++        id = SDL_AttachVirtualJoystick(&desc);
++        if (id)
++            joystick = SDL_OpenJoystick(id);
++        return joystick != nullptr;
++    }
++
++    void poll() {
++        if (!joystick)
++            return;
++        Sample sample{};
++        const int count = scePadRead(handle, &sample, 1);
++        if (count <= 0)
++            return;
++        const bool active = sample.connected && !(sample.buttons & 0x80000000u);
++        const int touches = active ? std::min<int>(sample.touch_count, 2) : 0;
++        // Keep an SDL finger slot tied to the hardware finger ID, even when
++        // release of the first contact compacts the Sony sample's array.
++        for (int slot = 0; slot < 2; ++slot) {
++            bool remains = false;
++            for (int index = 0; index < touches; ++index)
++                remains |= touch_ids[slot] == sample.touches[index].id;
++            if (!remains && touch_ids[slot] >= 0) {
++                SDL_SetJoystickVirtualTouchpad(joystick, 0, slot, false, 0, 0, 0);
++                touch_ids[slot] = -1;
++            }
++        }
++        for (int index = 0; index < touches; ++index) {
++            const auto &finger = sample.touches[index];
++            int slot = touch_ids[1] == finger.id ? 1 : 0;
++            if (touch_ids[slot] >= 0 && touch_ids[slot] != finger.id)
++                slot = 1;
++            touch_ids[slot] = finger.id;
++            SDL_SetJoystickVirtualTouchpad(joystick, 0, slot, true,
++                std::clamp(finger.x / touch_width, 0.0f, 1.0f),
++                std::clamp(finger.y / touch_height, 0.0f, 1.0f), 1.0f);
++        }
++        if (active) {
++            const float acceleration[] = { sample.acceleration[0] * SDL_STANDARD_GRAVITY,
++                sample.acceleration[1] * SDL_STANDARD_GRAVITY, sample.acceleration[2] * SDL_STANDARD_GRAVITY };
++            SDL_SendJoystickVirtualSensorData(joystick, SDL_SENSOR_ACCEL, sample.timestamp * 1000, acceleration, 3);
++            SDL_SendJoystickVirtualSensorData(joystick, SDL_SENSOR_GYRO, sample.timestamp * 1000, sample.angular_velocity, 3);
++        }
++        const uint32_t exit_chord = 0x0f06; // L1, R1, L2, R2, L3, R3.
++        if (active && (sample.buttons & exit_chord) == exit_chord) {
++            const uint64_t now = SDL_GetTicks();
++            if (!return_hold)
++                return_hold = now;
++            if (now - return_hold >= 2000) {
++                SDL_Event quit{};
++                quit.type = SDL_EVENT_QUIT;
++                SDL_PushEvent(&quit);
++                return_hold = now;
++            }
++        } else {
++            return_hold = 0;
++        }
++        constexpr uint32_t button_bits[] = {
++            0x4000, 0x2000, 0x8000, 0x1000, 0x0001, 0, 0x0008,
++            0x0002, 0x0004, 0x0400, 0x0800, 0x0010, 0x0040, 0x0080, 0x0020
++        };
++        constexpr uint32_t pause_chord = 0x0408; // L1 + Options.
++        const bool pause = active && (sample.buttons & pause_chord) == pause_chord;
++        const uint32_t guest_buttons = pause ? sample.buttons & ~pause_chord : sample.buttons;
++        for (int button = 0; button < static_cast<int>(std::size(button_bits)); ++button)
++            SDL_SetJoystickVirtualButton(joystick, button,
++                active && (guest_buttons & button_bits[button]));
++        SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_GUIDE, pause);
++        SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_TOUCHPAD, active && (sample.buttons & 0x100000));
++        for (int axis = 0; axis < SDL_GAMEPAD_AXIS_COUNT; ++axis) {
++            const int neutral = axis < SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? 128 : 0;
++            const int value = active ? sample.axes[axis] : neutral;
++            SDL_SetJoystickVirtualAxis(joystick, axis, static_cast<Sint16>((value - 128) * 256));
++        }
++    }
++
++    void close() {
++        if (joystick)
++            SDL_CloseJoystick(joystick);
++        if (id)
++            SDL_DetachVirtualJoystick(id);
++        if (handle >= 0)
++            scePadClose(handle);
++        joystick = nullptr;
++        id = 0;
++        handle = -1;
++    }
++};
++#endif
++
+ // Sets the attributes of the OpenGL context the renderer needs. Returns false if SDL refused one.
+ bool set_gl_attributes() {
+ #ifdef __ANDROID__
+@@ -221,6 +412,9 @@
+         SDL_GLContext gl_context = nullptr;
+         FrameHost frame_host(nullptr, &gl_context);
+         std::optional<AppLaunchRequest> pending_launch_request;
++#if defined(__PROSPERO__)
++        PS5Gamepad ps5_gamepad;
++#endif
+ 
+         const auto cleanup_launch = [&](const app::AppSessionStopReason reason) {
+             if (hooks.on_stop)
+@@ -237,18 +431,34 @@
+                 window = nullptr;
+             }
+ 
++#if defined(__PROSPERO__)
++            ps5_gamepad.close();
++#endif
+             SDL_Quit();
+         };
+ 
+         LOG_INFO("Booting game '{}'", launch_request.app_path);
+ 
+-        if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD | SDL_INIT_HAPTIC | SDL_INIT_SENSOR | SDL_INIT_CAMERA)) {
++#if defined(__PROSPERO__)
++        // SDL provides events and a logical window. RADV owns the physical display.
++        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
++        SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "ps5");
++        constexpr SDL_InitFlags subsystems = SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD;
++#else
++        constexpr SDL_InitFlags subsystems = SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD |
++            SDL_INIT_HAPTIC | SDL_INIT_SENSOR | SDL_INIT_CAMERA;
++#endif
++        if (!SDL_Init(subsystems)) {
+             LOG_ERROR("SDL_Init failed: {}", SDL_GetError());
+             exit_code = -1;
+             cleanup_launch(app::AppSessionStopReason::LaunchFailure);
+             break;
+         }
+ 
++#if defined(__PROSPERO__)
++        if (!ps5_gamepad.open())
++            LOG_WARN("Could not open the signed-in user's PS5 controller.");
++#endif
+         refresh_controllers(emuenv.ctrl, emuenv);
+         if (hooks.on_init)
+             hooks.on_init();
+@@ -277,7 +487,9 @@
+                 break;
+             }
+         } else if (emuenv.backend_renderer == renderer::Backend::Vulkan) {
++#if !defined(__PROSPERO__)
+             window_flags |= SDL_WINDOW_VULKAN;
++#endif
+         }
+ 
+         SDL_PropertiesID window_props = SDL_CreateProperties();
+@@ -358,6 +570,9 @@
+ 
+         bool running = !pending_launch_request.has_value();
+         while (running) {
++#if defined(__PROSPERO__)
++            ps5_gamepad.poll();
++#endif
+             SDL_Event event;
+             while (SDL_PollEvent(&event)) {
+                 switch (event.type) {
+@@ -437,6 +652,10 @@
+                     break;
+ 
+                 case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
++#if defined(__PROSPERO__)
++                    if (event.gbutton.button == SDL_GAMEPAD_BUTTON_TOUCHPAD)
++                        toggle_touchscreen(emuenv.touch);
++#endif
+                     if (event.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE && hooks.on_guide_button)
+                         hooks.on_guide_button();
+                     break;
+--- a/vita3k/shader/include/shader/usse_disasm.h
++++ b/vita3k/shader/include/shader/usse_disasm.h
+@@ -25,8 +25,8 @@
+ 
+ namespace shader::usse::disasm {
+ 
+-extern thread_local std::stringstream *disasm_storage;
+-extern thread_local uint32_t disasm_count;
++extern constinit thread_local std::stringstream *disasm_storage;
++extern constinit thread_local uint32_t disasm_count;
+ 
+ //
+ // Disasm helpers
+--- a/vita3k/shader/src/usse_disasm.cpp
++++ b/vita3k/shader/src/usse_disasm.cpp
+@@ -26,8 +26,8 @@
+ 
+ namespace shader::usse::disasm {
+ 
+-thread_local std::stringstream *disasm_storage = nullptr;
+-thread_local uint32_t disasm_count = 0;
++constinit thread_local std::stringstream *disasm_storage = nullptr;
++constinit thread_local uint32_t disasm_count = 0;
+ 
+ //
+ // Disasm helpers
+--- /dev/null
++++ b/vita3k/util/include/util/atomic_ref.h
+@@ -0,0 +1,68 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++
++#include <atomic>
++#include <type_traits>
++
++namespace util {
++
++#if defined(__PROSPERO__) && !defined(__cpp_lib_atomic_ref)
++// The PS5 SDK's libc++ omits atomic_ref. Vita3K uses it for aligned integral
++// guest memory, where a separate std::atomic object would change the layout.
++template <class T>
++class atomic_ref {
++    static_assert(std::is_integral_v<T>);
++    T *value;
++
++    static constexpr int order_of(std::memory_order order) noexcept {
++        switch (order) {
++        case std::memory_order_relaxed: return __ATOMIC_RELAXED;
++        case std::memory_order_consume: return __ATOMIC_CONSUME;
++        case std::memory_order_acquire: return __ATOMIC_ACQUIRE;
++        case std::memory_order_release: return __ATOMIC_RELEASE;
++        case std::memory_order_acq_rel: return __ATOMIC_ACQ_REL;
++        default: return __ATOMIC_SEQ_CST;
++        }
++    }
++
++public:
++    explicit atomic_ref(T &object) noexcept : value(&object) {}
++
++    T load(std::memory_order order = std::memory_order_seq_cst) const noexcept {
++        return __atomic_load_n(value, order_of(order));
++    }
++    void store(T desired, std::memory_order order = std::memory_order_seq_cst) const noexcept {
++        __atomic_store_n(value, desired, order_of(order));
++    }
++    T exchange(T desired) const noexcept {
++        return __atomic_exchange_n(value, desired, __ATOMIC_SEQ_CST);
++    }
++    bool compare_exchange_strong(T &expected, T desired) const noexcept {
++        return __atomic_compare_exchange_n(value, &expected, desired, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
++    }
++    bool compare_exchange_weak(T &expected, T desired,
++        std::memory_order success = std::memory_order_seq_cst,
++        std::memory_order failure = std::memory_order_seq_cst) const noexcept {
++        return __atomic_compare_exchange_n(value, &expected, desired, true, order_of(success), order_of(failure));
++    }
++    T fetch_add(T arg, std::memory_order order = std::memory_order_seq_cst) const noexcept {
++        return __atomic_fetch_add(value, arg, order_of(order));
++    }
++    T fetch_sub(T arg, std::memory_order order = std::memory_order_seq_cst) const noexcept {
++        return __atomic_fetch_sub(value, arg, order_of(order));
++    }
++    T fetch_and(T arg, std::memory_order order = std::memory_order_seq_cst) const noexcept {
++        return __atomic_fetch_and(value, arg, order_of(order));
++    }
++    T fetch_or(T arg, std::memory_order order = std::memory_order_seq_cst) const noexcept {
++        return __atomic_fetch_or(value, arg, order_of(order));
++    }
++    T fetch_xor(T arg, std::memory_order order = std::memory_order_seq_cst) const noexcept {
++        return __atomic_fetch_xor(value, arg, order_of(order));
++    }
++};
++#else
++using std::atomic_ref;
++#endif
++
++} // namespace util
+--- /dev/null
++++ b/external/sdl/src/audio/SDL_ps5audio.c
+@@ -0,0 +1,79 @@
++// SPDX-License-Identifier: Zlib
++#include "SDL_internal.h"
++#include "SDL_sysaudio.h"
++
++int sceAudioOutInit(void);
++int sceAudioOutOpen(int user, int type, int index, Uint32 frames, Uint32 rate, int format);
++int sceAudioOutOutput(int handle, const void *samples);
++int sceAudioOutClose(int handle);
++
++struct SDL_PrivateAudioData {
++    int port;
++    Uint8 *mix;
++};
++
++static bool PS5_OpenDevice(SDL_AudioDevice *device)
++{
++    struct SDL_PrivateAudioData *audio = SDL_calloc(1, sizeof(*audio));
++    if (!audio) {
++        return false;
++    }
++    // Main stereo output at the console's native sample rate.
++    device->spec = (SDL_AudioSpec){ SDL_AUDIO_S16LE, 2, 48000 };
++    device->sample_frames = 512;
++    SDL_UpdatedAudioDeviceFormat(device);
++    audio->mix = SDL_malloc(device->buffer_size);
++    if (!audio->mix) {
++        SDL_free(audio);
++        return false;
++    }
++    audio->port = sceAudioOutOpen(0xff, 0, 0, device->sample_frames, 48000, 1);
++    if (audio->port < 0) {
++        const int error = audio->port;
++        SDL_free(audio->mix);
++        SDL_free(audio);
++        return SDL_SetError("PS5 audio output could not be opened (%x)", (unsigned)error);
++    }
++    device->hidden = audio;
++    return true;
++}
++
++static Uint8 *PS5_GetDeviceBuf(SDL_AudioDevice *device, int *size)
++{
++    *size = device->buffer_size;
++    return device->hidden->mix;
++}
++
++static bool PS5_PlayDevice(SDL_AudioDevice *device, const Uint8 *buffer, int size)
++{
++    if (size != device->buffer_size) {
++        return SDL_SetError("PS5 audio received an incomplete buffer");
++    }
++    return sceAudioOutOutput(device->hidden->port, buffer) >= 0;
++}
++
++static void PS5_CloseDevice(SDL_AudioDevice *device)
++{
++    struct SDL_PrivateAudioData *audio = device->hidden;
++    if (audio) {
++        sceAudioOutClose(audio->port);
++        SDL_free(audio->mix);
++        SDL_free(audio);
++        device->hidden = NULL;
++    }
++}
++
++static bool PS5_Init(SDL_AudioDriverImpl *impl)
++{
++    sceAudioOutInit();
++    impl->OpenDevice = PS5_OpenDevice;
++    impl->GetDeviceBuf = PS5_GetDeviceBuf;
++    impl->PlayDevice = PS5_PlayDevice;
++    impl->CloseDevice = PS5_CloseDevice;
++    impl->OnlyHasDefaultPlaybackDevice = true;
++    return true;
++}
++
++AudioBootStrap PS5AUDIO_bootstrap = {
++    "ps5", "PlayStation 5 AudioOut", PS5_Init, false, false
++};
+--- /dev/null
++++ b/vita3k/ps5_posix.c
+@@ -0,0 +1,148 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#include <errno.h>
++#include <fcntl.h>
++#include <limits.h>
++#include <net/if.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <time.h>
++#include <unistd.h>
++#include <wchar.h>
++
++int ___mb_cur_max(void) {
++    return (int)MB_CUR_MAX;
++}
++
++size_t fwrite_unlocked(const void *data, size_t size, size_t count, FILE *file) {
++    return fwrite(data, size, count, file);
++}
++
++unsigned int if_nametoindex(const char *name) {
++    unsigned int index = 0;
++    struct if_nameindex *interfaces = if_nameindex();
++    if (!interfaces)
++        return 0;
++    for (const struct if_nameindex *iface = interfaces; iface->if_name; ++iface) {
++        if (strcmp(iface->if_name, name) == 0) {
++            index = iface->if_index;
++            break;
++        }
++    }
++    if_freenameindex(interfaces);
++    if (!index)
++        errno = ENXIO;
++    return index;
++}
++
++int pipe2(int descriptors[2], int flags) {
++    if (flags & ~(O_CLOEXEC | O_NONBLOCK)) {
++        errno = EINVAL;
++        return -1;
++    }
++    if (pipe(descriptors) < 0)
++        return -1;
++    for (int end = 0; end < 2; ++end) {
++        const int fd = descriptors[end];
++        if (((flags & O_CLOEXEC) && fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) ||
++            ((flags & O_NONBLOCK) && fcntl(fd, F_SETFL, O_NONBLOCK) < 0)) {
++            const int error = errno;
++            close(descriptors[0]);
++            close(descriptors[1]);
++            errno = error;
++            return -1;
++        }
++    }
++    return 0;
++}
++
++ssize_t sendmmsg(int socket, struct mmsghdr *messages, size_t count, int flags) {
++    for (size_t i = 0; i < count; ++i) {
++        const ssize_t length = sendmsg(socket, &messages[i].msg_hdr, flags);
++        if (length < 0)
++            return i ? (ssize_t)i : -1;
++        messages[i].msg_len = length;
++    }
++    return (ssize_t)count;
++}
++
++ssize_t recvmmsg(int socket, struct mmsghdr *messages, size_t count, int flags, const struct timespec *timeout) {
++    if (timeout) {
++        errno = ENOSYS;
++        return -1;
++    }
++    const int wait_for_one = flags & MSG_WAITFORONE;
++    flags &= ~MSG_WAITFORONE;
++    for (size_t i = 0; i < count; ++i) {
++        const ssize_t length = recvmsg(socket, &messages[i].msg_hdr, flags);
++        if (length < 0)
++            return i ? (ssize_t)i : -1;
++        messages[i].msg_len = length;
++        if (wait_for_one)
++            flags |= MSG_DONTWAIT;
++    }
++    return (ssize_t)count;
++}
++
++/* These BSD entry points are not exported by the console C library. */
++__asm__(".text\n"
++        ".globl _setjmp\n.type _setjmp,@function\n_setjmp:\n jmp setjmp@PLT\n"
++        ".globl _longjmp\n.type _longjmp,@function\n_longjmp:\n jmp longjmp@PLT\n");
++
++int getresuid(uid_t *real, uid_t *effective, uid_t *saved) {
++    (void)real;
++    (void)effective;
++    (void)saved;
++    errno = ENOSYS;
++    return -1;
++}
++
++int getresgid(gid_t *real, gid_t *effective, gid_t *saved) {
++    (void)real;
++    (void)effective;
++    (void)saved;
++    errno = ENOSYS;
++    return -1;
++}
++
++size_t wcsnlen(const wchar_t *string, size_t count) {
++    size_t length = 0;
++    while (length < count && string[length])
++        ++length;
++    return length;
++}
++
++size_t wcslcpy(wchar_t *restrict dest, const wchar_t *restrict source, size_t capacity) {
++    const size_t length = wcslen(source);
++    if (capacity) {
++        const size_t copied = length < capacity ? length : capacity - 1;
++        wmemcpy(dest, source, copied);
++        dest[copied] = 0;
++    }
++    return length;
++}
++
++size_t wcslcat(wchar_t *restrict dest, const wchar_t *restrict source, size_t capacity) {
++    const size_t length = wcsnlen(dest, capacity);
++    if (length == capacity)
++        return capacity + wcslen(source);
++    return length + wcslcpy(dest + length, source, capacity - length);
++}
++
++long pathconf(const char *path, int property) {
++    if (access(path, F_OK) < 0)
++        return -1;
++    if (property == _PC_NAME_MAX)
++        return NAME_MAX;
++    if (property == _PC_PATH_MAX)
++        return PATH_MAX;
++    errno = EINVAL;
++    return -1;
++}
++
++pid_t vfork(void) {
++    // The PS5 title process cannot start desktop helper programs.
++    errno = ENOSYS;
++    return -1;
++}
+--- a/vita3k/config/src/settings.cpp
++++ b/vita3k/config/src/settings.cpp
+@@ -25,6 +25,10 @@
+ #include <pugixml.hpp>
+ 
+ #include <algorithm>
++#if defined(__PROSPERO__)
++#include <fstream>
++#include <map>
++#endif
+ 
+ namespace config {
+ 
+@@ -375,10 +379,110 @@
+     return fs::exists(get_custom_config_path(config_path, app_path));
+ }
+ 
++#if defined(__PROSPERO__)
++static void apply_limitless_profile(Config::CurrentConfig &current, const fs::path &directory,
++                                   const std::string &title) {
++    if (title.size() != 9 || title.substr(0, 4).find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos ||
++        title.substr(4).find_first_not_of("0123456789") != std::string::npos)
++        return;
++    const auto file = directory / "config" / ("limitless_" + title + ".ini");
++    std::error_code error;
++    if (fs::file_size(file, error) > 64 * 1024 || error)
++        return;
++    std::ifstream input(file);
++    std::map<std::string, std::string> options;
++    for (std::string line; std::getline(input, line);) {
++        if (line.ends_with('\r'))
++            line.pop_back();
++        const auto separator = line.find('=');
++        if (separator != std::string::npos &&
++            !options.emplace(line.substr(0, separator), line.substr(separator + 1)).second)
++            return;
++    }
++    const auto choice = [&](const char *key, std::initializer_list<std::string_view> allowed) {
++        const auto setting = options.find(key);
++        if (setting != options.end() && std::ranges::find(allowed, setting->second) != allowed.end())
++            return setting->second;
++        return std::string{};
++    };
++    if (const auto value = choice("resolution-multiplier", {"1", "1.5", "2", "3", "4"}); !value.empty())
++        current.resolution_multiplier = std::stof(value);
++    if (const auto value = choice("screen-filter", {"Nearest", "Bilinear", "Bicubic", "FXAA", "SMAA", "FSR"}); !value.empty())
++        current.screen_filter = value;
++    if (const auto value = choice("anisotropic-filtering", {"1", "2", "4", "8", "16"}); !value.empty())
++        current.anisotropic_filtering = std::stoi(value);
++    if (const auto value = choice("v-sync", {"0", "1"}); !value.empty())
++        current.v_sync = value == "1";
++    if (const auto value = choice("high-accuracy", {"0", "1"}); !value.empty())
++        current.high_accuracy = value == "1";
++    if (const auto value = choice("disable-surface-sync", {"0", "1"}); !value.empty())
++        current.disable_surface_sync = value == "1";
++    if (const auto value = choice("stretch-the-display-area", {"0", "1"}); !value.empty())
++        current.stretch_the_display_area = value == "1";
++    if (const auto value = choice("fullscreen-hd-res-pixel-perfect", {"0", "1"}); !value.empty())
++        current.fullscreen_hd_res_pixel_perfect = value == "1";
++    if (const auto value = choice("cpu-opt", {"0", "1"}); !value.empty())
++        current.cpu_opt = value == "1";
++    if (const auto value = choice("async-pipeline-compilation", {"0", "1"}); !value.empty())
++        current.async_pipeline_compilation = value == "1";
++    if (const auto value = choice("shader-cache", {"0", "1"}); !value.empty())
++        current.shader_cache = value == "1";
++    if (const auto value = choice("spirv-shader", {"0", "1"}); !value.empty())
++        current.spirv_shader = value == "1";
++    if (const auto value = choice("texture-cache", {"0", "1"}); !value.empty())
++        current.texture_cache = value == "1";
++    if (const auto value = choice("audio-volume", {"0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100"}); !value.empty())
++        current.audio_volume = std::stoi(value);
++    if (const auto value = choice("enable-ngs", {"0", "1"}); !value.empty())
++        current.ngs_enable = value == "1";
++    if (const auto value = choice("import-textures", {"0", "1"}); !value.empty())
++        current.import_textures = value == "1";
++    if (const auto value = choice("export-textures", {"0", "1"}); !value.empty())
++        current.export_textures = value == "1";
++    if (const auto value = choice("export-as-png", {"0", "1"}); !value.empty())
++        current.export_as_png = value == "1";
++    if (const auto value = choice("pstv-mode", {"0", "1"}); !value.empty())
++        current.pstv_mode = value == "1";
++    if (const auto value = choice("sys-button", {"0", "1"}); !value.empty())
++        current.sys_button = std::stoi(value);
++    if (const auto value = choice("log-active-shaders", {"0", "1"}); !value.empty())
++        current.log_active_shaders = value == "1";
++    if (const auto value = choice("log-uniforms", {"0", "1"}); !value.empty())
++        current.log_uniforms = value == "1";
++    if (const auto value = choice("color-surface-debug", {"0", "1"}); !value.empty())
++        current.color_surface_debug = value == "1";
++    if (const auto value = choice("disable-mask-bit", {"0", "1"}); !value.empty())
++        current.disable_mask_bit = value == "1";
++    if (const auto value = choice("file-loading-delay", {"0", "5", "10", "15", "20", "25", "30"}); !value.empty())
++        current.file_loading_delay = std::stoi(value);
++    if (const auto value = choice("sys-time-format", {"0", "1"}); !value.empty())
++        current.sys_time_format = std::stoi(value);
++    if (const auto value = choice("sys-date-format", {"0", "1", "2"}); !value.empty())
++        current.sys_date_format = std::stoi(value);
++    if (const auto value = choice("sys-lang", {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"}); !value.empty())
++        current.sys_lang = std::stoi(value);
++    if (const auto value = choice("ime-language", {"1", "2", "4", "8", "16", "32", "64", "128", "256",
++            "512", "1024", "2048", "4096", "8192", "16384", "32768", "65536", "131072", "262144", "524288"});
++        !value.empty())
++        current.ime_langs = {std::stoull(value)};
++    if (const auto value = choice("vblank-rate", {"0", "60", "90", "120", "144", "180", "240"}); !value.empty())
++        current.vblank_rate = std::stoi(value);
++    if (const auto value = choice("memory-mapping", {"disabled", "double-buffer", "external-host", "page-table"}); !value.empty())
++        current.memory_mapping = value;
++    if (const auto value = choice("modules-mode", {"0", "1", "2"}); !value.empty())
++        current.modules_mode = std::stoi(value);
++    if (const auto value = choice("psn-signed-in", {"0", "1"}); !value.empty())
++        current.psn_signed_in = value == "1";
++}
++#endif
++
+ void set_current_config(Config &cfg, const fs::path &config_path, const std::string &app_path) {
+     copy_global_to_current(cfg.current_config, cfg);
+     if (!app_path.empty())
+         load_custom_config(cfg.current_config, config_path, app_path);
++#if defined(__PROSPERO__)
++    apply_limitless_profile(cfg.current_config, config_path, app_path);
++#endif
+ }
+ 
+ void copy_current_config_to_global(Config &cfg) {

@@ -1,0 +1,218 @@
+diff --git a/src/main.rs b/src/main.rs
+index 4f3a9a6..4bb426f 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -98,6 +98,7 @@ const PROFILE_DIR: &str = "/data/ruffle/profile";
+ 
+ unsafe extern "C" {
+     fn sceSystemServiceHideSplashScreen() -> i32;
++    fn sceSystemServiceLoadExec(path: *const std::ffi::c_char, args: *const *const std::ffi::c_char) -> i32;
+     fn ruffle_ps5_stage(name: *const core::ffi::c_char);
+     fn ruffle_ps5_log(text: *const core::ffi::c_char);
+     fn ruffle_ps5_profile_register();
+@@ -189,7 +190,10 @@ fn stage(name: &'static str) {
+ 
+ #[unsafe(no_mangle)]
+ pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
+-    run();
++    if let Err(error) = run_limitless() {
++        println!("[Ruffle] {}", error);
++    }
++    unsafe { sceSystemServiceLoadExec(c"/app0/eboot.bin".as_ptr(), std::ptr::null()) };
+     0
+ }
+ 
+@@ -342,7 +346,21 @@ fn theme_background(theme: u8) -> gfx::Image {
+     }
+ }
+ 
+-fn run() {
++fn run_limitless() -> Result<(), String> {
++    const REQUEST: &str = "/app0/ruffle/launch-once.txt";
++    let text = fs::read_to_string(REQUEST).map_err(|err| err.to_string())?;
++    fs::remove_file(REQUEST).map_err(|err| err.to_string())?;
++    let mut lines = text.lines();
++    let path = lines.next().ok_or("missing SWF path")?;
++    let profile = lines.next().ok_or("missing game profile")?;
++    let file = std::path::Path::new(path);
++    if !file.is_absolute() || !file.is_file()
++        || !file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("swf"))
++        || profile.len() != 16 || !profile.starts_with("rom-")
++        || !profile[4..].bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
++    {
++        return Err("invalid Limitless launch request".into());
++    }
+     install_diagnostics();
+     stage("rust main");
+     println!("=== Ruffle Flash PS5 v{} ===", env!("CARGO_PKG_VERSION"));
+@@ -375,40 +393,21 @@ fn run() {
+         bg: Background::new(theme_background(theme), theme),
+     };
+ 
+-    // A game cut off by a shutdown or crash left its progress behind.
+-    if let Some((key, session)) = read_progress() {
+-        println!("[Ruffle] Counting the last session of {} ({} s)", key, session.secs);
+-        library.record_session(&key, &session);
+-        let _ = fs::remove_file(PROGRESS_FILE);
++    let name = file.file_stem().and_then(|stem| stem.to_str()).unwrap_or("Flash game");
++    let key = covers::game_key(path);
++    let mut settings = library.settings.clone();
++    if let Ok(overrides) = fs::read_to_string(format!("/data/ruffle/game-settings/{profile}.ini")) {
++        settings.apply(&overrides);
+     }
+-
+-    loop {
+-        stage("game library");
+-        let path = library_session(&mut app, &mut library);
+-        let name = library.selected_name();
+-        let key = library.selected_key();
+-        library.mark_played(&path);
+-        let mut settings = library.settings.clone();
+-        app.input.cursor_speed = settings.cursor_multiplier();
+-        // Restart (from the quick menu) plays it again from the start.
+-        let mut session = badges::Session::default();
+-        while game_session(&mut app, &path, &name, &key, &mut settings, &mut session) == GameEnd::Restart {
+-            session.restarts += 1;
+-            library.forget_cover(&key);
+-        }
+-        // The built-in demo isn't a game: no play time or badges for it.
+-        if !path.is_empty() {
+-            library.record_session(&key, &session);
+-        }
+-        fsutil::remove_in_background(PROGRESS_FILE.into());
+-        if settings.volume != library.settings.volume {
+-            library.settings.volume = settings.volume;
+-            library.settings.save();
+-        }
+-        app.input.keys_as_pad = true;
+-        library.forget_cover(&key);
+-        library.scan_files();
++    app.input.cursor_speed = settings.cursor_multiplier();
++    library.mark_played(path);
++    let mut session = badges::Session::default();
++    while game_session(&mut app, path, name, &key, &mut settings, &mut session) == GameEnd::Restart {
++        session.restarts += 1;
+     }
++    library.record_session(&key, &session);
++    let _ = fs::remove_file(PROGRESS_FILE);
++    Ok(())
+ }
+ 
+ /// The game library, fading in; returns the chosen game after fading out.
+@@ -762,6 +761,11 @@ fn game_session(
+ 
+     loop {
+         let pad = app.input.read();
++        const RETURN_CHORD: u32 =
++            input::PAD_L1 | input::PAD_R1 | input::PAD_L2 | input::PAD_R2 | input::PAD_L3 | input::PAD_R3;
++        if pad.held & RETURN_CHORD == RETURN_CHORD {
++            break;
++        }
+         for &notice in &app.input.hid_frame.notices {
+             toast = Some((notice, Instant::now()));
+         }
+@@ -824,7 +828,9 @@ fn game_session(
+         // The touchpad (or Esc / Pause on a keyboard) opens the quick menu.
+         // While the on-screen keyboard is open the touchpad drags it instead.
+         let menu_key = app.input.hid_frame.key_pressed(hid::KEY_ESCAPE) || app.input.hid_frame.key_pressed(hid::KEY_PAUSE);
+-        if (pad.just_pressed(input::PAD_TOUCHPAD) && !keyboard.is_open()) || menu_key {
++        const MENU_CHORD: u32 = input::PAD_L1 | input::PAD_OPTIONS;
++        let menu_chord = pad.held & MENU_CHORD == MENU_CHORD && pad.just_pressed(MENU_CHORD);
++        if menu_chord || (pad.just_pressed(input::PAD_TOUCHPAD) && !keyboard.is_open()) || menu_key {
+             println!("[Ruffle] Quick menu opened");
+             session.quick_menus += 1;
+             menu_opened_at = Some(Instant::now());
+diff --git a/src/settings.rs b/src/settings.rs
+index 9f3608f..e07b8da 100644
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -311,41 +311,45 @@ impl Settings {
+     pub fn load() -> Self {
+         let mut s = Settings::default();
+         let Ok(text) = fs::read_to_string(FILE) else { return s };
++        s.apply(&text);
++        s
++    }
++
++    pub fn apply(&mut self, text: &str) {
+         for line in text.lines() {
+             let Some((k, v)) = line.split_once('=') else { continue };
+             let n: u8 = v.trim().parse().unwrap_or(0);
+             match k.trim() {
+-                "scale_mode" => s.scale_mode = n.min(3),
+-                "force_scale" => s.force_scale = n != 0,
+-                "letterbox" => s.letterbox = n.min(2),
+-                "align" => s.align = n.min(8),
+-                "force_align" => s.force_align = n != 0,
+-                "quality" => s.quality = n.min(7),
+-                "frame_rate" => s.frame_rate = n.min(FRAME_RATES.len() as u8 - 1),
+-                "player_version" => s.player_version = n.min(PLAYER_VERSIONS.len() as u8 - 1),
+-                "runtime" => s.runtime = n.min(1),
+-                "load_behavior" => s.load_behavior = n.min(2),
+-                "max_execution" => s.max_execution = n.min(MAX_EXECUTION.len() as u8 - 1),
+-                "dummy_external_interface" => s.dummy_external_interface = n != 0,
+-                "spoof_site" => s.spoof_site = n.min(SPOOF_SITES.len() as u8 - 1),
+-                "volume" => s.volume = n.min(10),
+-                "cursor_speed" => s.cursor_speed = n.min(2),
+-                "mouse_speed" => s.mouse_speed = n.min(MOUSE_SPEEDS.len() as u8 - 1),
+-                "auto_keyboard" => s.auto_keyboard = n != 0,
++                "scale_mode" => self.scale_mode = n.min(3),
++                "force_scale" => self.force_scale = n != 0,
++                "letterbox" => self.letterbox = n.min(2),
++                "align" => self.align = n.min(8),
++                "force_align" => self.force_align = n != 0,
++                "quality" => self.quality = n.min(7),
++                "frame_rate" => self.frame_rate = n.min(FRAME_RATES.len() as u8 - 1),
++                "player_version" => self.player_version = n.min(PLAYER_VERSIONS.len() as u8 - 1),
++                "runtime" => self.runtime = n.min(1),
++                "load_behavior" => self.load_behavior = n.min(2),
++                "max_execution" => self.max_execution = n.min(MAX_EXECUTION.len() as u8 - 1),
++                "dummy_external_interface" => self.dummy_external_interface = n != 0,
++                "spoof_site" => self.spoof_site = n.min(SPOOF_SITES.len() as u8 - 1),
++                "volume" => self.volume = n.min(10),
++                "cursor_speed" => self.cursor_speed = n.min(2),
++                "mouse_speed" => self.mouse_speed = n.min(MOUSE_SPEEDS.len() as u8 - 1),
++                "auto_keyboard" => self.auto_keyboard = n != 0,
+                 // (The old "list_view" key is ignored: list is the default now.)
+-                "library_list" => s.list_view = n != 0,
+-                "fps_counter" => s.fps_counter = n != 0,
+-                "auto_covers" => s.auto_covers = n != 0,
+-                "waves" => s.waves = n != 0,
+-                "theme" => s.theme = n.min(crate::ui::gfx::THEMES.len() as u8 - 1),
+-                "accent" => s.accent = n.min(ACCENTS.len() as u8 - 1),
+-                "ui_sounds" => s.ui_sounds = n != 0,
+-                "screensaver" => s.screensaver = n != 0,
+-                "badges" => s.badges = n != 0,
++                "library_list" => self.list_view = n != 0,
++                "fps_counter" => self.fps_counter = n != 0,
++                "auto_covers" => self.auto_covers = n != 0,
++                "waves" => self.waves = n != 0,
++                "theme" => self.theme = n.min(crate::ui::gfx::THEMES.len() as u8 - 1),
++                "accent" => self.accent = n.min(ACCENTS.len() as u8 - 1),
++                "ui_sounds" => self.ui_sounds = n != 0,
++                "screensaver" => self.screensaver = n != 0,
++                "badges" => self.badges = n != 0,
+                 _ => {}
+             }
+         }
+-        s
+     }
+ 
+     pub fn save(&self) {
+diff --git a/src/input.rs b/src/input.rs
+index cb961bd..ca571c3 100644
+--- a/src/input.rs
++++ b/src/input.rs
+@@ -205,6 +205,12 @@ impl Ps5Input {
+             data = unsafe { core::mem::zeroed() };
+             (data.lx, data.ly, data.rx, data.ry) = (128, 128, 128, 128);
+         }
++        if data.l2 >= 200 {
++            data.buttons |= PAD_L2;
++        }
++        if data.r2 >= 200 {
++            data.buttons |= PAD_R2;
++        }
+         self.pad_used = data.buttons & !self.prev_pad_buttons != 0;
+         self.prev_pad_buttons = data.buttons;
+         let mut buttons = data.buttons;

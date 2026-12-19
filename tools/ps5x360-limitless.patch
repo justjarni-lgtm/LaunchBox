@@ -1,0 +1,420 @@
+diff --git a/platform/ps5/notify.cpp b/platform/ps5/notify.cpp
+index 9ad66a0..f6022c6 100644
+--- a/platform/ps5/notify.cpp
++++ b/platform/ps5/notify.cpp
+@@ -110,7 +110,7 @@ void Notify(Toast toast) {
+ std::string SaveAchievementIcon(uint32_t title_id, uint32_t achievement_id, std::span<const uint8_t> png) {
+   if (png.size() < 8 || std::memcmp(png.data(), "\x89PNG", 4)) return {};
+   // The installation folder by the path the whole console knows it by.
+-  const std::filesystem::path folder = "/data/homebrew/PPSA50011/cache/achievements";
++  const std::filesystem::path folder = "/data/homebrew/PPSA99062/xbox360/cache/achievements";
+   std::error_code error;
+   std::filesystem::create_directories(folder, error);
+   char name[40];
+diff --git a/platform/ps5/ui_sounds.cpp b/platform/ps5/ui_sounds.cpp
+index 24ac48a..ebc246b 100644
+--- a/platform/ps5/ui_sounds.cpp
++++ b/platform/ps5/ui_sounds.cpp
+@@ -58,7 +58,7 @@ void StartUiSounds() {
+   started = true;
+   bool any = false;
+   for (size_t n = 0; n < std::size(kFiles); ++n) {
+-    std::ifstream file(std::string("/app0/assets/sounds/") + kFiles[n] + ".raw", std::ios::binary);
++    std::ifstream file(std::string("/app0/assets/ps5x360/sounds/") + kFiles[n] + ".raw", std::ios::binary);
+     const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+     clips[n].resize(bytes.size() / 4 * 2);
+     std::copy_n(bytes.data(), clips[n].size() * 2, reinterpret_cast<char*>(clips[n].data()));
+diff --git a/src/autotest.cpp b/src/autotest.cpp
+index fd54de3..6e413f9 100644
+--- a/src/autotest.cpp
++++ b/src/autotest.cpp
+@@ -11,7 +11,7 @@
+ #include "third_party/stb/stb_image_write.h"
+ namespace xbox360ps5 {
+ namespace {
+-const char* const kRequest = "/app0/assets/autotest.txt";
++const char* const kRequest = "/app0/assets/ps5x360/autotest.txt";
+ const char* const kState = "/download0/xbox360ps5/autotest-state.txt";
+ void Collect(void* context, void* data, int size) {
+   auto* bytes = static_cast<std::vector<uint8_t>*>(context);
+diff --git a/src/canary_game_main.cpp b/src/canary_game_main.cpp
+index 2d093f0..bea0b3f 100644
+--- a/src/canary_game_main.cpp
++++ b/src/canary_game_main.cpp
+@@ -146,7 +146,7 @@ constexpr int kGuideRows = 6;  // Rows of the settings page on screen at once.
+ std::vector<GuideItem> GuideItems(int page, const xbox360ps5::Settings& settings) {
+   if (page == 0) {
+     std::vector<GuideItem> items = {{GuideAction::resume, Tr("Continuar jogo"), ""},
+-                                    {GuideAction::shelf, Tr("Voltar para o menu de jogos"), ""}};
++                                    {GuideAction::shelf, "Exit to Limitless", ""}};
+     if (settings.touchpad_menu) items.push_back({GuideAction::back_button, Tr("Apertar BACK no jogo"), ""});
+     items.push_back({GuideAction::quit, Tr("Fechar o emulador"), ""});
+     return items;
+@@ -824,6 +824,8 @@ int main(int argc, char** argv) {
+   }
+   std::string settings_title = once_title;
+   xbox360ps5::GameOverrides overrides = xbox360ps5::LoadGameOverrides(settings_title);
++  if (!once_game.empty())
++    xbox360ps5::ApplyLimitlessOverrides(settings_title, overrides);
+   // The options in force: the general ones with the running game's own over them.
+   xbox360ps5::Settings settings = xbox360ps5::ForGame(global, settings_title, overrides);
+   // What v0.5.6 switched on for every game is now asked for, per game. The
+@@ -874,7 +876,7 @@ int main(int argc, char** argv) {
+   bool log_ready = false;
+   // Prefer the visible installation folder. Some title mounts deny writes
+   // outside download0, so preserve logging even in those environments.
+-  for (const auto& candidate : {std::filesystem::path("/data/homebrew/PPSA50011/logs"),
++  for (const auto& candidate : {std::filesystem::path("/data/homebrew/PPSA99062/xbox360/logs"),
+                                 std::filesystem::path("/app0/logs"), storage / "LOGS"}) {
+     if (game_log->session.Begin(candidate, "Launcher", "", "library", XBOX360PS5_VERSION)) {
+       log_root = candidate;
+@@ -899,17 +901,17 @@ int main(int argc, char** argv) {
+   if (global.web_page && log_ready)
+     XELOGW("Web settings: {}", xbox360ps5::StartWebSettings(log_root) ? "page server started" : "the page server could not start");
+   if (log_ready && log_root == storage / "LOGS")
+-    XELOGW("Installation folder is not writable; desktop log downloader exports sessions to /data/homebrew/PPSA50011/logs");
++    XELOGW("Installation folder is not writable; desktop log downloader exports sessions to /data/homebrew/PPSA99062/xbox360/logs");
+   std::filesystem::path game;
+-  if (argc > 1 && argv[1]) game = argv[1];
++  if (!once_game.empty()) game = once_game;
++  else if (argc > 1 && argv[1]) game = argv[1];
+   else {
+     std::ifstream input(storage / "game.txt");
+     std::string line;
+     if (std::getline(input, line)) { if (!line.empty() && line.back() == '\r') line.pop_back(); game = line; }
+   }
+-  if (game.empty() && !once_game.empty()) game = once_game;
+   if (game.empty()) {
+-    std::ifstream input("/app0/assets/game.txt");
++    std::ifstream input("/app0/assets/ps5x360/game.txt");
+     std::string line;
+     if (std::getline(input, line)) { if (!line.empty() && line.back() == '\r') line.pop_back(); game = line; }
+   }
+@@ -996,7 +998,7 @@ int main(int argc, char** argv) {
+     }
+     Stage("BOOT emulator constructor");
+     Stage("BOOT preparing homebrew saves (original content retained)");
+-    auto saves = xbox360ps5::PrepareSaveStorage(storage / "content", "/data/homebrew/PPSA50011/saves");
++    auto saves = xbox360ps5::PrepareSaveStorage(storage / "content", "/data/homebrew/PPSA99062/xbox360/saves");
+     if (saves.root == storage / "content") {
+       XELOGW("Saves: {}; trying installation mount /app0/saves", saves.notice);
+       saves = xbox360ps5::PrepareSaveStorage(storage / "content", "/app0/saves");
+@@ -1266,7 +1268,7 @@ int main(int argc, char** argv) {
+         XELOGW("Title switch: restarting the title");
+         xe::FlushLog();
+         xbox360ps5::DrainNetLog();
+-        const int refused = sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
++        const int refused = sceSystemServiceLoadExec("/app0/ps5x360.bin", nullptr);
+         XELOGE("Title switch: restart refused {:08X}", unsigned(refused));
+       };
+       xam->LoadLoaderData();
+@@ -1394,8 +1396,9 @@ int main(int argc, char** argv) {
+           // The core is half way into the game: only a fresh start is safe.
+           // The reason is kept for the library to show.
+           XELOGE("Launch of {} failed with an exception: {}", game.string(), error.what());
+-          Stage("BOOT launch threw; restarting");
++          Stage("BOOT launch threw; returning to Limitless");
+           std::ofstream(storage / "notice.txt", std::ios::trunc) << chosen.name << ": " << error.what() << "\n";
++          sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
+           restart = true;
+           break;
+         }
+@@ -1471,6 +1474,15 @@ int main(int argc, char** argv) {
+         double next_shot = 5;
+         while (!context.HasQuitFromUIThread()) {
+           auto sample = pad.Read();
++          constexpr uint32_t exit_chord = 0x0f06; // L1, R1, L2, R2, L3, R3.
++          uint32_t exit_buttons = sample.buttons;
++          if (sample.l2 >= 200) exit_buttons |= 0x100;
++          if (sample.r2 >= 200) exit_buttons |= 0x200;
++          if (sample.connected && (exit_buttons & exit_chord) == exit_chord) {
++            XELOGW("Controller: return to Limitless");
++            quit = true;
++            break;
++          }
+           poll_extra_players();
+           if (autotest.active) {
+             const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - game_started).count();
+@@ -1490,10 +1502,14 @@ int main(int argc, char** argv) {
+               break;
+             }
+           }
+-          // The touchpad click (or OPTIONS with it, when the touchpad is the
+-          // Back button) opens and closes the guide.
++          // L1 + Options opens the guide. Keep the configured touchpad shortcut as well.
+           uint32_t buttons = sample.connected ? sample.buttons : 0;
+-          const bool trigger = settings.touchpad_menu ? bool(buttons & 0x100000) : (buttons & 0x100008) == 0x100008;
++          constexpr uint32_t menu_chord = 0x400 | 0x8; // L1 + Options.
++          constexpr uint32_t touchpad = 0x100000;
++          constexpr uint32_t touchpad_chord = touchpad | 0x8;
++          const bool trigger = (buttons & menu_chord) == menu_chord ||
++                               (settings.touchpad_menu ? bool(buttons & touchpad)
++                                                       : (buttons & touchpad_chord) == touchpad_chord);
+           if (trigger && !trigger_was) {
+             guide.open = !guide.open;
+             xbox360ps5::PlayUiSound(guide.open ? xbox360ps5::UiSound::select : xbox360ps5::UiSound::back);
+@@ -1534,7 +1550,7 @@ int main(int argc, char** argv) {
+               bool changed = true;
+               switch (items[size_t(guide.row)].action) {
+                 case GuideAction::resume: guide.open = false; changed = false; break;
+-                case GuideAction::shelf: XELOGW("Guide: back to the launcher"); restart = true; changed = false; break;
++                case GuideAction::shelf: XELOGW("Guide: return to Limitless"); quit = true; changed = false; break;
+                 case GuideAction::quit: quit = true; changed = false; break;
+                 case GuideAction::back_button:
+                   guide.open = false;
+@@ -1704,10 +1720,11 @@ int main(int argc, char** argv) {
+           }
+         }
+         if (quit) {
+-          // "Fechar o emulador": the system ends the title.
++          // Return to the Limitless frontend in the same title.
+           XELOGW("Menu: closing the title");
+           xe::FlushLog();
+           xbox360ps5::DrainNetLog();
++          sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
+           sceSystemServiceLoadExec("exit", nullptr);
+           for (;;) usleep(100000);
+         }
+@@ -1716,12 +1733,11 @@ int main(int argc, char** argv) {
+       if (!restart) context.ExecutePendingFunctionsFromUIThread();
+     }
+     if (restart) {
+-      // A fresh process is the reliable way back to the launcher: the system
+-      // ends this one and runs the title's executable again.
++      // Resume a staged game or an internal title switch in a fresh runtime.
+       XELOGI("ENGINE RESTART");
+       Stage("BOOT restarting the title");
+       xe::ShutdownLogging();
+-      const int refused = sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
++      const int refused = sceSystemServiceLoadExec("/app0/ps5x360.bin", nullptr);
+       char text[64];
+       std::snprintf(text, sizeof(text), "BOOT restart refused %08x", unsigned(refused));
+       Stage(text);
+@@ -1731,8 +1747,7 @@ int main(int argc, char** argv) {
+   xe::ShutdownLogging();
+   return result;
+ }
+-// main returned: ask the system to end the title. The C library's exit() is
+-// answered with a signal in a native title, which the system reports as a crash.
++// Return to Limitless even when initialization or a launch fails.
+ extern "C" void Xbox360PS5LoaderStage(const char* stage) {
+   xbox360ps5::Stage(stage);
+ }
+@@ -1741,6 +1756,7 @@ extern "C" void catchReturnFromMain(int status) {
+   char text[64];
+   std::snprintf(text, sizeof(text), "BOOT main returned %d", status);
+   xbox360ps5::Stage(text);
++  sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
+   sceSystemServiceLoadExec("exit", nullptr);
+   for (;;) usleep(100000);
+ }
+diff --git a/src/game_patches.cpp b/src/game_patches.cpp
+index de1ad17..73f8931 100644
+--- a/src/game_patches.cpp
++++ b/src/game_patches.cpp
+@@ -25,7 +25,7 @@ int last_applied = 0;
+ 
+ std::vector<fs::path> PatchFolders() {
+ #if XE_PLATFORM_PS5
+-  return {"/app0/assets/patches"};
++  return {"/app0/assets/ps5x360/patches"};
+ #else
+   std::vector<fs::path> folders{"assets/patches", "patches"};
+   if (const char* folder = std::getenv("XBOX360PS5_PATCHES")) folders.insert(folders.begin(), folder);
+diff --git a/src/launcher.cpp b/src/launcher.cpp
+index 2bafbfd..e9e4a00 100644
+--- a/src/launcher.cpp
++++ b/src/launcher.cpp
+@@ -70,8 +70,8 @@ namespace xbox360ps5 {
+ namespace {
+ namespace fs = std::filesystem;
+ const fs::path kStorage = "/download0/xbox360ps5";
+-const char* const kFont = "/app0/assets/fonts/NotoSans-Regular.ttf";
+-const char* const kHeadingFont = "/app0/assets/fonts/NotoSans-SemiBold.ttf";
++const char* const kFont = "/app0/assets/ps5x360/fonts/NotoSans-Regular.ttf";
++const char* const kHeadingFont = "/app0/assets/ps5x360/fonts/NotoSans-SemiBold.ttf";
+ 
+ // Colours: graphite surfaces, near-white type and one emerald accent.
+ constexpr uint32_t kInk = 0x0a0c11, kSheet = 0x12161d, kSurface = 0x1a1f28, kSurfaceHigh = 0x252c38,
+@@ -323,7 +323,7 @@ GameOverrides GamePreset(const std::string& title_id) {
+   };
+   GameOverrides preset;
+   for (const auto& [id, values] : built_in) if (Lower(title_id) == Lower(id)) preset = values;
+-  for (const auto& [key, value] : Checked(ReadValues("/app0/assets/presets.txt", title_id))) preset[key] = value;
++  for (const auto& [key, value] : Checked(ReadValues("/app0/assets/ps5x360/presets.txt", title_id))) preset[key] = value;
+   return preset;
+ }
+ Settings ForGame(const Settings& general, const std::string& title_id, const GameOverrides& own) {
+@@ -343,6 +343,21 @@ bool SaveGameOverrides(const std::string& title_id, const GameOverrides& overrid
+   output.flush();
+   return output.good();
+ }
++void ApplyLimitlessOverrides(const std::string& title_id, GameOverrides& overrides) {
++  if (title_id.size() != 8 || title_id.find_first_not_of("0123456789ABCDEF") != std::string::npos)
++    return;
++  const fs::path pending = fs::path("/data/orion/pending-ps5x360") / (title_id + ".txt");
++  std::error_code error;
++  if (!fs::is_regular_file(pending, error) || fs::file_size(pending, error) > 128 * 1024 || error)
++    return;
++  const auto changes = Checked(ReadValues(pending));
++  if (changes.empty())
++    return;
++  for (const auto& [key, value] : changes)
++    overrides[key] = value;
++  if (SaveGameOverrides(title_id, overrides))
++    fs::remove(pending, error);
++}
+ Settings WithOverrides(Settings settings, const GameOverrides& overrides) {
+   for (const auto& [key, value] : Checked(overrides)) settings.*(FindOption(key)->field) = value;
+   return settings;
+@@ -362,7 +377,7 @@ void Settings::Load() {
+ #endif
+   console_language = ConsoleGameLanguage(ps5_language);
+   if (!ReadGamePaths(kStorage / "game_paths.txt", game_paths)) {
+-    ReadGamePaths("/app0/assets/game_paths.txt", game_paths);
++    ReadGamePaths("/app0/assets/ps5x360/game_paths.txt", game_paths);
+     WriteGamePaths(kStorage / "game_paths.txt", game_paths);
+   }
+   int logging_policy = 0;
+@@ -451,7 +466,7 @@ const char* Settings::FilterName(int filter) {
+ Launcher::Fonts Launcher::LoadFonts(ImGuiIO& io) {
+   Fonts fonts;
+   std::error_code error;
+-  const char* body = fs::is_regular_file(kFont, error) ? kFont : "/app0/assets/fonts/Roboto-Medium.ttf";
++  const char* body = fs::is_regular_file(kFont, error) ? kFont : "/app0/assets/ps5x360/fonts/Roboto-Medium.ttf";
+   if (!fs::is_regular_file(body, error)) return fonts;
+   const char* heading = fs::is_regular_file(kHeadingFont, error) ? kHeadingFont : body;
+   // Latin Extended includes accents in interface text and European game titles.
+@@ -635,7 +650,7 @@ void Launcher::Scan() {
+     }
+     // Downloaded by the title, or sent from a computer (tools/console.py covers).
+     if (game.cover < 0 && !game.title_id.empty() && ReadFile(CoverFile(game.title_id), bytes)) game.cover = LoadCover(bytes);
+-    if (game.cover < 0 && !game.title_id.empty() && ReadFile("/app0/assets/covers/" + game.title_id + ".jpg", bytes))
++    if (game.cover < 0 && !game.title_id.empty() && ReadFile("/app0/assets/ps5x360/covers/" + game.title_id + ".jpg", bytes))
+       game.cover = LoadCover(bytes);
+     if (game.cover < 0 && ReadFile(cache.string() + ".png", bytes)) game.cover = LoadCover(bytes);
+     if (game.cover < 0) game.cover = LoadCover(embedded_cover);
+@@ -758,7 +773,7 @@ void Launcher::StartCoverDownload(bool automatic) {
+   std::error_code error;
+   for (const auto& game : games_) {
+     if (game.title_id.empty() || game.title_id == "00000000" || fs::exists(CoverFile(game.title_id), error) ||
+-        fs::exists("/app0/assets/covers/" + game.title_id + ".jpg", error)) continue;
++        fs::exists("/app0/assets/ps5x360/covers/" + game.title_id + ".jpg", error)) continue;
+     const fs::path beside = game.kind == "XEX" ? game.path.parent_path() / "cover" : fs::path(game.path).replace_extension();
+     if (fs::exists(beside.string() + ".jpg", error) || fs::exists(beside.string() + ".png", error)) continue;
+     if (std::find(ids.begin(), ids.end(), game.title_id) == ids.end()) ids.push_back(game.title_id);
+@@ -1573,7 +1588,7 @@ void Launcher::DrawShelf(Canvas& c) {
+   if (games_.empty()) {
+     c.Text(Tr("Sua prateleira está vazia"), 960, 380, 48, kText, 1.0f, 1);
+     c.Text(Tr("Copie cada jogo por FTP para uma pasta em"), 960, 470, 24, kMuted, 1.0f, 1);
+-    c.Text("/data/homebrew/PPSA50011/assets/roms/", 960, 510, 28, kAccent, 1.0f, 1);
++    c.Text("/data/homebrew/PPSA99062/assets/ps5x360/roms/", 960, 510, 28, kAccent, 1.0f, 1);
+     c.Text(Tr("Vale pasta extraída (com default.xex), imagem .iso ou pacote GOD/STFS."), 960, 570, 24, kMuted, 1.0f, 1);
+     c.Text(Tr("O jogo aparece aqui sozinho alguns segundos depois do fim da cópia."), 960, 610, 24, kMuted, 1.0f, 1);
+   } else if (!count) {
+@@ -1701,7 +1716,7 @@ void Launcher::DrawGameSheet(Canvas& c) {
+         : other_version_ ? Tr("Há patches para este jogo, mas feitos para outra versão do executável. Não são aplicados.")
+                          : Tr("Nenhum patch para este jogo na pasta de patches.");
+     c.Wrapped(reason, x + 56, 340, 24, kMuted, 740);
+-    c.Wrapped(Tr("Arquivos .patch.toml (formato do Xenia Canary) ficam em /data/homebrew/PPSA50011/assets/patches/."),
++    c.Wrapped(Tr("Arquivos .patch.toml (formato do Xenia Canary) ficam em /data/homebrew/PPSA99062/assets/ps5x360/patches/."),
+               x + 56, 440, 20, kFaint, 740);
+   } else {
+     const int shown = 6;
+diff --git a/src/title_switch.cpp b/src/title_switch.cpp
+index e607753..9a21ded 100644
+--- a/src/title_switch.cpp
++++ b/src/title_switch.cpp
+@@ -79,7 +79,7 @@ std::string TakeModuleOverride() { return std::exchange(module_override, std::st
+ 
+ void LoadGameConfigs(const std::string& title_id) {
+ #if XE_PLATFORM_PS5
+-  const fs::path folders[] = {"/app0/assets/game-configs", "/download0/xbox360ps5/game-configs"};
++  const fs::path folders[] = {"/app0/assets/ps5x360/game-configs", "/download0/xbox360ps5/game-configs"};
+ #else
+   const fs::path folders[] = {"dist/PPSA50011/assets/game-configs"};
+ #endif
+diff --git a/tools/build-canary-game.sh b/tools/build-canary-game.sh
+index ecd2d90..d267132 100644
+--- a/tools/build-canary-game.sh
++++ b/tools/build-canary-game.sh
+@@ -52,15 +52,15 @@ ninja -C "$build" -j"${JOBS:-8}" xbox360ps5-title-objects \
+ 
+ native="$reference/tooling/native"
+ zlib="$reference/.deps/native/zlib/root/usr"
+-clang++-18 -std=c++20 -O2 -I "$zlib/include" \
++"${XBOX360PS5_HOST_CXX:-clang++-18}" -std=c++20 -O2 -I "$zlib/include" \
+   "$native/native_app_builder.cpp" "$native/self_container.cpp" \
+   "$native/elf_object.cpp" "$native/sce_module_writer.cpp" \
+   "$zlib/lib/libz.a" -o "$work/host/ps5-native-tool"
+-PS5_PAYLOAD_SDK="$sdk" PS5_CLANG=clang-18 sh "$reference/tooling/prospero-clang18" \
++PS5_PAYLOAD_SDK="$sdk" PS5_CLANG="${PS5_CLANG:-clang-18}" sh "$reference/tooling/prospero-clang18" \
+   -std=c++20 -O2 -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections \
+   -c "$native/app_crt.cpp" -o "$work/obj/app_crt.o"
+ source "$reference/tools/radv-link.sh"
+-PS5_CLANG=clang-18 radv_link_recipe "$reference" "$sdk" \
++PS5_CLANG="${PS5_CLANG:-clang-18}" radv_link_recipe "$reference" "$sdk" \
+   "$reference/.deps/native/radv-release/lib/libvulkan_radeon.ps5.a"
+ mapfile -t objects < <(find "$build/CMakeFiles/xbox360ps5-title-objects.dir" -name '*.o' | sort)
+ mapfile -t archives < <(find "$build" -name '*.a' | sort)
+@@ -77,7 +77,7 @@ link_native() {
+ link_native
+ python3 tools/resolve-mesa-weaks.py "$work/llvm-pie.elf" "$work/mesa-weaks"
+ link_native @"$work/mesa-weaks.rsp" --version-script "$work/mesa-weaks.map"
+-if llvm-nm-18 "$work/llvm-pie.elf" | grep -E 'kernel_(mprotect|set_vmem_protection|copyin|copyout|get_proc)'; then
++if "${XBOX360PS5_LLVM_NM:-llvm-nm-18}" "$work/llvm-pie.elf" | grep -E 'kernel_(mprotect|set_vmem_protection|copyin|copyout|get_proc)'; then
+   echo 'Unexpected privilege helper dependency' >&2; exit 1
+ fi
+ tool="$work/host/ps5-native-tool"
+diff --git a/tools/resolve-mesa-weaks.py b/tools/resolve-mesa-weaks.py
+index a17428f..a55eab5 100644
+--- a/tools/resolve-mesa-weaks.py
++++ b/tools/resolve-mesa-weaks.py
+@@ -1,11 +1,17 @@
+ """Preserve ELF weak-undefined/null semantics for Mesa's optional dispatch entries."""
+ import argparse
++import os
+ from collections import Counter
+ import json
+ from pathlib import Path
+ import re
+ import subprocess
+ PREFIXES = {"annotate", "ctx", "radv", "rmv", "rra", "sqtt", "threaded", "utrace", "vk", "wsi"}
++# These SDK platform wrappers deliberately use weak libc imports. They
++# resolve against libSceLibcInternal, so preserve them for the native linker.
++LIBC_IMPORTS = {"fclose", "fflush", "malloc_usable_size"}
++
++
+ def collect(text):
+     result = set()
+     for line in text.splitlines():
+@@ -15,6 +21,8 @@ def collect(text):
+         if len(parts) != 2 or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", parts[1]):
+             raise ValueError("Unexpected weak symbol encoding")
+         name = parts[1]
++        if name in LIBC_IMPORTS:
++            continue
+         if name.split("_", 1)[0] not in PREFIXES:
+             raise ValueError("Unexpected weak reference outside Mesa: " + name)
+         result.add(name)
+@@ -24,7 +32,7 @@ def main():
+     parser.add_argument("elf", type=Path)
+     parser.add_argument("output", type=Path)
+     args = parser.parse_args()
+-    names = collect(subprocess.check_output(["llvm-nm-18", "-u", str(args.elf)], text=True))
++    names = collect(subprocess.check_output([os.environ.get("XBOX360PS5_LLVM_NM", "llvm-nm-18"), "-u", str(args.elf)], text=True))
+     # Strong symbols are never altered. The driver was linked whole already:
+     # these names have no implementation in the selected Mesa archive.
+     args.output.with_suffix('.rsp').write_text(''.join('--defsym=' + name + '=0\n' for name in names))
+diff --git a/include/xbox360ps5/launcher.hpp b/include/xbox360ps5/launcher.hpp
+index c162303..cdd5af5 100644
+--- a/include/xbox360ps5/launcher.hpp
++++ b/include/xbox360ps5/launcher.hpp
+@@ -111,6 +111,7 @@ inline constexpr const char* kOptionCategories[] = {"Vídeo", "Desempenho", "Áu
+ // What one game changes: option key to value, in game-settings/<TITLE ID>.txt.
+ using GameOverrides = std::map<std::string, int>;
+ GameOverrides LoadGameOverrides(const std::string& title_id);
++void ApplyLimitlessOverrides(const std::string& title_id, GameOverrides& overrides);
+ bool SaveGameOverrides(const std::string& title_id, const GameOverrides& overrides);
+ Settings WithOverrides(Settings settings, const GameOverrides& overrides);
+ // What is recommended for one game: values confirmed on a console, built in,

@@ -1,0 +1,218 @@
+diff --git a/Src/OSD/PS5/PS5Main.cpp b/Src/OSD/PS5/PS5Main.cpp
+index c55b50a..4759685 100644
+--- a/Src/OSD/PS5/PS5Main.cpp
++++ b/Src/OSD/PS5/PS5Main.cpp
+@@ -162,7 +162,7 @@ void PS5Crumb(const char *msg)
+   if (step == s_crumbStop)
+   {
+     CrumbWrite("[supermodel-ps5] stop point reached, exiting cleanly\n");
+-    sceSystemServiceLoadExec("exit", nullptr);
++    sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
+     for (;;)
+       sleep(1);
+   }
+@@ -205,8 +205,8 @@ __attribute__((constructor(65535))) static void PS5LateCrumb()
+ // ShadowMountPlus mounts it, then as it is stored, are tried too.
+ std::string PS5AppFile(const std::string &relative)
+ {
+-  static const char *const roots[] = { "/app0/", "/system_ex/app/" SUPERMODEL_PS5_TITLE_ID "/",
+-                                       "/data/homebrew/" SUPERMODEL_PS5_TITLE_ID "/" };
++  static const char *const roots[] = { "/app0/supermodel/", "/system_ex/app/PPSA99062/supermodel/",
++                                       "/data/homebrew/PPSA99062/supermodel/" };
+   for (const char *root : roots)
+   {
+     const std::string path = root + relative;
+@@ -512,12 +512,35 @@ int main(int, char **)
+ {
+   Thread::UseIEEEDenormals();   // the PS5 starts threads with flush-to-zero on
+   PS5Crumb("main entered");
++  const char *request = "/app0/supermodel/launch-once.txt";
++  char romPath[4096], profileId[32];
++  FILE *launch = fopen(request, "r");
++  const bool received = launch && fgets(romPath, sizeof(romPath), launch) &&
++                        fgets(profileId, sizeof(profileId), launch);
++  if (launch) fclose(launch);
++  char *newline = received ? strchr(romPath, '\n') : nullptr;
++  if (!received || unlink(request) != 0 || !newline || romPath[0] != '/' ||
++      strlen(profileId) != 17 || profileId[16] != '\n' ||
++      strncmp(profileId, "rom-", 4) || strspn(profileId + 4, "0123456789abcdef") != 12)
++  {
++    sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
++    return 1;
++  }
++  *newline = 0;
++  profileId[16] = 0;
++  if (!IsFile(romPath))
++  {
++    sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
++    return 1;
++  }
+   std::string root = "/data/supermodel";
+   if (!Writable(root))
+   {
+     root = "/download0/supermodel";
+     Writable(root);
+   }
++  const std::string profile = root + "/game-settings/" + profileId + ".ini";
++  setenv("LIMITLESS_MODEL3_PROFILE", profile.c_str(), 1);
+   setenv("SUPERMODEL_ROOT", root.c_str(), 1);
+   setenv("HOME", root.c_str(), 1);
+   const std::vector<std::string> folderNotes = LowercaseFolders(root);
+@@ -548,17 +571,6 @@ int main(int, char **)
+     printf("[ps5] folders: %s\n", n.c_str());
+   PS5Crumb("console log opened");
+ #ifdef SUPERMODEL_PS5_VULKAN
+-  // Before any thread starts: the unlock the standalone Station apps ask for
+-  // (a loaded HEN, then the Lapy helper beside eboot.bin). The sandbox
+-  // refuses fstatfs, so without it the shelf's About > Drives reads nothing
+-  // and the extended and USB drives aren't found. Sandboxed as before when
+-  // nothing answers.
+-  if (station_embedded_unlock)
+-  {
+-    char why[256] = {};
+-    const bool unlocked = station_embedded_unlock(why, sizeof(why));
+-    printf("[ps5] storage: %s%s%s\n", unlocked ? "unlocked" : "sandboxed", unlocked ? "" : ": ", unlocked ? "" : why);
+-  }
+   InstallCrashReport();
+   s_stepsToConsole = true;
+ #endif
+@@ -677,20 +689,7 @@ int main(int, char **)
+   for (const char *name : { "p1crosshair.bmp", "p2crosshair.bmp" })
+     CopyIfMissing(PS5AppFile(std::string("assets/Assets/") + name), assetsDir + "/" + name);
+ 
+-  std::vector<std::string> args = { "supermodel" };
+-  const std::string argsFile = root + "/args.txt";
+-  if (IsFile(argsFile))
+-  {
+-    for (auto &a : ReadArgs(argsFile))
+-      args.push_back(a);
+-  }
+-  // Relative ROM names in args.txt are looked up in ROMs/.
+-  for (size_t i = 1; i < args.size(); i++)
+-  {
+-    const std::string &a = args[i];
+-    if (!a.empty() && a[0] != '-' && a[0] != '/' && IsFile(root + "/roms/" + a))
+-      args[i] = root + "/roms/" + a;
+-  }
++  std::vector<std::string> args = { "supermodel", romPath };
+   // Always full screen on the TV.
+   // The driver's SDL video backend accepts exactly one 1920x1080 window, so the
+   // window is always 1080p; Supermodel keeps the game's aspect ratio inside it
+@@ -712,6 +711,6 @@ int main(int, char **)
+   PS5Crumb("Supermodel main returned");
+   printf("[ps5] Supermodel exited with %d\n", rc);
+   fflush(stdout);
+-  sceSystemServiceLoadExec("exit", nullptr);
++  sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
+   return rc;
+ }
+diff --git a/Src/OSD/SDL/Main.cpp b/Src/OSD/SDL/Main.cpp
+index 511d7cc..0a8dbab 100644
+--- a/Src/OSD/SDL/Main.cpp
++++ b/Src/OSD/SDL/Main.cpp
+@@ -2295,7 +2295,16 @@ int Supermodel(const Game &game, ROMSet *rom_set, IEmulator *Emu, CInputs *Input
+       for (int j = 0; j < SDL_NumJoysticks(); j++)
+       {
+         SDL_GameController *gc = SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(j));
+-        if (gc && SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_START))
++        if (!gc)
++          continue;
++        if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_LEFTSHOULDER) &&
++            SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) &&
++            SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_LEFTSTICK) &&
++            SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_RIGHTSTICK) &&
++            SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16384 &&
++            SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16384)
++          ps5QuitHeld = true;
++        if (SDL_GameControllerGetButton(gc, SDL_CONTROLLER_BUTTON_START))
+           down = true;
+       }
+       uint64_t now = SDL_GetPerformanceCounter();
+@@ -2312,7 +2321,7 @@ int Supermodel(const Game &game, ROMSet *rom_set, IEmulator *Emu, CInputs *Input
+     }
+     if (ps5QuitHeld)
+     {
+-      printf("[ps5] Options held for 2 seconds: quitting\n");
++      printf("[ps5] Controller exit shortcut: quitting\n");
+       fflush(stdout);
+       quit = true;
+     }
+@@ -3983,6 +3992,18 @@ int main(int argc, char **argv)
+     else
+       config4 = config3;
+     Util::Config::MergeINISections(&s_runtime_config, config4, cmd_line.config);  // apply command line overrides once more
++#ifdef SUPERMODEL_PS5_VULKAN
++    if (const char *profile = getenv("LIMITLESS_MODEL3_PROFILE"))
++    {
++      Util::Config::Node overrides("Global");
++      if (!Util::Config::FromINIFile(&overrides, profile))
++      {
++        Util::Config::Node merged("Global");
++        Util::Config::MergeINISections(&merged, s_runtime_config, overrides);
++        s_runtime_config = merged;
++      }
++    }
++#endif
+   }
+   LogConfig(s_runtime_config);
+ 
+@@ -4360,7 +4381,7 @@ int main(int argc, char **argv)
+   Emu = nullptr;
+   netServer.reset();
+   consoleInput.reset();
+-  if (exitCode || !s_ps5ChangeGame)
++  if (exitCode || !s_ps5ChangeGame || getenv("LIMITLESS_MODEL3_PROFILE"))
+     break;
+   game = Game();
+   rom_set = ROMSet();
+diff --git a/ps5/vulkan/build-vk.sh b/ps5/vulkan/build-vk.sh
+index ba58519..02b6a2c 100755
+--- a/ps5/vulkan/build-vk.sh
++++ b/ps5/vulkan/build-vk.sh
+@@ -234,15 +234,6 @@ PY
+     [[ -f $repo/ps5/sce_sys/$pic ]] && cp "$repo/ps5/sce_sys/$pic" "$app/sce_sys/$pic"
+   done
+   cp "$station/runtime/libc.prx" "$app/sce_module/libc.prx"
+-  # The Lapy helper for this title (StubStation's tools/build-lapy-helper.py), which the shelf's unlock asks for
+-  # when no HEN answers: without the unlock the sandbox hides the drives' space (About > Drives) and the USB drives.
+-  if [[ $target == emulator ]]; then
+-    helper="$out/lapy-helper/$title"
+-    python3 "$station/tools/build-lapy-helper.py" "$title" "$helper"
+-    cp "$helper/lapy.elf" "$helper/lapy-manifest.json" "$app/"
+-    mkdir -p "$app/licenses"
+-    cp "$helper/Lapy-MIT.txt" "$app/licenses/Lapy-MIT.txt"
+-  fi
+   # Every import's GOT slot, for the title to report those the console leaves
+   # empty. The first line places a marker variable, from which the title finds
+   # where it was loaded.
+diff --git a/Src/OSD/PS5/PS5Menu.cpp b/Src/OSD/PS5/PS5Menu.cpp
+index f273bcb..b42901e 100644
+--- a/Src/OSD/PS5/PS5Menu.cpp
++++ b/Src/OSD/PS5/PS5Menu.cpp
+@@ -2161,11 +2161,23 @@ bool PS5Menu::MainMenu(const Sources &src, const std::map<std::string, Game> &ga
+ 
+ bool PS5Menu::TogglePressed()
+ {
+-  // L3 and R3 held together for half a second (the Station apps' menu), or F10
++  // Detect L1 + Options on a single pad. Keep the Station and keyboard shortcuts.
+   static Uint32 s_since = 0;
+-  static bool s_fired = false, s_keyWas = false;
++  static bool s_fired = false, s_keyWas = false, s_menuWas = false;
++  bool menu = false;
++  for (int j = 0, pads = std::min(SDL_NumJoysticks(), 4); j < pads; ++j)
++  {
++    SDL_GameController *pad = SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(j));
++    if (pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER) &&
++               SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START))
++    {
++      menu = true;
++      break;
++    }
++  }
+   const Uint32 now = SDL_GetTicks();
+-  bool pressed = false;
++  bool pressed = menu && !s_menuWas;
++  s_menuWas = menu;
+   if (AnyControllerButton(SDL_CONTROLLER_BUTTON_LEFTSTICK) && AnyControllerButton(SDL_CONTROLLER_BUTTON_RIGHTSTICK))
+   {
+     if (!s_since)

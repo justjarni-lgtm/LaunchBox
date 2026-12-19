@@ -744,6 +744,14 @@ LibraryPrefs load_prefs(const std::string &state_dir)
         prefs.place(member.first, member.second.string_or(""));
     for (const json::Value &value : root["copies"].elements())
         prefs.copy_to(value["title"].string_or(""), value["tab"].string_or(""));
+    for (const json::Value &value : root["platform_order"].elements())
+    {
+        const auto key = value.string_or("");
+        if (!key.empty() && key.size() <= 32 && prefs.platform_order.size() < 64 &&
+            std::find(prefs.platform_order.begin(), prefs.platform_order.end(), key) ==
+                prefs.platform_order.end())
+            prefs.platform_order.push_back(key);
+    }
     for (const json::Value &value : root["tab_order"].elements())
     {
         const std::string key = value.string_or("");
@@ -853,6 +861,12 @@ LibraryPrefs load_prefs(const std::string &state_dir)
     prefs.background_strength = std::clamp(
         static_cast<float>(root["background_strength"].number_or(prefs.background_strength)), 0.2f,
         1.0f);
+    prefs.weather_speed = static_cast<int>(std::clamp(root["weather_speed"].number_or(1), 0.0, 2.0));
+    prefs.weather_intensity = static_cast<float>(std::clamp(root["weather_intensity"].number_or(1), 0.0, 1.0));
+    prefs.weather_coverage = static_cast<float>(std::clamp(root["weather_coverage"].number_or(1), 0.0, 1.0));
+    prefs.hide_wallpaper = root["hide_wallpaper"].bool_or(false);
+    prefs.video_blur = static_cast<float>(std::clamp(root["video_blur"].number_or(0), 0.0, 1.0));
+    prefs.wallpaper_blur = static_cast<float>(std::clamp(root["wallpaper_blur"].number_or(0), 0.0, 1.0));
     if (const std::string effect = root["picture_effect"].string_or("");
         std::find(std::begin(kPictureEffects), std::end(kPictureEffects), effect) !=
         std::end(kPictureEffects))
@@ -873,7 +887,7 @@ LibraryPrefs load_prefs(const std::string &state_dir)
         }
 #endif
         if (valid_path && folder.system.size() <= 80 && folder.emulator.size() <= 16 &&
-            prefs.rom_folders.size() < 16)
+            prefs.rom_folders.size() < kMaxRomFolders)
             prefs.rom_folders.push_back(std::move(folder));
     }
     const std::string art_dir = root["art_dir"].string_or("");
@@ -927,6 +941,12 @@ bool save_prefs(const std::string &state_dir, const LibraryPrefs &prefs)
     text += "  \"background_strength\": " +
             std::to_string(static_cast<int>(prefs.background_strength * 100.0f + 0.5f) / 100.0) +
             ",\n";
+    text += "  \"weather_speed\": " + std::to_string(prefs.weather_speed) + ",\n";
+    text += "  \"weather_intensity\": " + std::to_string(prefs.weather_intensity) + ",\n";
+    text += "  \"weather_coverage\": " + std::to_string(prefs.weather_coverage) + ",\n";
+    text += "  \"hide_wallpaper\": " + std::string(prefs.hide_wallpaper ? "true" : "false") + ",\n";
+    text += "  \"video_blur\": " + std::to_string(prefs.video_blur) + ",\n";
+    text += "  \"wallpaper_blur\": " + std::to_string(prefs.wallpaper_blur) + ",\n";
     text += "  \"picture_effect\": " + json::quote(prefs.picture_effect) + ",\n";
     text += "  \"art_dir\": " + json::quote(prefs.art_dir) + ",\n";
     text += "  \"rom_folders\": [";
@@ -962,6 +982,10 @@ bool save_prefs(const std::string &state_dir, const LibraryPrefs &prefs)
                 ", \"tab\": " + json::quote(prefs.copies[i].tab) + "}";
     }
     text += prefs.copies.empty() ? "],\n" : "\n  ],\n";
+    text += "  \"platform_order\": [";
+    for (std::size_t i = 0; i < prefs.platform_order.size(); ++i)
+        text += (i == 0 ? "" : ", ") + json::quote(prefs.platform_order[i]);
+    text += "],\n";
     text += "  \"tab_order\": [";
     for (std::size_t i = 0; i < prefs.tab_order.size(); ++i)
         text += (i == 0 ? "" : ", ") + json::quote(prefs.tab_order[i]);

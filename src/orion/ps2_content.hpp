@@ -28,6 +28,21 @@ inline bool valid_serial(std::string_view serial)
            serial.substr(5).find_first_not_of("0123456789") == std::string_view::npos;
 }
 
+inline std::string canonical_serial(std::string_view value)
+{
+    std::string serial;
+    for (char c : value)
+    {
+        if (c == '-' || c == '_' || c == '.' || c == ' ')
+            continue;
+        serial += c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+    }
+    if (serial.size() != 9)
+        return {};
+    serial.insert(4, "-");
+    return valid_serial(serial) ? serial : std::string{};
+}
+
 using Result = std::pair<bool, std::string>;
 
 inline bool exists(const std::string &path)
@@ -54,6 +69,7 @@ inline std::string named_pnach(std::string_view body, std::string_view provider)
         const auto end = body.find('\n');
         auto line = body.substr(0, end);
         body.remove_prefix(end == std::string_view::npos ? body.size() : end + 1);
+        line = line.substr(0, line.find("//"));
         const auto first = line.find_first_not_of(" \t\r");
         if (first == std::string_view::npos)
         {
@@ -235,6 +251,21 @@ inline std::vector<std::string> installed(const std::string &root, const std::st
     return files;
 }
 
+inline std::string patch_revision(std::string_view serial, std::string_view file)
+{
+    std::string name(file);
+    for (char &c : name)
+        if (c >= 'a' && c <= 'z')
+            c -= 'a' - 'A';
+    std::string_view candidate(name);
+    if (candidate.starts_with(std::string(serial) + "_"))
+        candidate.remove_prefix(serial.size() + 1);
+    if (candidate.size() <= 8 || (candidate[8] != '.' && candidate[8] != '_') ||
+        candidate.substr(0, 8).find_first_not_of("0123456789ABCDEF") != std::string_view::npos)
+        return {};
+    return std::string(candidate.substr(0, 8));
+}
+
 inline std::vector<std::string> groups(const std::string &root, const std::string &serial,
                                        const std::string &crc, GameSettingsCategory category,
                                        const std::string &file)
@@ -245,34 +276,23 @@ inline std::vector<std::string> groups(const std::string &root, const std::strin
     const auto available = installed(root, serial, crc, category);
     if (std::find(available.begin(), available.end(), file) == available.end())
         return {};
-    // The common PCSX2 filename embeds the exact executable CRC.
-    std::string folded = file;
-    for (auto &c : folded)
-        if (c >= 'a' && c <= 'z')
-            c -= 'a' - 'A';
-    const auto suffix = std::string_view(folded).substr(std::min(folded.size(), serial.size() + 1));
-    if (folded.starts_with(serial + "_") && suffix.size() > 8 &&
-        (suffix[8] == '.' || suffix[8] == '_') &&
-        suffix.substr(0, 8).find_first_not_of("0123456789ABCDEFabcdef") == std::string_view::npos)
-    {
-        std::string revision(suffix.substr(0, 8));
-        for (auto &c : revision)
-            if (c >= 'a' && c <= 'f')
-                c -= 'a' - 'A';
-        if (revision != crc)
-            return {};
-    }
+    const auto revision = patch_revision(serial, file);
+    if (!revision.empty() && revision != crc)
+        return {};
     const auto dir = root + (category == GameSettingsCategory::cheats ? "/cheats/" : "/patches/");
     std::string text;
     if (!save::read_file(dir + file, &text, 1u << 20) &&
         !save::read_file(dir + serial + "/" + file, &text, 1u << 20))
         return {};
+    if (text.starts_with("\xef\xbb\xbf"))
+        text.erase(0, 3);
     std::vector<std::string> result;
     for (std::string_view rest(text); !rest.empty() && result.size() < 64;)
     {
         const auto end = rest.find('\n');
         auto line = rest.substr(0, end);
         rest.remove_prefix(end == std::string_view::npos ? rest.size() : end + 1);
+        line = line.substr(0, line.find("//"));
         const auto first = line.find_first_not_of(" \t\r");
         if (first == std::string_view::npos)
             continue;
@@ -280,8 +300,7 @@ inline std::vector<std::string> groups(const std::string &root, const std::strin
         if (!line.starts_with('[') || !line.ends_with(']') || line.size() < 3 || line.size() > 102)
             continue;
         std::string name(line.substr(1, line.size() - 2));
-        if (name.find('#') == std::string::npos &&
-            std::find(result.begin(), result.end(), name) == result.end())
+        if (std::find(result.begin(), result.end(), name) == result.end())
             result.push_back(std::move(name));
     }
     return result;

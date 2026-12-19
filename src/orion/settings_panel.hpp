@@ -41,6 +41,7 @@ struct TabEntry
 {
     std::string key;  // "all", "games", "sys:Nintendo - Nintendo DS", "tab:t1"
     std::string name; // as the tab bar shows it
+    std::string system = {};
 };
 
 // A glass sheet over the whole screen: a rail of sections on the left, the
@@ -90,7 +91,8 @@ class SettingsPanel
         prefs,             // the LibraryPrefs were edited
         new_tab,           // "New tab" was chosen: the screen asks for a name
         save_theme,        // "Save as new theme" was chosen: the screen asks for a name
-        choose_background, // "Background picture": the screen opens its picture browser
+        choose_background,
+        choose_background_video, // "Background picture": the screen opens its picture browser
         clear_background,  // "Use the sky": the player's picture goes
         restore_look,      // "Restore the ORION look": the Look is ORION's again; the screen
                            // drops the player's picture and its weather too
@@ -103,8 +105,11 @@ class SettingsPanel
         add_rom_folder,    // "Type a path" in the folder browser: the screen asks for one, for
                            // emulator_page()
         add_folder, // "Use this folder" in the folder browser: browse_result(), for emulator_page()
+        move_rom_folder, // Open the drive browser with the chosen ROM folder ready to move.
         copy_backdrops, // "Copy them again": the screen asks the helper anew
         folders,        // a game folder changed or went: save and scan again
+        check_emulator_update,
+        swanstation_settings,
         scan_emulators, // "Scan for emulators" was chosen
         run_setup,      // "Run setup again": the screen closes Settings and opens the setup
         sound,          // a volume changed in the app's Settings (set_app_settings)
@@ -122,6 +127,12 @@ class SettingsPanel
         remove_share,   // "Remove" on a drive's page: share_id() says which
         install_game,   // "Install a PS5 game" on a drive's page: share_id() says which
         file_manager,
+        install_internal_pkg,
+        install_usb_pkg,
+        chiral_ftp,
+        art_swap,
+        garlic_saves,
+        torrent_dl,
         find_shares,           // "Find drives on this network"
         stop_install,          // "Stop installing" (Network drives)
         console_share,         // "Share this console's drives" flipped: console_share().on says how
@@ -330,6 +341,12 @@ class SettingsPanel
     {
         return browse_path_;
     }
+    const RomFolder *selected_rom_folder(const LibraryPrefs &prefs) const
+    {
+        return folder_page_ >= 0 && folder_page_ < static_cast<int>(prefs.rom_folders.size())
+                   ? &prefs.rom_folders[static_cast<std::size_t>(folder_page_)]
+                   : nullptr;
+    }
     // After a scan: the rail (Box art comes and goes with the systems) and
     // the rows, staying in the section that is showing.
     void rebuild_nav(const Look &look, const LibraryPrefs &prefs);
@@ -441,6 +458,7 @@ class SettingsPanel
     std::vector<Section> sections_; // the rail's entries
     Section section_ = Section::library;
     bool in_rows_ = false;
+    int pending_emulator_shoulder_ = 0;
     std::string page_;        // the tab whose page is open; empty: the list
     std::string current_tab_; // the library's tab behind Settings
     const ThemeLibrary *themes_ = nullptr;

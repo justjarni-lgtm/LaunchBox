@@ -575,7 +575,8 @@ int main(int argc, char **argv)
     const bool payload_page = std::getenv("HUI_ORION_PAYLOADS") != nullptr;
     const bool focus_motion = std::getenv("HUI_ORION_FOCUS") != nullptr;
     const bool file_manager = std::getenv("HUI_ORION_FILES") != nullptr;
-    if (focus_motion || cheat_pages || payload_page || file_manager ||
+    const bool platform_artwork = std::getenv("HUI_ORION_ARTWORK") != nullptr;
+    if (focus_motion || cheat_pages || payload_page || file_manager || platform_artwork ||
         std::getenv("HUI_ORION_PLATFORM_SWEEP") != nullptr)
     {
         shell.show(0, false);
@@ -605,6 +606,17 @@ int main(int argc, char **argv)
         constexpr auto back = hui::action_bit(hui::Action::back);
         using hui::Direction;
         step(Direction::none, 0, 85);
+        if (platform_artwork)
+        {
+            render("home-platform-artwork");
+            step(Direction::down);
+            step(Direction::down);
+            for (int column = 0; column < (titles.emulator.app("ecam") ? 4 : 3); ++column)
+                step(Direction::right);
+            step(Direction::none, cross);
+            render("retro-platform-artwork");
+            return ok ? 0 : 1;
+        }
         if (file_manager)
         {
             hui::save::ensure_directory(data_root + "/Games");

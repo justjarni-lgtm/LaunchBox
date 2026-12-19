@@ -26,19 +26,13 @@ using hui::audio::Cue;
 class LibraryDesign : public hui::testing::ConceptFixture
 {
   protected:
-    void enter_management(hui::app::Concept &design)
-    {
-        send(design, press(hui::Action::menu), 0.0f);
-        EXPECT_TRUE(played(Cue::select));
-    }
-
     std::unique_ptr<hui::app::Concept> make_management_library()
     {
         return hui::concepts::make_library_grid_fixture(context_);
     }
 
     // The invented library of tests/fixtures/library: seven titles, one row.
-    std::unique_ptr<hui::app::Concept> with_fixture(bool management = true)
+    std::unique_ptr<hui::app::Concept> with_fixture(bool management = true, float elapsed = 1.1f)
     {
         const std::string base = std::string(HUI_SOURCE_DIR) + "/tests/fixtures/library";
         hui::library::ScanOptions options;
@@ -49,7 +43,7 @@ class LibraryDesign : public hui::testing::ConceptFixture
         if (management)
             return make_management_library();
         auto design = hui::concepts::make_library(context_);
-        send(*design, idle(), 1.1f);
+        send(*design, idle(), elapsed);
         return design;
     }
 };
@@ -68,16 +62,41 @@ TEST_F(LibraryDesign, HubSearchOpensDetailsBeforePlay)
     EXPECT_TRUE(played(Cue::modal_close));
 }
 
-TEST_F(LibraryDesign, ManageGamesOpensTheNewHubScreen)
+TEST_F(LibraryDesign, HomeOptionsOpenSettingsAndRescanTheLibrary)
 {
     auto design = with_fixture(false);
-    enter_management(*design);
+    send(*design, press(hui::Action::menu));
+    EXPECT_TRUE(played(Cue::modal_open));
     expect_drawable(*design);
-    send(*design, nav(Direction::down));
+    send(*design, nav(Direction::right));
     send(*design, press(hui::Action::confirm));
     EXPECT_TRUE(context_.rescan_requested);
-    send(*design, press(hui::Action::back));
-    EXPECT_TRUE(played(Cue::select));
+}
+
+TEST_F(LibraryDesign, HoldingCrossMovesAPlatformBetweenHomeAndRetro)
+{
+    const auto root = std::filesystem::path(::testing::TempDir()) / "limitless-platform-reorder";
+    std::filesystem::remove_all(root);
+    ASSERT_TRUE(hui::save::ensure_directory(root.string()));
+    library_.state_dir = root.string();
+    auto design = with_fixture(false);
+    auto cross = press(hui::Action::confirm);
+    cross.held = hui::action_bit(hui::Action::confirm);
+    send(*design, cross, 0.0f);
+    auto held = idle();
+    held.held = cross.held;
+    for (int frame = 0; frame < 125; ++frame)
+        send(*design, held, 0.0f);
+    send(*design, idle(), 0.0f);
+    send(*design, press(hui::Action::page_next), 0.0f);
+    send(*design, press(hui::Action::confirm), 0.0f);
+    const auto prefs = hui::orion::load_prefs(root.string());
+    const auto retro = std::find(prefs.platform_order.begin(), prefs.platform_order.end(), "retroarch");
+    const auto ps5 = std::find(prefs.platform_order.begin(), prefs.platform_order.end(), "ps5");
+    ASSERT_NE(retro, prefs.platform_order.end());
+    ASSERT_NE(ps5, prefs.platform_order.end());
+    EXPECT_GT(ps5 - prefs.platform_order.begin(), retro - prefs.platform_order.begin());
+    std::filesystem::remove_all(root);
 }
 
 TEST_F(LibraryDesign, RestoresTheFilteredPs5LibraryAfterRestart)
@@ -87,17 +106,43 @@ TEST_F(LibraryDesign, RestoresTheFilteredPs5LibraryAfterRestart)
     library_.state_dir = dir;
     const std::string marker = dir + "/return-selection.txt";
     ASSERT_TRUE(hui::save::write_atomic(marker, "PPSA90101\n0 0 1\nStarfall").empty());
-    auto design = with_fixture(false);
+    const std::string return_clip = dir + "/boot.mp4";
+    ASSERT_TRUE(hui::save::write_atomic(return_clip, "fixture").empty());
+    auto design = with_fixture(false, 0.5f);
     EXPECT_FALSE(std::filesystem::exists(marker));
+    EXPECT_EQ(context_.background_video_path, return_clip);
+    EXPECT_FLOAT_EQ(context_.background_video_speed, 2.0f);
+    context_.background_video_finished = true;
+    send(*design, idle());
+    std::remove(return_clip.c_str());
     send(*design, press(hui::Action::confirm));
     EXPECT_TRUE(played(Cue::modal_open));
     expect_drawable(*design);
 }
 
+TEST_F(LibraryDesign, ReturnWithoutAClipIsInteractiveOnTheFirstFrame)
+{
+    namespace fs = std::filesystem;
+    const auto dir = fs::path(::testing::TempDir()) / "limitless-return-without-video";
+    fs::remove_all(dir);
+    ASSERT_TRUE(hui::save::ensure_directory(dir.string()));
+    library_.state_dir = dir.string();
+    auto initial = with_fixture(false);
+    initial.reset();
+    ASSERT_EQ(hui::save::write_atomic((dir / "return-selection.txt").string(),
+                                      "PPSA90101\n0 0 1\nStarfall"), "");
+    auto returned = hui::concepts::make_library(context_);
+    ASSERT_FALSE(context_.background_video_once);
+    send(*returned, press(hui::Action::confirm), 0.0f);
+    EXPECT_TRUE(played(Cue::modal_open));
+    fs::remove_all(dir);
+}
+
 TEST_F(LibraryDesign, PlatformTabExpandsAndCollapsesThePs5Library)
 {
     auto design = with_fixture(false);
-    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::confirm), 0.0f);
+    send(*design, idle());
     EXPECT_TRUE(played(Cue::select));
     send(*design, nav(Direction::left)); // No off-screen tab focus.
     for (int i = 0; i < 5; ++i)
@@ -110,7 +155,8 @@ TEST_F(LibraryDesign, PlatformTabExpandsAndCollapsesThePs5Library)
     send(*design, press(hui::Action::back));
     send(*design, press(hui::Action::west));
     EXPECT_FALSE(played(Cue::modal_open));
-    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::confirm), 0.0f);
+    send(*design, idle());
     send(*design, press(hui::Action::west));
     EXPECT_TRUE(played(Cue::modal_open));
 }
@@ -134,14 +180,16 @@ TEST_F(LibraryDesign, RetroArchOpensGameBoyLibraryAndReturnsThroughTheSubmenu)
     send(*design, press(hui::Action::confirm));
     EXPECT_TRUE(played(Cue::select));
     expect_drawable(*design);
-    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::confirm), 0.0f);
+    send(*design, idle());
     send(*design, press(hui::Action::west));
     EXPECT_TRUE(played(Cue::modal_open));
     send(*design, press(hui::Action::back));
     send(*design, press(hui::Action::back));
     EXPECT_TRUE(played(Cue::select));
     expect_drawable(*design);
-    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::confirm), 0.0f);
+    send(*design, idle());
     send(*design, press(hui::Action::west));
     EXPECT_TRUE(played(Cue::modal_open));
 }
@@ -199,9 +247,11 @@ TEST_F(LibraryDesign, L2DeletesOnlyTheVerifiedExtractedGameFolder)
     ASSERT_TRUE(hui::save::write_atomic((game / "game-data.bin").string(), "content").empty());
     ASSERT_TRUE(hui::save::write_atomic(other.string(), "XEX2").empty());
     library_.state_dir = (root / "orion").string();
-    hui::orion::LibraryPrefs prefs;
-    prefs.rom_folders.push_back({(root / "games").string(), "Microsoft - Xbox 360", "trinity360"});
-    ASSERT_TRUE(hui::orion::save_prefs(library_.state_dir, prefs));
+    hui::library::EmulatorApp runtime;
+    runtime.key = "ps5x360";
+    runtime.systems = {"Microsoft - Xbox 360"};
+    runtime.folders = {(root / "games").string()};
+    library_.emulator.apps.push_back(std::move(runtime));
     library_.scanned = true;
     hui::library::Title rom;
     rom.id = "rom-000000000abc";
@@ -383,6 +433,13 @@ TEST_F(LibraryDesign, Ps2SquareOpensTheSharedPerGamePanel)
     for (int i = 0; i < 3; ++i)
         send(*design, nav(Direction::right));
     send(*design, press(hui::Action::confirm));
+    // Triangle must open search even with an emulator game highlighted.
+    send(*design, press(hui::Action::north));
+    ASSERT_TRUE(played(Cue::modal_open));
+    send(*design, press(hui::Action::confirm)); // Enter the keyboard's first character.
+    send(*design, press(hui::Action::back));    // Close the keyboard and keep the filter.
+    ASSERT_TRUE(played(Cue::modal_close));
+    send(*design, press(hui::Action::back));    // Clear the filter inside the PS2 library.
     send(*design, press(hui::Action::west));
     ASSERT_TRUE(played(Cue::modal_open));
     expect_drawable(*design);
@@ -390,6 +447,82 @@ TEST_F(LibraryDesign, Ps2SquareOpensTheSharedPerGamePanel)
     EXPECT_TRUE(played(Cue::toggle));
     send(*design, press(hui::Action::back));
     EXPECT_TRUE(played(Cue::modal_close));
+}
+
+TEST_F(LibraryDesign, Ps2ContentExpandsAndSavesGroupsInline)
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::path(::testing::TempDir()) / "limitless-inline-ps2";
+    fs::remove_all(root);
+    fs::create_directories(root / "settings");
+    fs::create_directories(root / "cheats");
+    fs::create_directories(root / "patches");
+    const auto profile = root / "settings/Harbor.ini";
+    ASSERT_EQ(hui::save::write_atomic(profile.string(), "Patches/Enable=Keep\n"), "");
+    ASSERT_EQ(hui::save::write_atomic((root / "cheats/SLUS-12345.pnach").string(),
+                                     "[Health]\npatch=1,EE,00000000,word,00000000\n"), "");
+    ASSERT_EQ(hui::save::write_atomic((root / "patches/SLUS-12345.pnach").string(),
+                                     "[Widescreen]\npatch=1,EE,00000000,word,00000000\n"), "");
+
+    library_.scanned = true;
+    auto &app = library_.emulator.apps.emplace_back();
+    app.key = "ps5sx2";
+    app.name = "PS5SX2";
+    app.title_id = "PPSA99203";
+    app.root = root.string();
+    app.systems = {"Sony - PlayStation 2"};
+    auto &game = library_.titles.emplace_back();
+    game.id = "rom-0123456789ab";
+    game.name = "Harbor";
+    game.rom = (root / "Harbor.chd").string();
+    game.path = game.rom;
+    game.serial = "SLUS-12345";
+    game.system = app.systems.front();
+    game.launcher = app.title_id;
+    game.source = hui::library::Source::image;
+    auto design = hui::concepts::make_library(context_);
+    send(*design, idle(), 1.1f);
+    for (int i = 0; i < 3; ++i)
+        send(*design, nav(Direction::right));
+    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::west));
+    ASSERT_TRUE(played(Cue::modal_open));
+    send(*design, nav(Direction::left));
+    for (int i = 0; i < 10; ++i)
+        send(*design, nav(Direction::down));
+    send(*design, nav(Direction::right));
+    send(*design, nav(Direction::down)); // Skip the general cheat toggle.
+    send(*design, nav(Direction::down)); // Skip Download.
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::focus)); // Expanded in place, without opening a menu.
+    send(*design, nav(Direction::down));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::toggle));
+    std::string contents;
+    ASSERT_TRUE(hui::save::read_file(profile.string(), &contents));
+    EXPECT_EQ(contents, "Patches/Enable=Keep\n");
+    send(*design, nav(Direction::down));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::saved));
+    ASSERT_TRUE(hui::save::read_file(profile.string(), &contents));
+    EXPECT_NE(contents.find("Cheats/Enable=Health"), std::string::npos);
+    EXPECT_NE(contents.find("Patches/Enable=Keep"), std::string::npos);
+    send(*design, nav(Direction::left));
+    send(*design, nav(Direction::down)); // Game Patches.
+    send(*design, nav(Direction::right));
+    send(*design, nav(Direction::down)); // Skip Download.
+    send(*design, press(hui::Action::confirm));
+    ASSERT_TRUE(played(Cue::focus));
+    send(*design, nav(Direction::down));
+    send(*design, press(hui::Action::confirm));
+    ASSERT_TRUE(played(Cue::toggle));
+    send(*design, nav(Direction::down));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::saved));
+    ASSERT_TRUE(hui::save::read_file(profile.string(), &contents));
+    EXPECT_NE(contents.find("Patches/Enable=Widescreen"), std::string::npos);
+    EXPECT_NE(contents.find("Cheats/Enable=Health"), std::string::npos);
+    fs::remove_all(root);
 }
 
 TEST_F(LibraryDesign, HubLaunchCanBeCancelledBeforeTheHelperRuns)

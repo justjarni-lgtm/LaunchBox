@@ -1,0 +1,453 @@
+diff --git a/headless/main.cpp b/headless/main.cpp
+index f3938b0..682866c 100644
+--- a/headless/main.cpp
++++ b/headless/main.cpp
+@@ -158,7 +158,7 @@ public:
+     }
+ };
+ 
+-#ifdef PS5_NATIVE
++#if defined(PS5_NATIVE) && !defined(LIMITLESS_BUNDLED)
+ // First start with filesystem access: copy what the sandbox kept (settings, covers, Eden's saves
+ // and caches) into /data/eglantineps5. Only folders that do not exist yet are filled, and the
+ // sandbox copy stays, so an older EglantinePS5 still finds its data.
+@@ -189,7 +189,7 @@ static void MigrateSandboxData() {
+ }
+ #endif
+ 
+-#ifdef PS5_NATIVE
++#if defined(PS5_NATIVE) && !defined(LIMITLESS_BUNDLED)
+ // Game files an early version kept inside the app's folder (assets/ with keys, firmware and
+ // roms) move to /data/eglantineps5, where replacing the app cannot take them away: an update
+ // that replaces the whole folder left the app without its keys and games. Both are on /data, so
+@@ -267,7 +267,29 @@ static void UpdateGrips(Core::System& system, Eden::Pad& pad) {
+ void EdenRegisterNirBackend(); // nir_backend.cpp
+ #endif
+ 
++#ifdef LIMITLESS_BUNDLED
++extern "C" int sceSystemServiceLoadExec(const char* path, const char* argv[]);
++#endif
++
+ int main(int argc, char** argv) {
++#ifdef LIMITLESS_BUNDLED
++    SCOPE_EXIT {
++        std::fflush(stderr);
++        std::fflush(stdout);
++        sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
++    };
++    std::string bundled_rom;
++    {
++        constexpr char request[] = "/app0/eglantine/launch-once.txt";
++        std::ifstream input(request);
++        if (!std::getline(input, bundled_rom)) return 2;
++        input.close();
++        if (unlink(request) != 0 || bundled_rom.empty() || bundled_rom.front() != '/' ||
++            bundled_rom.size() >= 4095 || bundled_rom.find_first_of("\r\n") != std::string::npos) {
++            return 2;
++        }
++    }
++#endif
+     try {
+ #ifdef EDEN_PS5_RADV
+         // Compute shaders reach RADV as NIR where translatable (nir_handoff.h; EDEN_NX2_NIR=0: SPIR-V).
+@@ -281,6 +303,11 @@ int main(int argc, char** argv) {
+         // The PS5 keyboard's module, for a game's text entry: asked for before anything else
+         // changes what the app may load (system_keyboard.h).
+         Eden::BootTrace::Line("PS5 keyboard module: %#x", static_cast<unsigned>(Eden::PrepareSystemKeyboard()));
++#ifdef LIMITLESS_BUNDLED
++        // The runtime uses the data paths already made available to the Limitless title.
++        if (access("/data", R_OK | X_OK) != 0) return 2;
++        Eden::FilesystemAccessStatus() = 0;
++#else
+         Eden::BootTrace::Line("requesting filesystem access");
+         // Filesystem access beyond the sandbox, first: every path below depends on it
+         // (assets_dir.h). A resident upstream Lapy service gets the first opportunity; otherwise
+@@ -311,6 +338,7 @@ int main(int argc, char** argv) {
+             MigrateSandboxData();
+             MoveGameFilesOutOfTheApp();
+         }
++#endif
+         for (const auto& folder : {Eden::UserDir(), Eden::ConfigDir(), Eden::CoversDir(), Eden::LogsDir()}) {
+             std::error_code folder_error;
+             std::filesystem::create_directories(folder, folder_error);
+@@ -465,7 +493,11 @@ int main(int argc, char** argv) {
+         std::string launch_error;
+         // The previous run crashed: the launcher says where its report is.
+         if (!last_crash.report.empty()) launch_error = std::string{Eden::Crash::kNotice} + last_crash.report;
++#ifdef LIMITLESS_BUNDLED
++        const Eden::ForwardedArgs forwarded{std::move(bundled_rom), true};
++#else
+         const Eden::ForwardedArgs forwarded = Eden::ParseForwardedArgs(argc, argv);
++#endif
+         std::string forwarded_game;
+         bool forwarded_session = false;
+         if (!forwarded.rom.empty() && last_crash.report.empty()) {
+@@ -638,6 +670,10 @@ int main(int argc, char** argv) {
+             Eden::Report("exit", "Forwarded game ended");
+             return 0;
+         } else {
++#ifdef LIMITLESS_BUNDLED
++        if (!launch_error.empty()) Eden::Report("Limitless launch", launch_error.c_str());
++        return launch_error.empty() ? 0 : 2;
++#endif
+         guest_fault_retries = 0;
+         forwarded_session = false;
+ #if defined(EDEN_DEV_PROFILE) || defined(EDEN_DEV_ROM_ID)
+@@ -693,6 +729,34 @@ int main(int argc, char** argv) {
+             return 0;
+         }
+         try {
++        const uint64_t resolved_title = eden_game_title_id(selected_game.c_str());
++#ifdef LIMITLESS_BUNDLED
++        if (resolved_title) {
++            const auto file = Eden::SettingsFile();
++            auto document = Eden::Settings::LoadWhole(file);
++            const std::string profile = Eden::Settings::ProfileAt(document);
++            const Eden::Settings::Json::json_pointer at(profile);
++            auto *owner = profile.empty() ? &document
++                : document.contains(at) ? &document.at(at) : nullptr;
++            if (owner && owner->contains("games") && owner->at("games").is_object()) {
++                auto &games = owner->at("games");
++                const std::string pending_key = "file:" + selected_game;
++                const auto pending = games.find(pending_key);
++                if (pending != games.end() && pending->is_object()) {
++                    const auto title_key = Eden::Settings::TitleKey(resolved_title);
++                    if (!games.contains(title_key) || games[title_key].is_object()) {
++                        if (!games.contains(title_key))
++                            games[title_key] = Eden::Settings::Json::object();
++                        const auto overrides = *pending;
++                        games[title_key].update(overrides, true);
++                        games.erase(pending_key);
++                        if (!Eden::Settings::WriteWhole(document, file))
++                            Eden::Report("settings", "Could not attach the pending Limitless settings to this title");
++                    }
++                }
++            }
++        }
++#endif
+         launch_error.clear();
+         if (!rooms.BeginGame()) throw std::runtime_error("Join a room successfully or leave it before starting a game.");
+         SCOPE_EXIT { rooms.EndGame(); };
+@@ -724,7 +788,7 @@ int main(int argc, char** argv) {
+         else setenv("PS5VK_CAPTURE_SCANOUT", "1", 1);
+         std::printf("EDEN_VULKAN_MEASUREMENT quiet=%d captures=%d\n",
+                     performance_run, !performance_run);
+-        const auto game_video = Eden::LoadGameSettings(eden_game_title_id(selected_game.c_str()));
++        const auto game_video = Eden::LoadGameSettings(resolved_title);
+         const auto backend = automatic_launch ?
+             (recovery_opengl ? Eden::GraphicsBackend::OpenGL : Eden::GraphicsBackend::Vulkan) :
+             game_video.renderer >= 0 ?
+@@ -732,7 +796,7 @@ int main(int argc, char** argv) {
+             Eden::LoadPreferences().backend;
+ #else
+         // Library > Game settings take precedence over Settings > Video.
+-        const auto game_video = Eden::LoadGameSettings(eden_game_title_id(selected_game.c_str()));
++        const auto game_video = Eden::LoadGameSettings(resolved_title);
+         const auto backend = game_video.renderer >= 0 ?
+             (game_video.renderer == 0 ? Eden::GraphicsBackend::OpenGL : Eden::GraphicsBackend::Vulkan) :
+             Eden::LoadPreferences().backend;
+@@ -752,7 +816,7 @@ int main(int argc, char** argv) {
+         const char* guest = selected_game.c_str();
+         // The audio and the renderer read this game's own settings (Library > Game settings).
+ #ifdef PS5_NATIVE
+-        const uint64_t game_title = game ? eden_game_title_id(guest) : 0;
++        const uint64_t game_title = game ? resolved_title : 0;
+ #else
+         const uint64_t game_title = 0;
+ #endif
+@@ -1116,7 +1180,7 @@ int main(int argc, char** argv) {
+ #else
+         Settings::values.use_docked_mode.SetValue(Settings::ConsoleMode::Handheld);
+ #if defined(PS5_NATIVE) && defined(EDEN_PS5_OPENGL)
+-        const bool docked = Eden::LoadGameDocked(eden_game_title_id(guest));
++        const bool docked = Eden::LoadGameDocked(resolved_title);
+         Settings::values.use_docked_mode.SetValue(docked ? Settings::ConsoleMode::Docked
+                                                        : Settings::ConsoleMode::Handheld);
+         Eden::Report("launch", docked ? "Console mode: Docked" : "Console mode: Handheld");
+@@ -1135,7 +1199,7 @@ int main(int argc, char** argv) {
+                 Settings::ScalingFilter::NearestNeighbor, Settings::ScalingFilter::Fsr3};
+             static_assert(std::size(filters) == std::size(Eden::kUpscalingFilterKeys));
+             // Settings > Video, with what the game does differently (Library > Game settings > Video).
+-            const auto video = Eden::PreferencesFor(eden_game_title_id(guest));
++            const auto video = Eden::PreferencesFor(resolved_title);
+             // Settings > Video > Skip game anti-aliasing (video_core/oot_network.h): read by the core
+             // at each dispatch of a game's network.
+             setenv("EDEN_OOT_ANTI_ALIASING", video.skip_game_aa ? "skip" : "game", 1);
+@@ -1256,7 +1320,7 @@ int main(int argc, char** argv) {
+             // Speed against accuracy ("performance" in the settings file, settings_store.h): each
+             // one is off unless chosen there, for every game or for this one. The levels start
+             // every session at their exact values (above), so one that is not chosen is off.
+-            const auto speed = Eden::LoadPerformance(eden_game_title_id(guest));
++            const auto speed = Eden::LoadPerformance(resolved_title);
+             Settings::values.use_asynchronous_shaders = speed.async_shaders;
+             if (speed.fast_gpu) {
+                 // Nothing calls UpdateGPUAccuracy() here; set the live value too.
+@@ -1268,7 +1332,7 @@ int main(int argc, char** argv) {
+             // How fast the GPU looks to the game (settings_store.h, LoadGpuClock; fixed for Mario
+             // Kart World). EDEN_GPU_CLOCK=normal|boost|overclock|fixed in env.txt goes before the settings.
+             {
+-                std::string clock = dev_gpu_clock ? std::string{} : Eden::LoadGpuClock(eden_game_title_id(guest));
++                std::string clock = dev_gpu_clock ? std::string{} : Eden::LoadGpuClock(resolved_title);
+                 if (const char* const forced = std::getenv("EDEN_GPU_CLOCK")) clock = forced;
+                 if (clock == "normal") Settings::values.gpu_clock.SetValue(Settings::GpuClock::Normal);
+                 else if (clock == "boost") Settings::values.gpu_clock.SetValue(Settings::GpuClock::Boost);
+@@ -1304,11 +1368,11 @@ int main(int argc, char** argv) {
+             // What a crash report says was running.
+             char title_id[20];
+             std::snprintf(title_id, sizeof(title_id), "%016llx",
+-                          static_cast<unsigned long long>(eden_game_title_id(guest)));
++                          static_cast<unsigned long long>(resolved_title));
+             // The game's mods, minus those switched off in the launcher (Library > Game settings >
+             // Mods): Eden's patch manager skips the names in this list. With the Library's Mods
+             // switch off for the game, every one of them is in it.
+-            const u64 title = eden_game_title_id(guest);
++            const u64 title = resolved_title;
+             const auto all_mods = Eden::Mods::List(Eden::AssetsPath("mods"), title);
+             auto mods_off = Eden::LoadDisabledMods(title);
+             if (!Eden::LoadModsEnabled(title)) {
+@@ -1379,7 +1443,7 @@ int main(int argc, char** argv) {
+             int language = Eden::kLanguageSettings[choice];
+ #ifdef PS5_NATIVE
+             if (game && guest)
+-                language = eden_game_language(guest, Eden::AssetsPath("keys").c_str(), eden_game_title_id(guest), language);
++                language = eden_game_language(guest, Eden::AssetsPath("keys").c_str(), resolved_title, language);
+ #endif
+             Settings::values.language_index.SetValue(static_cast<Settings::Language>(language));
+             Settings::values.region_index.SetValue(static_cast<Settings::Region>(Eden::kLanguageRegions[choice]));
+@@ -1468,7 +1532,7 @@ int main(int argc, char** argv) {
+             Settings::values.rng_seed_enabled.SetValue(false);
+             Eden::code_seed = -1;
+             if (game && guest) {
+-                const auto rng_seed = Eden::LoadGameSettings(eden_game_title_id(guest)).rng_seed;
++                const auto rng_seed = Eden::LoadGameSettings(resolved_title).rng_seed;
+                 if (rng_seed >= 0) {
+                     Eden::code_seed = rng_seed;
+                     Eden::Report("launch", ("RNG seed: " + std::to_string(rng_seed)).c_str());
+diff --git a/headless/pad.cpp b/headless/pad.cpp
+index 11b2f26..ecd8330 100644
+--- a/headless/pad.cpp
++++ b/headless/pad.cpp
+@@ -375,10 +375,15 @@ void Pad::Consume(std::size_t player, std::span<const ps5::pad::Data> samples) {
+         // The shortcuts work from every controller.
+         constexpr ButtonMask menu_chord = kButtonTouchPad | kButtonL1;
+         constexpr ButtonMask hud_chord = kButtonTouchPad | kButtonR1;
++        constexpr ButtonMask return_chord = kButtonL1 | kButtonR1 | kButtonL2 |
++                                            kButtonR2 | kButtonL3 | kButtonR3;
+         const auto pressed = sample.buttons;
+-        if ((pressed & menu_chord) == menu_chord &&
+-            (last_buttons & menu_chord) != menu_chord)
++        const bool returning = (pressed & return_chord) == return_chord;
++        if (((pressed & menu_chord) == menu_chord && (last_buttons & menu_chord) != menu_chord) ||
++            (returning && (last_buttons & return_chord) != return_chord))
+             return_to_menu = true;
++        if (returning)
++            sample.buttons &= ~return_chord;
+         if ((pressed & hud_chord) == hud_chord &&
+             (last_buttons & hud_chord) != hud_chord)
+             hud_toggle = true;
+diff --git a/headless/ps5.cmake b/headless/ps5.cmake
+index c0d661a..d87c329 100644
+--- a/headless/ps5.cmake
++++ b/headless/ps5.cmake
+@@ -13,3 +13,7 @@ if("$ENV{EDEN_CPU_PRESET}" STREQUAL "zen2")
+     set(CMAKE_CXX_FLAGS_INIT "${CMAKE_CXX_FLAGS_INIT} -march=znver2 -mtune=znver2")
+ endif()
+ set(CMAKE_CXX_LINK_EXECUTABLE "bash ${CMAKE_CURRENT_LIST_DIR}/../tools/link-headless-native.sh <TARGET> <LINK_FLAGS> <OBJECTS> <LINK_LIBRARIES>")
++
++if("$ENV{LIMITLESS_BUNDLED}" STREQUAL "1")
++    set(CMAKE_CXX_FLAGS_INIT "${CMAKE_CXX_FLAGS_INIT} -DLIMITLESS_BUNDLED=1")
++endif()
+diff --git a/headless/storage_paths.h b/headless/storage_paths.h
+index e524715..d68b33b 100644
+--- a/headless/storage_paths.h
++++ b/headless/storage_paths.h
+@@ -45,12 +45,16 @@ inline constexpr const char* kMountedAppDir = "/system_ex/app/PPSA98515";
+ // install folder. The mount follows ShadowMountPlus: an app on a USB drive is found there although
+ // /data/homebrew may hold nothing or an older copy.
+ inline const std::string& AppDir() {
++#ifdef LIMITLESS_BUNDLED
++    static const std::string directory{"/app0/eglantine"};
++#else
+     static const std::string directory = [] {
+         if (!FilesystemAccess()) return std::string{"/app0"};
+         for (const char* candidate : {"/app0", kMountedAppDir, kInstallDir, "/mnt/sandbox/PPSA98515_000/app0"})
+             if (FileExists(std::string{candidate} + "/eboot.bin")) return std::string{candidate};
+         return std::string{kInstallDir};
+     }();
++#endif
+     return directory;
+ }
+ inline std::string AppFile(std::string_view name) { return AppDir() + "/" + std::string(name); }
+diff --git a/tools/build-headless-ffmpeg.sh b/tools/build-headless-ffmpeg.sh
+index 7333ea7..03fc525 100644
+--- a/tools/build-headless-ffmpeg.sh
++++ b/tools/build-headless-ffmpeg.sh
+@@ -1,7 +1,7 @@
+ #!/usr/bin/env bash
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ set -euo pipefail
+-export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
++export PATH="$PATH"
+ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+ scratch=$(cat "$root/.local/headless-cache")
+ [[ "$(cat "$scratch/owner")" == "$root" ]]
+diff --git a/tools/build-headless-native.sh b/tools/build-headless-native.sh
+index f3129b5..5ebbd91 100644
+--- a/tools/build-headless-native.sh
++++ b/tools/build-headless-native.sh
+@@ -10,7 +10,7 @@ if [[ ${1:-} == --graphics ]]; then graphics=ON; fi
+ if [[ ${1:-} == --gpu-probe ]]; then graphics=ON; probe=ON; fi
+ jobs=${EDEN_BUILD_JOBS:-$("$(dirname "${BASH_SOURCE[0]}")/build-jobs.sh")}
+ [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid EDEN_BUILD_JOBS: $jobs" >&2; exit 1; }
+-export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
++export PATH="$PATH"
+ command -v ninja >/dev/null
+ cache=$(command -v ccache)
+ # New generated headers can shadow an upstream include absent from an older
+@@ -45,9 +45,13 @@ test -f "$ffmpeg/lib/libavcodec.a" || { echo 'Run tools/build-headless-ffmpeg.sh
+ # EDEN_CPU_PRESET=zen2: the toolchain file compiles the emulator for the console's own CPU
+ # (AVX2, BMI2, ...) instead of generic x86-64; the driver archive is prebuilt and unaffected.
+ # The flags are cached at the first configure: a change needs a fresh build directory.
++tzdb_option=()
++if [[ -n ${EDEN_TZDB_PATH:-} ]]; then
++    tzdb_option+=("-DYUZU_TZDB_PATH=$EDEN_TZDB_PATH")
++fi
+ cmake -S "$scratch/source" -B "$scratch/native-local" -G Ninja \
+     -DCMAKE_TOOLCHAIN_FILE="$root/headless/ps5.cmake" -DPS5_NATIVE=ON -DEDEN_DEVICE_FRONTEND="$devices" \
+-    -DCMAKE_BUILD_TYPE=Release -DENABLE_LTO=OFF \
++    -DCMAKE_BUILD_TYPE=Release -DENABLE_LTO=OFF "${tzdb_option[@]}" \
+     -DEDEN_PS5_VULKAN="${EDEN_PS5_VULKAN:-OFF}" \
+     -DEDEN_VULKAN_DRIVER="${EDEN_VULKAN_DRIVER:-CUSTOM}" \
+     -DEDEN_DEV_VULKAN="${EDEN_DEV_VULKAN:-OFF}" \
+diff --git a/tools/package-headless-native.sh b/tools/package-headless-native.sh
+index 3808665..9bb3ebf 100644
+--- a/tools/package-headless-native.sh
++++ b/tools/package-headless-native.sh
+@@ -2,7 +2,7 @@
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ set -euo pipefail
+ [[ $# == 0 || ( $# == 1 && ( "$1" == --integration || "$1" == --game ) ) ]]
+-export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
++export PATH="$PATH"
+ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+ scratch=$(cat "$root/.local/headless-cache")
+ [[ "$(cat "$scratch/owner")" == "$root" ]]
+@@ -17,7 +17,9 @@ if [[ -n ${EDEN_PACKAGE_DIR:-} ]]; then
+     [[ ${1:-} != --game ]] || exit 2
+ fi
+ test -x "$builder"
+-(cd "$template/runtime" && sha256sum --check --strict libc.prx.sha256)
++if [[ ${LIMITLESS_BUNDLED:-0} != 1 ]]; then
++    (cd "$template/runtime" && sha256sum --check --strict libc.prx.sha256)
++fi
+ mkdir -p "$out" "$app/sce_sys" "$app/sce_module"
+ cp "$scratch/native-local/bin/eden-headless" "$out/llvm-pie.elf"
+ cp "$scratch/native-local/bin/eden-headless.map" "$out/link.map"
+@@ -42,6 +44,11 @@ stub_flags+=(--stub "$root/build/stubs/libSceCommonDialog.so")
+     "${stub_flags[@]}" --module-sdk 0x02000009 \
+     --companion-sdk 0x08050001 --file-name eboot.elf
+ "$builder" self --sign --in "$out/eboot.elf" --out "$app/eboot.bin" --magic 0x1D3D154F
++if [[ ${LIMITLESS_BUNDLED:-0} == 1 ]]; then
++    cp -a "$root/headless/eglantineps5/ui" "$root/LICENSE" "$app/"
++    "$builder" self --inspect --file "$app/eboot.bin"
++    exit 0
++fi
+ cp "$template/runtime/libc.prx" "$app/sce_module/libc.prx"
+ rm -f "$app/sandbox-elevator.elf"
+ cp "$root/build/lapy-owned-helper/lapy.elf" "$app/lapy.elf"
+diff --git a/tools/prepare-build.sh b/tools/prepare-build.sh
+index eccf92c..9346be3 100644
+--- a/tools/prepare-build.sh
++++ b/tools/prepare-build.sh
+@@ -5,7 +5,7 @@
+ # SDK, FFmpeg for the PS5, the native packaging tool, the runtime libc.prx, the libSceAgcDriver
+ # link stub and the isolated RADV driver. Each step is skipped when its result already exists.
+ set -euo pipefail
+-export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
++export PATH="$PATH"
+ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+ cd "$root"
+ step() { echo "== $*"; }
+diff --git a/tools/sync-eden-source.sh b/tools/sync-eden-source.sh
+index 7dc6e80..aa6ae82 100755
+--- a/tools/sync-eden-source.sh
++++ b/tools/sync-eden-source.sh
+@@ -6,7 +6,7 @@
+ # stay. The tree's .unpacked-from names the committed tree of Eglantine/, plus a hash of any local
+ # changes in it; a tree that already carries that stamp is left alone.
+ set -euo pipefail
+-export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
++export PATH="$PATH"
+ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+ tree=$1
+ src="$root/Eglantine"
+diff --git a/headless/metadata_bridge.cpp b/headless/metadata_bridge.cpp
+index b32bdbb..d3793c7 100644
+--- a/headless/metadata_bridge.cpp
++++ b/headless/metadata_bridge.cpp
+@@ -16,6 +16,8 @@
+ #include <cstring>
+ #include <ctime>
+ #include <filesystem>
++#include <fstream>
++#include <sys/stat.h>
+ #include <map>
+ #include <memory>
+ #include <string_view>
+@@ -236,7 +238,7 @@ int eden_write_cover_tga(const unsigned char* encoded, size_t size, const char*
+     return 1;
+ }
+ 
+-uint64_t eden_game_title_id(const char* rom_path) {
++static uint64_t read_game_title_id(const char* rom_path) {
+     if (!rom_path) return 0;
+     Common::FS::SetEdenPath(Common::FS::EdenPath::KeysDir, Eden::AssetsPath("keys"));
+     // A game that is a folder (exefs/ and romfs/), given by its exefs/main: the title ID is in main.npdm, in
+@@ -274,6 +276,47 @@ uint64_t eden_game_title_id(const char* rom_path) {
+     return 0;
+ }
+ 
++uint64_t eden_game_title_id(const char* rom_path) {
++    const uint64_t id = read_game_title_id(rom_path);
++#if defined(__PROSPERO__)
++    if (id && rom_path) {
++        const std::string_view path(rom_path);
++        struct stat info {};
++        if (path.starts_with('/') && path.find_first_of("\r\n") == std::string_view::npos &&
++            ::stat(rom_path, &info) == 0 && S_ISREG(info.st_mode)) {
++            uint64_t key = 1469598103934665603ull;
++            for (const unsigned char byte : path)
++                key = (key ^ byte) * 1099511628211ull;
++            const std::filesystem::path dir = "/data/eglantineps5/title-ids";
++            std::error_code error;
++            std::filesystem::create_directories(dir, error);
++            if (!error) {
++                const auto target = dir / (std::to_string(key) + ".txt");
++                char title[17];
++                std::snprintf(title, sizeof(title), "%016llX",
++                              static_cast<unsigned long long>(id));
++                const auto data = std::to_string(info.st_size) + "\n" +
++                                  std::to_string(info.st_mtime) + "\n" + std::string(path) +
++                                  "\n" + title + "\n";
++                {
++                    std::ifstream in(target, std::ios::binary);
++                    std::string previous(data.size(), '\0');
++                    if (in.read(previous.data(), previous.size()) && previous == data)
++                        return id;
++                }
++                const auto staged = target.string() + ".tmp";
++                std::ofstream out(staged, std::ios::trunc);
++                out << data;
++                out.close();
++                if (!out || std::rename(staged.c_str(), target.c_str()) != 0)
++                    std::remove(staged.c_str());
++            }
++        }
++    }
++#endif
++    return id;
++}
++
+ int eden_extract_game_metadata(const char* rom_path, const char* keys_dir,
+                                const char* cover_tga_path, char* title,
+                                size_t title_capacity) {

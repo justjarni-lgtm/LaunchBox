@@ -294,6 +294,8 @@ struct VideoPreviewDecoder::State
     SwsContext *scale = nullptr;
     int stream = -1;
     int delay = 100;
+    int output_side = 320;
+    int canvas_pixels = kAnimationCanvas;
     float duration = 0.0f;
     bool draining = false;
     std::int64_t start_ms = AV_NOPTS_VALUE;
@@ -428,9 +430,10 @@ VideoPreviewDecoder::VideoPreviewDecoder() = default;
 VideoPreviewDecoder::~VideoPreviewDecoder() = default;
 
 bool VideoPreviewDecoder::open(const std::string &path, const std::atomic<bool> &cancel,
-                               float start, audio::StreamRing *audio)
+                               float start, audio::StreamRing *audio, bool presentation)
 {
     (void)audio;
+    (void)presentation;
     state_.reset();
 #if defined(HUI_FFMPEG_PREVIEWS)
     struct stat file
@@ -443,6 +446,11 @@ bool VideoPreviewDecoder::open(const std::string &path, const std::atomic<bool> 
         return false;
     auto state = std::make_unique<State>();
     state->cancel = &cancel;
+    if (presentation)
+    {
+        state->output_side = 3840;
+        state->canvas_pixels = 3840 * 2160;
+    }
     state->format = avformat_alloc_context();
     if (state->format == nullptr)
         return false;
@@ -467,7 +475,7 @@ bool VideoPreviewDecoder::open(const std::string &path, const std::atomic<bool> 
     if ((params->codec_id != AV_CODEC_ID_H264 && params->codec_id != AV_CODEC_ID_HEVC &&
          params->codec_id != AV_CODEC_ID_MPEG4) ||
         params->width <= 0 || params->height <= 0 ||
-        static_cast<long long>(params->width) * params->height > kAnimationCanvas)
+        static_cast<long long>(params->width) * params->height > state->canvas_pixels)
         return false;
     state->codec = avcodec_alloc_context3(decoder);
     state->packet = av_packet_alloc();
@@ -475,16 +483,16 @@ bool VideoPreviewDecoder::open(const std::string &path, const std::atomic<bool> 
     if (state->codec == nullptr || state->packet == nullptr || state->decoded == nullptr ||
         avcodec_parameters_to_context(state->codec, params) < 0)
         return false;
-    state->codec->thread_count = 1;
+    state->codec->thread_count = presentation ? 3 : 1;
     // FFmpeg checks internally padded coded dimensions here. The visible frame
     // remains subject to kAnimationCanvas both before and after decoding.
-    state->codec->max_pixels = 2176 * 1280;
+    state->codec->max_pixels = presentation ? 4096 * 2304 : 2176 * 1280;
     if (avcodec_open2(state->codec, decoder, nullptr) < 0)
         return false;
     const AVRational rate = av_guess_frame_rate(state->format, stream, nullptr);
     if (rate.num > 0 && rate.den > 0)
         state->delay = static_cast<int>(
-            std::clamp(av_rescale(rate.den, 1000, rate.num), std::int64_t{100}, std::int64_t{500}));
+            std::clamp(av_rescale(rate.den, 1000, rate.num), std::int64_t{presentation ? 16 : 100}, std::int64_t{500}));
     if (stream->duration > 0)
         state->duration = static_cast<float>(stream->duration * av_q2d(stream->time_base));
     else if (state->format->duration > 0)
@@ -526,15 +534,15 @@ float VideoPreviewDecoder::duration() const
 bool VideoPreviewDecoder::next(Image *frame, int *delay_ms, float *timestamp)
 {
 #if defined(HUI_FFMPEG_PREVIEWS)
-    constexpr int side = 320;
     if (!state_)
         return false;
     auto &state = *state_;
+    const int side = state.output_side;
     while (state.receive())
     {
         const auto *video = state.decoded;
         if (video->width <= 0 || video->height <= 0 ||
-            static_cast<long long>(video->width) * video->height > kAnimationCanvas)
+            static_cast<long long>(video->width) * video->height > state.canvas_pixels)
             return false;
         auto elapsed = state.next_ms;
         if (video->best_effort_timestamp != AV_NOPTS_VALUE)

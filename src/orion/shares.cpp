@@ -213,7 +213,7 @@ void set_share_user(Share *share, std::string_view typed)
 
 std::string share_files_text(const std::vector<ShareFile> &files)
 {
-    std::string text = "# ORION's list of the games on network drives: share, size, path\n";
+    std::string text = "# Limitless's list of the games on network drives: share, size, path\n";
     for (const ShareFile &file : files)
         text += file.share_id + "\t" + std::to_string(file.size) + "\t" + file.path + "\n";
     return text;

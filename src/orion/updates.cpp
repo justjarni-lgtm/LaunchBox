@@ -142,7 +142,7 @@ bool UpdateCheck::start(std::string current_version)
             std::string error;
             Release release;
             State state = State::failed;
-            update_log(log_, "check: asking GitHub (this is ORION " + current + ")");
+            update_log(log_, "check: asking GitHub (this is Limitless " + current + ")");
             if (source_ != kLatestRelease)
                 update_log(log_, "check: asking " + source_ + " (update-feed.txt)");
             if (!get_ || !get_(source_, kMaxAnswer, &body, &error))
@@ -235,7 +235,7 @@ std::string update_source(const std::string &state_dir)
 }
 
 bool stage_update(std::string_view zip, const std::string &title_id, const std::string &stage,
-                  std::string *error, const std::string &next)
+                  std::string *error, const std::string &next, const std::string &archive_wrapper)
 {
     // ensure_directory makes one level: each folder of a path in turn.
     const auto folders = [&](const std::string &relative)
@@ -260,8 +260,10 @@ bool stage_update(std::string_view zip, const std::string &title_id, const std::
         {
             if (prefix.empty())
             {
-                if (name.compare(0, title_id.size() + 1, title_id + "/") == 0)
-                    prefix = title_id + "/";
+                const std::string title_folder =
+                    (archive_wrapper.empty() ? "" : archive_wrapper + "/") + title_id + "/";
+                if (name.starts_with(title_folder))
+                    prefix = title_folder;
                 else if (!next.empty() && name.compare(0, next.size() + 1, next + "/") == 0)
                     prefix = next + "/";
             }
@@ -350,19 +352,23 @@ bool UpdateInstaller::start(Release release, std::string title_id, std::string u
             const auto run = [&]
             {
                 update_log(log_, "install: " + release.version + " from " + release.zip);
-                if (release.zip.empty() || release.sums.empty())
-                    return set(State::failed, "the release has no ZIP or no SHA256SUMS");
+                if (release.zip.empty() || (release.sums.empty() && release.asset_sha256.empty()))
+                    return set(State::failed, "the release has no ZIP with a published checksum");
                 const std::size_t slash = release.zip.rfind('/');
                 const std::string zip_name =
                     slash == std::string::npos ? release.zip : release.zip.substr(slash + 1);
                 std::string error;
-                std::string sums;
-                update_log(log_, "install: reading SHA256SUMS");
-                if (!get_ || !get_(release.sums, kMaxAnswer, &sums, &error))
-                    return set(State::failed, "SHA256SUMS could not be read: " + error);
-                const std::string want = sum_for(sums, zip_name);
+                std::string want = release.asset_sha256;
                 if (want.empty())
-                    return set(State::failed, "SHA256SUMS does not list " + zip_name);
+                {
+                    std::string sums;
+                    update_log(log_, "install: reading SHA256SUMS");
+                    if (!get_ || !get_(release.sums, kMaxAnswer, &sums, &error))
+                        return set(State::failed, "SHA256SUMS could not be read: " + error);
+                    want = sum_for(sums, zip_name);
+                    if (want.empty())
+                        return set(State::failed, "SHA256SUMS does not list " + zip_name);
+                }
                 // The ZIP goes straight to a file and is read through a
                 // mapping: held in memory it would not fit the app's heap.
                 save::ensure_directory(dir);
@@ -376,11 +382,11 @@ bool UpdateInstaller::start(Release release, std::string title_id, std::string u
                 update_log(log_, "install: downloaded " + std::to_string(zip.view().size()) +
                                      " bytes; checking its SHA-256");
                 if (sha256_hex(zip.view()) != want)
-                    return set(State::failed, "the download does not match SHA256SUMS");
+                    return set(State::failed, "the download does not match the published SHA-256");
                 set(State::unpacking);
                 const std::string stage = dir + "/stage";
                 std::remove((stage + "/files.txt").c_str());
-                if (!stage_update(zip.view(), id, stage, &error, next))
+                if (!stage_update(zip.view(), id, stage, &error, next, release.archive_wrapper))
                     return set(State::failed, error);
                 save::write_atomic(stage + "/version.txt", release.version + "\n");
                 std::remove(zip_path.c_str()); // unpacked: no longer needed

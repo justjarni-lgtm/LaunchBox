@@ -1,0 +1,211 @@
+diff --git a/ps5/coreorbis/main-boot.cpp b/ps5/coreorbis/main-boot.cpp
+index 2801bc8..0499582 100644
+--- a/ps5/coreorbis/main-boot.cpp
++++ b/ps5/coreorbis/main-boot.cpp
+@@ -37,6 +37,7 @@
+ 
+ #include <cstdint>
+ #include <cstdio>
++#include <cstring>
+ #include <cstdlib>
+ #include <cstring>
+ #include <new>
+@@ -51,7 +52,7 @@
+ 
+ namespace
+ {
+-void WritePid()
++[[maybe_unused]] void WritePid()
+ {
+ 	const std::string path = OrbisRoot() + "/pid.txt";
+ 	if (FILE* f = fopen(path.c_str(), "w"))
+@@ -147,7 +148,7 @@ bool PlayGame(const std::string& rom)
+ 
+ // Once a day the helper looks for a newer release on GitHub (ProsperoUpdate.h); when there is one, it says so in a
+ // notification (Settings, Updates installs it). <root>/update-check.txt holds the time of the last look.
+-void AutoCheckUpdates()
++[[maybe_unused]] void AutoCheckUpdates()
+ {
+ 	const std::string stamp = OrbisRoot() + "/update-check.txt";
+ 	long long last = 0;
+@@ -180,7 +181,7 @@ void AutoCheckUpdates()
+ 	OrbisLogClose();
+ 	fflush(stdout);
+ 	fflush(stderr);
+-	const int rc = sceSystemServiceLoadExec("exit", nullptr);
++	const int rc = sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
+ 	if (rc == 0)
+ 		for (int i = 0; i < 100; i++)
+ 			usleep(100 * 1000);
+@@ -206,7 +207,7 @@ __attribute__((noinline)) int ThrowForSelfTest(int v)
+ 	return v;
+ }
+ 
+-void ExceptionSelfTest()
++[[maybe_unused]] void ExceptionSelfTest()
+ {
+ 	if (!OrbisLogEnabled())
+ 		return;
+@@ -267,42 +268,42 @@ void ExceptionSelfTest()
+ }
+ #endif
+ 
+-int Run(int argc, char** argv)
++int Run(int, char** argv)
+ {
+ 	setvbuf(stdout, nullptr, _IOLBF, 0);
+ 	crashlog::Install();
+ 	S9X_STAGE(Boot, "start");
+ 	OrbisLog("[boot] Snes9x PS5 %s (built %s %s), pid %d", SNES9X_PS5_VERSION, __DATE__, __TIME__, int(getpid()));
+ 
+-	// Covers first, as PS5SX2 (orbis_frontend_prefetch_covers, 30 s, before its jailbreak): HTTPS works here,
+-	// and on the 1.6.1 console it failed on the shelf, after the request below (fe_prefetch.h).
+-	const fe::PrefetchResult prefetch = fe::PrefetchCovers(30.0);
+-
+-	// out of the sandbox, like PS5SX2: before it the app sees no /data and no USB drives
+-	S9X_STAGE(Boot, "jailbreak");
+-	std::string how;
+-	const bool freed = jailbreak::RequestForSelf(how);
+-	OrbisLog("[boot] jailbreak: %s", freed ? how.c_str() : "nobody answered");
++	constexpr char request[] = "/app0/snes9x/launch-once.txt";
++	char path[4096]{}, id[32]{};
++	FILE* input = fopen(request, "r");
++	if (!input)
++		return 1;
++	const bool read = fgets(path, sizeof(path), input) && fgets(id, sizeof(id), input);
++	fclose(input);
++	if (unlink(request) != 0 || !read || path[0] != '/')
++		return 1;
++	char* newline = strchr(path, '\n');
++	if (!newline || strchr(path, '\r'))
++		return 1;
++	*newline = 0;
++	if (!OrbisIsFile(path))
++		return 1;
+ 	const bool have_data = OrbisPathsInit();
+-	OrbisLogOpen(); // also writes the lines above
+-#ifndef __PROSPERO__
+-	if (const char* e = getenv("SNES9X_HOST_CRASH_TEST"); e && *e == '1')
+-		CrashForTest();
+-#endif
+-	ExceptionSelfTest();
+-	fe::SavePrefetched(prefetch);
+-	fe::RememberPrefetch(prefetch);
+-	// the shelf downloads nothing after the jailbreak (PS5SX2's download_usb_only); without one (the host
+-	// tests, no helper) it still does
+-	fe::SetShelfDownloads(!freed);
+-	if (!have_data)
+-		OrbisLog("[boot] can't create %s: no access to /data", OrbisRoot().c_str());
+-	else
++	OrbisLogOpen();
++	fe::SetShelfDownloads(false);
++	fe::Config().Load();
++	const std::string game_id(id);
++	if (game_id.size() != 17 || game_id.compare(0, 4, "rom-") != 0 || game_id.back() != '\n' ||
++		game_id.substr(4, 12).find_first_not_of("0123456789abcdef") != std::string::npos)
++		return 1;
++	const std::string profiles = OrbisRoot() + "/game-settings";
++	if (have_data && OrbisMkdirs(profiles))
+ 	{
+-		WritePid();
+-		AutoCheckUpdates();
++		fe::UseGameProfile(profiles + "/" + game_id.substr(0, 16) + ".ini");
++		fe::Config().Load();
+ 	}
+-	fe::Config().Load();
+ 	// 2.11: RetroAchievements: with a saved login, a quiet login in the background (nothing at all without one)
+ 	if (have_data)
+ 		ra::Init();
+@@ -360,18 +361,7 @@ int Run(int argc, char** argv)
+ 		return 1;
+ 	}
+ 
+-	std::string rom = (argc > 1 && argv[1] && OrbisIsFile(argv[1])) ? argv[1] : "";
+-	for (;;)
+-	{
+-		if (rom.empty())
+-			rom = fe::Shelf();
+-		if (rom.empty())
+-			break; // OPTIONS on the shelf
+-		const bool again = PlayGame(rom);
+-		rom.clear();
+-		if (!again)
+-			break;
+-	}
++	PlayGame(path);
+ 
+ 	OrbisLog("[boot] leaving");
+ 	ra::Shutdown();
+diff --git a/ps5/frontend/fe_emu.cpp b/ps5/frontend/fe_emu.cpp
+index 13fc14f..33b9441 100644
+--- a/ps5/frontend/fe_emu.cpp
++++ b/ps5/frontend/fe_emu.cpp
+@@ -1538,6 +1538,15 @@ FrameResult RunFrame()
+ 	const ps5input::PadState& p1 = ps5input::Pad(0);
+ 	const uint32_t raw = p1.buttons;
+ 	const uint32_t physical = p1.raw_buttons;
++	uint32_t exit_buttons = physical;
++	if (p1.l2 >= 200) exit_buttons |= SCE_PAD_BUTTON_L2;
++	if (p1.r2 >= 200) exit_buttons |= SCE_PAD_BUTTON_R2;
++	constexpr uint32_t return_chord = SCE_PAD_BUTTON_L1 | SCE_PAD_BUTTON_R1 |
++	                                SCE_PAD_BUTTON_L2 | SCE_PAD_BUTTON_R2 |
++	                                SCE_PAD_BUTTON_L3 | SCE_PAD_BUTTON_R3;
++	if ((exit_buttons & return_chord) == return_chord)
++		return FrameResult::Quit;
++
+ 	if (g.wait_release)
+ 	{
+ 		g.wait_release = physical != 0;
+@@ -1547,7 +1556,10 @@ FrameResult RunFrame()
+ 	const uint32_t pressed_physical = pressed & physical;
+ 	g.prev_p1 = raw;
+ 	const fe::Settings& bindings = fe::Config();
+-	if (!g.wait_release && fe::shortcuts::JustPressed(physical, pressed_physical, bindings.shortcut_pause))
++	constexpr uint32_t menu_chord = SCE_PAD_BUTTON_L1 | SCE_PAD_BUTTON_OPTIONS;
++	const bool menu_pressed = (physical & menu_chord) == menu_chord && (pressed_physical & menu_chord);
++	if (!g.wait_release && (menu_pressed ||
++	    fe::shortcuts::JustPressed(physical, pressed_physical, bindings.shortcut_pause)))
+ 	{
+ 		if (g_net.armed)
+ 			Net().Pause(true); // 2.12: every console waits while this one is in its pause menu
+diff --git a/ps5/frontend/fe_settings.cpp b/ps5/frontend/fe_settings.cpp
+index 63fad35..3d19c02 100644
+--- a/ps5/frontend/fe_settings.cpp
++++ b/ps5/frontend/fe_settings.cpp
+@@ -15,9 +15,11 @@ namespace fe
+ {
+ namespace
+ {
++std::string profile;
++
+ std::string IniPath()
+ {
+-	return OrbisRoot() + "/snes9x-ps5.ini";
++	return profile.empty() ? OrbisRoot() + "/snes9x-ps5.ini" : profile;
+ }
+ 
+ int Clamp(int v, int lo, int hi)
+@@ -28,6 +30,11 @@ int Clamp(int v, int lo, int hi)
+ constexpr int kShaderCount = 13; // ps5crt::Shader::Count
+ } // namespace
+ 
++void UseGameProfile(const std::string& path)
++{
++	profile = path;
++}
++
+ Settings& Config()
+ {
+ 	static Settings s;
+diff --git a/ps5/frontend/fe_settings.h b/ps5/frontend/fe_settings.h
+index 8fee6e8..b363c5e 100644
+--- a/ps5/frontend/fe_settings.h
++++ b/ps5/frontend/fe_settings.h
+@@ -6,6 +6,7 @@
+ 
+ namespace fe
+ {
++void UseGameProfile(const std::string& path);
+ struct Settings
+ {
+ 	int shader = 1; // ps5crt::Shader: CRT Easymode style unless another is picked (0 = Off)

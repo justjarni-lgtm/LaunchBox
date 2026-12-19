@@ -7,7 +7,10 @@
 #include "core/mapped_file.hpp"
 #include "third_party/stb/image.h" // stbi_zlib_decode_noheader_buffer: raw deflate
 
+#include <algorithm>
+#include <cstdio>
 #include <cstdint>
+#include <memory>
 #include <limits>
 
 namespace hui
@@ -124,60 +127,76 @@ std::string zip_files(const std::vector<std::pair<std::string, std::string>> &fi
     return out;
 }
 
-bool unzip(std::string_view archive, const ZipVisitor &each, std::string *error)
+template <typename Read>
+static bool visit_zip(std::size_t archive_size, const Read &read, const ZipVisitor &each,
+                      std::string *error, std::string_view member, std::size_t limit)
 {
-    // The end-of-directory record is in the last 64 KiB (plus its own 22).
-    if (archive.size() < 22)
+    // Only the tail, central directory and selected entry need to be read.
+    std::string tail_buffer, directory_buffer, header_buffer, payload_buffer;
+    const auto tail_size = std::min<std::size_t>(archive_size, 65557);
+    const auto tail = read(archive_size - tail_size, tail_size, tail_buffer);
+    if (tail.size() < 22)
         return fail(error, "not a ZIP archive");
     std::size_t end = std::string_view::npos;
-    const std::size_t lowest = archive.size() > 65557 ? archive.size() - 65557 : 0;
-    for (std::size_t at = archive.size() - 22;; --at)
+    for (std::size_t at = tail.size() - 22;; --at)
     {
-        if (u32(archive, at) == kEndOfDirectory)
+        if (u32(tail, at) == kEndOfDirectory && at + 22 + u16(tail, at + 20) == tail.size())
         {
             end = at;
             break;
         }
-        if (at == lowest)
+        if (at == 0)
             break;
     }
     if (end == std::string_view::npos)
         return fail(error, "not a ZIP archive");
-    const std::uint32_t count = u16(archive, end + 10);
-    std::size_t at = u32(archive, end + 16);
-    if (count == 0xffff || at == 0xffffffff)
+    const std::uint32_t count = u16(tail, end + 10);
+    const std::size_t directory_size = u32(tail, end + 12);
+    const std::size_t directory_offset = u32(tail, end + 16);
+    if (count == 0xffff || directory_offset == 0xffffffff)
         return fail(error, "ZIP64 archives are not read");
+    if ((!member.empty() && directory_size > (16u << 20)) ||
+        directory_offset > archive_size - tail_size + end ||
+        directory_size > archive_size - tail_size + end - directory_offset)
+        return fail(error, "a broken central directory");
+    const auto directory = read(directory_offset, directory_size, directory_buffer);
+    if (directory.size() != directory_size)
+        return fail(error, "a broken central directory");
+    std::size_t at = 0;
     // Inflated entries go to a mapping of their own: the largest is
     // tens of MB, too much for the app's fixed heap (core/mapped_file.hpp).
     MappedBuffer out;
     for (std::uint32_t i = 0; i < count; ++i)
     {
-        if (at + 46 > archive.size() || u32(archive, at) != kDirectoryEntry)
+        if (at + 46 > directory.size() || u32(directory, at) != kDirectoryEntry)
             return fail(error, "a broken central directory");
-        const std::uint32_t flags = u16(archive, at + 8);
-        const std::uint32_t method = u16(archive, at + 10);
-        const std::uint32_t packed = u32(archive, at + 20);
-        const std::uint32_t size = u32(archive, at + 24);
-        const std::uint32_t name_length = u16(archive, at + 28);
-        const std::uint32_t extra_length = u16(archive, at + 30);
-        const std::uint32_t comment_length = u16(archive, at + 32);
-        const std::size_t local = u32(archive, at + 42);
-        if (at + 46 + name_length > archive.size())
+        const std::uint32_t flags = u16(directory, at + 8);
+        const std::uint32_t method = u16(directory, at + 10);
+        const std::uint32_t packed = u32(directory, at + 20);
+        const std::uint32_t size = u32(directory, at + 24);
+        const std::uint32_t name_length = u16(directory, at + 28);
+        const std::uint32_t extra_length = u16(directory, at + 30);
+        const std::uint32_t comment_length = u16(directory, at + 32);
+        const std::size_t local = u32(directory, at + 42);
+        if (at + 46 + name_length + extra_length + comment_length > directory.size())
             return fail(error, "a broken central directory");
-        const std::string name(archive.substr(at + 46, name_length));
+        const std::string name(directory.substr(at + 46, name_length));
         at += 46 + name_length + extra_length + comment_length;
         if (!name.empty() && name.back() == '/')
             continue; // a folder
+        if (!member.empty() && name != member)
+            continue;
         if ((flags & 1u) != 0)
             return fail(error, name + " is encrypted");
-        if (size > kMaxEntry || packed > kMaxEntry)
+        if (size > limit || packed > (member.empty() ? kMaxEntry : limit + 4096))
             return fail(error, name + " is too big");
-        if (local + 30 > archive.size() || u32(archive, local) != kLocalHeader)
+        const auto header = read(local, 30, header_buffer);
+        if (header.size() != 30 || u32(header, 0) != kLocalHeader)
             return fail(error, name + ": a broken local header");
-        const std::size_t data = local + 30 + u16(archive, local + 26) + u16(archive, local + 28);
-        if (data + packed > archive.size())
+        const std::size_t data = local + 30 + u16(header, 26) + u16(header, 28);
+        const auto stored = read(data, packed, payload_buffer);
+        if (data > archive_size || stored.size() != packed)
             return fail(error, name + " is cut short");
-        const std::string_view stored = archive.substr(data, packed);
         if (method == 0)
         {
             if (packed != size)
@@ -199,6 +218,51 @@ bool unzip(std::string_view archive, const ZipVisitor &each, std::string *error)
             return false;
     }
     return true;
+}
+
+bool unzip(std::string_view archive, const ZipVisitor &each, std::string *error)
+{
+    return visit_zip(archive.size(),
+                     [&](std::size_t offset, std::size_t size, std::string &)
+                     {
+                         return offset > archive.size() ? std::string_view{}
+                                                        : archive.substr(offset, size);
+                     },
+                     each, error, {}, kMaxEntry);
+}
+
+bool read_zip_member(const std::string &path, std::string_view member, std::size_t limit,
+                     std::string *out)
+{
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(std::fopen(path.c_str(), "rb"),
+                                                          std::fclose);
+    if (!file || ::fseeko(file.get(), 0, SEEK_END) != 0)
+        return false;
+    const auto bytes = ::ftello(file.get());
+    if (bytes < 0)
+        return false;
+    const auto archive_size = static_cast<std::size_t>(bytes);
+    const auto read = [&](std::size_t offset, std::size_t count, std::string &buffer)
+        -> std::string_view
+    {
+        if (offset > archive_size || count > archive_size - offset ||
+            ::fseeko(file.get(), static_cast<off_t>(offset), SEEK_SET) != 0)
+            return {};
+        buffer.resize(count);
+        if (std::fread(buffer.data(), 1, count, file.get()) != count)
+            return {};
+        return buffer;
+    };
+    bool found = false;
+    visit_zip(archive_size, read,
+              [&](const std::string &, std::string_view contents)
+              {
+                  out->assign(contents);
+                  found = true;
+                  return false;
+              },
+              nullptr, member, limit);
+    return found;
 }
 
 } // namespace hui

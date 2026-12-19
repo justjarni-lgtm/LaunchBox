@@ -370,11 +370,12 @@ void Shell::update_video_preview(const std::string &path, float dt, float seek, 
     video.failed = false;
     video.busy = true;
     video.worker = std::thread(
-        [&video, path, start = video.position, ring = audio, background]
+        [&video, path, start = video.position, ring = audio, background,
+         presentation = background && context_.background_video_once]
         {
             bool decoded = false;
             library::VideoPreviewDecoder decoder;
-            if (decoder.open(path, video.cancel, start, ring))
+            if (decoder.open(path, video.cancel, start, ring, presentation))
             {
                 {
                     const std::lock_guard<std::mutex> lock(video.mutex);

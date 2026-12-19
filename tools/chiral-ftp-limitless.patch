@@ -1,0 +1,121 @@
+diff --git a/platform/ps5/backend.cpp b/platform/ps5/backend.cpp
+index 557e541..d40ed8c 100644
+--- a/platform/ps5/backend.cpp
++++ b/platform/ps5/backend.cpp
+@@ -392,7 +392,7 @@ void early_init() {
+      looks empty. Like ProsperoEden, ask the jailbreak's resident service
+      for the real filesystem, or send the packaged upstream Lapy helper to
+      elfldr on port 9021. Single-threaded, before anything opens a file. */
+-  g_access = elevation::request(elevation::Capability::filesystem);
++  g_access = access("/data", R_OK) == 0 ? elevation::Status::ok : elevation::Status::unavailable;
+ 
+   /* Elevation leaves the effective group (1) apart from the real one (0);
+      match them, as ProsperoEden does. Root may set its group. */
+diff --git a/platform/ps5/platform.mk b/platform/ps5/platform.mk
+index e7a351f..106977b 100644
+--- a/platform/ps5/platform.mk
++++ b/platform/ps5/platform.mk
+@@ -15,7 +15,7 @@ TITLE_ID  := PPSA96024
+ # The updater (app/update.h): HTTPS through PacBrew's libcurl, with the libc
+ # pieces its archives need, and self-updater.elf, which tools/build-ps5.sh
+ # builds from platform/ps5/self-updater.
+-PLATFORM_CPP := platform/ps5/backend.cpp platform/ps5/elevation/elevation.cpp platform/ps5/update.cpp
++PLATFORM_CPP := platform/ps5/backend.cpp platform/ps5/elevation/elevation.cpp
+ PLATFORM_C   := platform/ps5/system.c platform/ps5/runtime.c platform/ps5/net.c \
+                 platform/ps5/pacbrew_compat.c platform/ps5/pacbrew_netdb.c
+ GENERATED    := $(FONTS) $(WEB_GEN) $(GEN_I18N) gen/icon0.png.c
+diff --git a/platform/ps5/platform_config.h b/platform/ps5/platform_config.h
+index 4f0c04d..580438f 100644
+--- a/platform/ps5/platform_config.h
++++ b/platform/ps5/platform_config.h
+@@ -47,4 +47,4 @@
+ /* Updates itself (app/update.h): asks chiral-ftp.com at startup, and the
+    release zip goes to self-updater.elf, which puts it in place once chiral-ftp
+    has closed (platform/ps5/update.cpp). */
+-#define CHIRAL_HAS_UPDATER 1
++#define CHIRAL_HAS_UPDATER 0
+diff --git a/platform/ps5/runtime.c b/platform/ps5/runtime.c
+index 985cb9f..3985514 100644
+--- a/platform/ps5/runtime.c
++++ b/platform/ps5/runtime.c
+@@ -27,6 +27,17 @@
+ #include <utime.h>
+ 
+ extern int sceKernelUsleep(unsigned int microseconds);
++extern int sceSystemServiceLoadExec(const char *, const char *const *);
++
++void catchReturnFromMain(int status);
++void catchReturnFromMain(int status) {
++  (void)status;
++  fflush(NULL);
++  sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
++  sceSystemServiceLoadExec("exit", NULL);
++  for(;;) sceKernelUsleep(100000);
++}
++
+ 
+ /* libc++abi's exception storage needs it. */
+ enum { ONCE_NEVER, ONCE_RUNNING, ONCE_DONE };
+diff --git a/tools/build-ps5.sh b/tools/build-ps5.sh
+index 6d8debc..b34c2cd 100755
+--- a/tools/build-ps5.sh
++++ b/tools/build-ps5.sh
+@@ -30,19 +30,8 @@ fi
+ clang18=$(command -v clang-18)
+ [[ -x "$tool" && -x "$sdk/bin/prospero-lld" ]] || { echo "build ps5/ (the boilerplate) first: cd ps5 && make" >&2; exit 1; }
+ "$root/tools/build-ps5-deps.sh"
+-# The updater's HTTPS (platform/ps5/update.cpp): PacBrew's libcurl with
+-# OpenSSL, the pinned prebuilt ports the boilerplate fetches and verifies
+-# (about 346 MB the first time, kept in ps5/.deps/pacbrew). Its flags go to
+-# update.cpp alone and its archives to the link, so nothing else in the app
+-# sees PacBrew's headers.
+ curl_cflags=()
+ curl_libs=()
+-if [[ "$variant" == app ]]; then
+-  resolution="$(bash "$bp/tools/setup-pacbrew-dependencies.sh" --resolve libcurl)"
+-  mapfile -d '' -t curl_cflags < <(python3 -c 'import json,sys; [print(v, end="\0") for v in json.loads(sys.argv[1])["cflags"]]' "$resolution")
+-  mapfile -d '' -t curl_libs < <(python3 -c 'import json,sys; [print(v, end="\0") for v in json.loads(sys.argv[1])["libs"]]' "$resolution")
+-  echo "PacBrew libcurl: ${curl_libs[*]}"
+-fi
+ deps="$root/.deps/ps5"
+ 
+ cc() { PS5_PAYLOAD_SDK="$sdk" PS5_CLANG="$clang18" sh "$bp/tooling/prospero-clang18" "$@"; }
+@@ -201,38 +190,11 @@ cp "$root/assets/fonts/OFL.txt" "$out/licenses/NotoSans-OFL.txt"
+ cp "$root/assets/fonts/IBMPlexMono-OFL.txt" "$out/licenses/IBMPlexMono-OFL.txt"
+ cp "$root/vendor/imgui/LICENSE.txt" "$out/licenses/DearImGui-MIT.txt"
+ if [[ "$variant" == app ]]; then
+-  # Full storage access: upstream Lapy's one-shot helper, built for this exact
+-  # title by the boilerplate's pinned builder (it verifies the manifest).
+-  python3 "$bp/tools/build-lapy-helper.py" "$title" "$obj/lapy"
+-  cp "$obj/lapy/lapy.elf" "$obj/lapy/lapy-manifest.json" "$out/"
+-  cp "$obj/lapy/Lapy-MIT.txt" "$out/licenses/"
+   # Bundled libraries (sources fetched by tools/build-ps5-deps.sh).
+   cp "$root/.deps/build-ps5/libmicrohttpd-"*/COPYING "$out/licenses/libmicrohttpd-LGPL-2.1.txt"
+   cp "$root/.deps/build-ps5/libssh2-"*/COPYING "$out/licenses/libssh2-BSD.txt"
+   cp "$root/.deps/build-ps5/mbedtls-"*/LICENSE "$out/licenses/mbedTLS-Apache-2.0.txt"
+-  # The updater: self-updater.elf, the boilerplate's self-update helper made
+-  # chiral-ftp's (platform/ps5/self-updater), a payload for the console's loader,
+-  # sent by platform/ps5/update.cpp. Built with the payload SDK.
+-  make -s -C "$root/platform/ps5/self-updater" PS5_PAYLOAD_SDK="$sdk" ROOT="$root" \
+-    OUTPUT="$obj/self-updater/self-updater.elf"
+-  python3 "$bp/tools/validate-loader-elf.py" "$obj/self-updater/self-updater.elf"
+-  cp "$obj/self-updater/self-updater.elf" "$out/"
+   cp "$root/vendor/miniz/LICENSE" "$out/licenses/miniz-MIT.txt"
+-  # PacBrew's libcurl and what it links: their licences, which its prefix
+-  # doesn't carry, from each project at the version PacBrew v0.40.2 has.
+-  # Fetched once into .deps/ps5-licenses.
+-  notices="$root/.deps/ps5-licenses"
+-  mkdir -p "$notices"
+-  while read -r name url; do
+-    [[ -s "$notices/$name" ]] || curl -fsSL --retry 3 -o "$notices/$name" "$url"
+-    cp "$notices/$name" "$out/licenses/$name"
+-  done <<'LICENSES'
+-curl-MIT-like.txt https://raw.githubusercontent.com/curl/curl/curl-8_18_0/COPYING
+-OpenSSL-Apache-2.0.txt https://raw.githubusercontent.com/openssl/openssl/openssl-3.5.2/LICENSE.txt
+-zlib.txt https://raw.githubusercontent.com/madler/zlib/v1.3.1/LICENSE
+-zstd-BSD.txt https://raw.githubusercontent.com/facebook/zstd/v1.5.6/LICENSE
+-libpsl-MIT.txt https://raw.githubusercontent.com/rockdaboot/libpsl/0.21.5/COPYING
+-LICENSES
+ fi
+ "$tool" self --inspect --file "$out/eboot.bin" | tail -3
+ 

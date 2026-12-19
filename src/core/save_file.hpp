@@ -42,7 +42,7 @@ std::uint32_t crc32(std::string_view data);
 
 // Writes path via "path.tmp": write, fsync, close, rename (unlinking and
 // retrying if the rename fails). Returns an error or "".
-std::string write_atomic(const std::string &path, std::string_view data);
+std::string write_atomic(const std::string &path, std::string_view data, unsigned permissions = 0666);
 
 // Reads a whole file of at most max_bytes. Returns false if it is missing or
 // unreadable.

@@ -1,0 +1,74 @@
+diff --git a/src/concepts/garlic.cpp b/src/concepts/garlic.cpp
+index 87b9b1b..b1731ae 100644
+--- a/src/concepts/garlic.cpp
++++ b/src/concepts/garlic.cpp
+@@ -752,7 +752,7 @@ class Garlic final : public app::Concept
+ #if defined(__linux__)
+         const std::string path = std::string(HUI_SOURCE_DIR) + "/assets/branding/garlic-logo.png";
+ #else
+-        const std::string path = "/app0/assets/branding/garlic-logo.png";
++        const std::string path = "/app0/garlic/assets/branding/garlic-logo.png";
+ #endif
+         std::string bytes;
+         std::string error;
+diff --git a/src/garlic/worker.cpp b/src/garlic/worker.cpp
+index edf6548..902da26 100644
+--- a/src/garlic/worker.cpp
++++ b/src/garlic/worker.cpp
+@@ -65,7 +65,7 @@ void shutdown_network()
+ #endif
+ }
+ 
+-constexpr const char *kPayloadPath = "/app0/strings/payloads/garlic-savemgr.elf";
++constexpr const char *kPayloadPath = "/app0/garlic/strings/payloads/garlic-savemgr.elf";
+ 
+ Result failure(JobType type, const std::string &message)
+ {
+diff --git a/src/main.cpp b/src/main.cpp
+index dc7cbe4..aa6155e 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -42,7 +42,7 @@ extern "C" void hui_heap_stats(std::size_t *live_bytes, std::size_t *peak_bytes,
+ namespace
+ {
+ 
+-constexpr const char *kAssets = "/app0/assets";
++constexpr const char *kAssets = "/app0/garlic/assets";
+ // Settings live in the title's own save area.
+ constexpr const char *kDataRoot = "/download0/hui";
+ // Development output (the tour's pictures and report, the log). A title's
+@@ -51,10 +51,10 @@ constexpr const char *kDataRoot = "/download0/hui";
+ // /mnt/sandbox/<TITLE_ID>_000/download0/hui/dev, but cannot write there.
+ constexpr const char *kDevRoot = "/download0/hui/dev";
+ // Requests therefore come in through the install folder, which a PC can
+-// write: /data/homebrew/<TITLE_ID>/dev/request.txt is /app0/dev/request.txt
++// write: /data/homebrew/<TITLE_ID>/dev/request.txt is /app0/garlic/dev/request.txt
+ // here. One line: "tour <design id|all> <token>" or "quit - <token>". A
+ // request is honoured once per token (the last one is remembered in kDevRoot).
+-constexpr const char *kRequestPath = "/app0/dev/request.txt";
++constexpr const char *kRequestPath = "/app0/garlic/dev/request.txt";
+ // How long a finished tour stays up so the PC can copy its evidence (the
+ // storage is unmounted when the title closes) before the app closes itself.
+ constexpr double kCollectSeconds = 240.0;
+@@ -213,7 +213,7 @@ int main()
+         [&renderer](int width, int height, const std::uint8_t *rgba)
+         { return renderer.batch().create_texture(width, height, rgba); },
+         [&renderer](std::uint32_t texture) { renderer.batch().destroy_texture(texture); });
+-    const std::string version = read_content_version("/app0/sce_sys/param.json");
++    const std::string version = read_content_version("/app0/garlic/sce_sys/param.json");
+     shell.set_version(version);
+     sys::log("[HUI] version %s designs=%zu", version.empty() ? "unknown" : version.c_str(),
+              shell.concept_count());
+diff --git a/src/platform/ps5/system.cpp b/src/platform/ps5/system.cpp
+index da9d3ce..94edc9a 100644
+--- a/src/platform/ps5/system.cpp
++++ b/src/platform/ps5/system.cpp
+@@ -72,7 +72,7 @@ void quit()
+ {
+     log("[HUI] quit requested");
+     std::fflush(nullptr);
+-    const int refused = sceSystemServiceLoadExec("exit", nullptr);
++    const int refused = sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
+     log("[HUI] quit refused rc=0x%x", static_cast<unsigned>(refused));
+     park();
+ }

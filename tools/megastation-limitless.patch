@@ -1,0 +1,21 @@
+diff --git a/src/main.c b/src/main.c
+index 5dcf096..58deb0f 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -3411,6 +3411,16 @@ static void game_screen(PadState *pads)
+     static uint64_t menu_since;
+     static const uint64_t MENU_HOLD_US[3] = {0, 500000, 1000000};
+     const uint32_t first_pad = pads[0].buttons;
++#if defined(__PROSPERO__)
++    const uint32_t return_chord = BIT(BTN_L1) | BIT(BTN_R1) | BIT(BTN_L2) | BIT(BTN_R2) |
++                                  BIT(BTN_L3) | BIT(BTN_R3);
++    if ((first_pad & return_chord) == return_chord)
++    {
++        app_stop_game();
++        app.quit_requested = true;
++        return;
++    }
++#endif
+     const int menu_combo = app.global.menu_combo;
+     const bool menu_held = menu_combo == 1 ? (first_pad & BIT(BTN_L3)) && (first_pad & BIT(BTN_R3)) && !(first_pad & shoulders)
+                            : menu_combo == 2 ? touch_of[0] && !chord_of[0] && (first_pad & BIT(BTN_START))

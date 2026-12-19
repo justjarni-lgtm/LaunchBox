@@ -52,6 +52,11 @@ void quit()
     std::exit(0);
 }
 
+int launch_bundled_emulator(const char *)
+{
+    return kLaunchUnsupported;
+}
+
 int launch_app(const char *title_id)
 {
     std::fprintf(stderr, "[HUI] launch %s: not on a console\n", title_id);

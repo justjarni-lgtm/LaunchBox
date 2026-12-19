@@ -80,6 +80,8 @@ struct Ps2DiscIdentity
     std::string crc;
 };
 Ps2DiscIdentity ps2_iso_identity(const std::string &game);
+// Includes CHD when the build links libchdr. Run off the UI thread.
+Ps2DiscIdentity ps2_disc_identity(const std::string &game);
 
 std::string psp5_disc_id(const std::string &game);
 
@@ -227,6 +229,10 @@ struct Player
 // Every way this game can be played: each RetroArch core for its system,
 // Porpoise for a GameCube or Wii disc, PS5SX2 for a PS2 disc. In that order.
 std::vector<Player> players_for(const Emulator &emulator, const Title &game);
+// Executable for a bundled Retro port using the two-line launch request.
+const char *retro_runtime(const EmulatorApp *app);
+std::string retro_launch_request(const EmulatorApp &app, std::string_view rom);
+Player retro_player(const Emulator &emulator, const Title &game, std::string_view core);
 // One of the player's folders, for its emulator when that one is installed.
 // Returns how many games were added.
 int scan_game_folder(Emulator &emulator, const GameFolder &folder, std::vector<Title> *roms);
@@ -264,6 +270,8 @@ std::string game_arguments(const std::string &game);
 // (read through the disc's file system). Empty when it cannot be read.
 std::string xbox360_title_id(const std::string &path);
 std::string xbox_title_id(const std::string &path);
+// The title ID named by an Eglantine game file, when it is unambiguous.
+std::string eglantine_title_id(std::string_view path);
 // The title ID in the start of an Xbox 360 executable (its XEX2 header's
 // execution info), or empty.
 std::string xex_title_id(std::string_view head);

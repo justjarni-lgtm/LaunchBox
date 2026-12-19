@@ -39,6 +39,20 @@ enum class Source : std::uint8_t
     payload,   // an ELF for the console's ELF loader, from a payloads folder (scan_payloads)
 };
 
+struct BundledUtility
+{
+    const char *id;
+    const char *name;
+    const char *path;
+};
+
+inline constexpr BundledUtility kBundledUtilities[] = {
+    {"LMTL00001", "Chiral FTP", "/app0/chiral-ftp.bin"},
+    {"LMTL00002", "Art Swap", "/app0/artswap.bin"},
+    {"LMTL00003", "Garlic Save Companion", "/app0/garlic.bin"},
+    {"LMTL00004", "Torrent & DL", "/app0/torrent-dl.bin"},
+};
+
 struct Title
 {
     std::string id;       // "PPSA01234"
@@ -155,12 +169,18 @@ struct Emulator
     // The app a game for an emulator starts in (Title::launcher).
     const EmulatorApp *app_of(const Title &title) const
     {
+        const EmulatorApp *fallback = nullptr;
         for (const EmulatorApp &app : apps)
         {
-            if (app.title_id == title.launcher)
-                return &app;
+            if (app.title_id != title.launcher)
+                continue;
+            if (fallback == nullptr)
+                fallback = &app;
+            for (const auto &system : app.systems)
+                if (system == title.system)
+                    return &app;
         }
-        return nullptr;
+        return fallback;
     }
 };
 

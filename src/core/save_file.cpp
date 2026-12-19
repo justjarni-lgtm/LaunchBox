@@ -84,7 +84,7 @@ Decoded decode(Kind kind, std::string_view data)
     Decoded result;
     if (data.size() < kHeader + kTrailer || std::memcmp(data.data(), kMagic, 4) != 0)
     {
-        result.error = "not an ORION Media Center save";
+        result.error = "Invalid Limitless save header";
         return result;
     }
     if (get_u16(data, 6) != static_cast<std::uint16_t>(kind))
@@ -109,16 +109,22 @@ Decoded decode(Kind kind, std::string_view data)
     return result;
 }
 
-std::string write_atomic(const std::string &path, std::string_view data)
+std::string write_atomic(const std::string &path, std::string_view data, unsigned permissions)
 {
     const std::string temporary = path + ".tmp";
     // Open to everyone: on a console the app's files belong to its own user,
     // and a player's FTP server (another user) must be able to replace and
     // delete them. fchmod, as the process's umask trims the mode.
-    const int fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    const int fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, permissions);
     if (fd < 0)
         return errno_text("open");
-    ::fchmod(fd, 0666);
+    if (::fchmod(fd, permissions) != 0 && permissions != 0666)
+    {
+        const auto error = errno_text("fchmod");
+        ::close(fd);
+        ::unlink(temporary.c_str());
+        return error;
+    }
     std::size_t written = 0;
     while (written < data.size())
     {

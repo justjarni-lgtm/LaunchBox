@@ -1,0 +1,113 @@
+diff --git a/examples/artswap/kit/program.cpp b/examples/artswap/kit/program.cpp
+index 35bb7d4..e72a985 100644
+--- a/examples/artswap/kit/program.cpp
++++ b/examples/artswap/kit/program.cpp
+@@ -23,7 +23,7 @@
+ #include <memory>
+ 
+ #ifndef PS5_APP_ROOT
+-#define PS5_APP_ROOT "/app0"
++#define PS5_APP_ROOT "/app0/artswap"
+ #endif
+ 
+ namespace
+diff --git a/ps5/src/main.cpp b/ps5/src/main.cpp
+index 6d9badc..bd624af 100644
+--- a/ps5/src/main.cpp
++++ b/ps5/src/main.cpp
+@@ -41,7 +41,7 @@ extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(Vk
+ 
+ /* The title's folder: /app0 on the console, a build folder in the host reference build */
+ #ifndef PS5_APP_ROOT
+-#define PS5_APP_ROOT "/app0"
++#define PS5_APP_ROOT "/app0/artswap"
+ #endif
+ 
+ namespace {
+@@ -371,6 +371,7 @@ void runMenu()
+ 
+ int main()
+ {
++	vks::tools::resourcePath = PS5_APP_ROOT;
+ 	platform_init(PS5_TITLE_NAME);
+ 	// The samples report on std::cout and std::cerr: both reach klog
+ 	std::cout.rdbuf(std::cerr.rdbuf());
+diff --git a/ps5/src/platform.c b/ps5/src/platform.c
+index faa86cf..666c7ea 100644
+--- a/ps5/src/platform.c
++++ b/ps5/src/platform.c
+@@ -20,6 +20,31 @@
+ #include <string.h>
+ #include <time.h>
+ 
++int sceVideoOutSubmitChangeBufferAttribute2(int32_t handle, int32_t set,
++                                           const void *attribute, const void *options);
++int sceVideoOutGetOutputStatus(int32_t handle, void *status);
++
++int ps5_title_videoout_change_attribute(int32_t handle, int32_t set, const void *attribute)
++{
++   return sceVideoOutSubmitChangeBufferAttribute2(handle, set, attribute, NULL);
++}
++
++int ps5_title_videoout_output_status(int32_t handle, void *status)
++{
++   return sceVideoOutGetOutputStatus(handle, status);
++}
++
++/* Art Swap uses a fixed-rate swapchain. */
++int ps5_title_videoout_vrr_unpeg(int32_t handle)
++{
++   (void)handle;
++   return -1;
++}
++
++/* RADV uses these optional hooks for diagnostics. */
++void ps5_title_thread_named(const char *name) { (void)name; }
++void ps5_title_breadcrumb(const char *text) { (void)text; }
++
+ int sceSystemServiceHideSplashScreen(void);
+ int sceSystemServiceLoadExec(const char *path, const char *const *argv);
+ int sceUserServiceInitialize(const void *params);
+@@ -83,7 +108,7 @@ catchReturnFromMain(int status)
+ {
+    say("exit status %d: asking the shell to close the title", status);
+    fflush(NULL);
+-   (void)sceSystemServiceLoadExec("exit", NULL);
++   (void)sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
+    for (;;)
+       sceKernelUsleep(100000);
+ }
+diff --git a/ps5/ui/kit.cpp b/ps5/ui/kit.cpp
+index b960183..9eed052 100644
+--- a/ps5/ui/kit.cpp
++++ b/ps5/ui/kit.cpp
+@@ -190,7 +190,7 @@ void Kit::light_bar(hui::gfx::Color color)
+ namespace {
+ 
+ #ifndef PS5_APP_ROOT
+-#define PS5_APP_ROOT "/app0"
++#define PS5_APP_ROOT "/app0/artswap"
+ #endif
+ const char *const themeFolder = PS5_APP_ROOT "/hui";
+ const char *const themePath = PS5_APP_ROOT "/hui/theme.txt";
+diff --git a/ps5/ui/overlay_theme.cpp b/ps5/ui/overlay_theme.cpp
+index af57e87..895c6dd 100644
+--- a/ps5/ui/overlay_theme.cpp
++++ b/ps5/ui/overlay_theme.cpp
+@@ -12,6 +12,7 @@
+  */
+ 
+ #include "kit.hpp"
++#include "VulkanTools.h"
+ 
+ namespace {
+ 
+@@ -91,7 +92,7 @@ void ps5StyleOverlay(ImGuiStyle &style)
+ bool ps5OverlayFont(std::string &path, float &size)
+ {
+ 	// The theme's label face, in the TTF the kit was baked from
+-	const std::string fonts = std::string(VK_EXAMPLE_ASSETS_DIR) + "hui/fonts/";
++	const std::string fonts = getAssetPath() + "hui/fonts/";
+ 	switch (ps5ui::active_theme().label) {
+ 	case hui::ui::FontRole::pixel:
+ 		path = fonts + "PressStart2P-Regular.ttf";

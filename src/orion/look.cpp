@@ -77,7 +77,8 @@ constexpr Swatch kAccents[] = {
     {i18n::marked("Ice"), 0x8fe3ff, 0},      {i18n::marked("Teal"), 0x3fe0c5, 0},
     {i18n::marked("Lavender"), 0xa9b8ff, 0}, {i18n::marked("Gold"), 0xffc94a, 0},
     {i18n::marked("Rose"), 0xff7aa8, 0},     {i18n::marked("Lime"), 0xb6f36a, 0},
-    {i18n::marked("White"), 0xffffff, 0},
+    {i18n::marked("White"), 0xffffff, 0},    {i18n::marked("Orchid"), 0xc678ef, 0},
+    {i18n::marked("Coral"), 0xff8a6a, 0},    {i18n::marked("Sapphire"), 0x598cff, 0},
 };
 
 std::string file_of(const std::string &state_dir)

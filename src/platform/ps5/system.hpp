@@ -34,6 +34,9 @@ void sleep_us(std::uint32_t microseconds);
 // Parks if the request is refused.
 [[noreturn]] void quit();
 
+// Replace Limitless with the bundled emulator runtime in the same title.
+int launch_bundled_emulator(const char *path);
+
 // True on the console, false in the PC builds (tests and pictures).
 bool on_console();
 

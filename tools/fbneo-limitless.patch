@@ -1,0 +1,243 @@
+diff --git a/ps5/coreorbis/main-boot.cpp b/ps5/coreorbis/main-boot.cpp
+index f1ec0c7..7c89f59 100644
+--- a/ps5/coreorbis/main-boot.cpp
++++ b/ps5/coreorbis/main-boot.cpp
+@@ -36,6 +36,7 @@
+ 
+ #include <cstdint>
+ #include <cstdio>
++#include <cstring>
+ #include <cstdlib>
+ #include <cstring>
+ #include <new>
+@@ -53,7 +54,7 @@
+ 
+ namespace
+ {
+-void WritePid()
++[[maybe_unused]] void WritePid()
+ {
+ 	const std::string path = OrbisRoot() + "/pid.txt";
+ 	if (FILE* f = fopen(path.c_str(), "w"))
+@@ -161,7 +162,7 @@ bool PlayGame(const std::string& rom, bool from_command_line)
+ 
+ // Once a day the helper looks for a newer release on GitHub (ProsperoUpdate.h); when there is one, it says so in a
+ // notification (Settings, SYSTEM, Updates installs it). <root>/update-check.txt holds the time of the last look.
+-void AutoCheckUpdates()
++[[maybe_unused]] void AutoCheckUpdates()
+ {
+ 	const std::string stamp = OrbisRoot() + "/update-check.txt";
+ 	long long last = 0;
+@@ -194,7 +195,7 @@ void AutoCheckUpdates()
+ 	OrbisLogClose();
+ 	fflush(stdout);
+ 	fflush(stderr);
+-	const int rc = sceSystemServiceLoadExec("exit", nullptr);
++	const int rc = sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
+ 	if (rc == 0)
+ 		for (int i = 0; i < 100; i++)
+ 			usleep(100 * 1000);
+@@ -220,7 +221,7 @@ __attribute__((noinline)) int ThrowForSelfTest(int v)
+ 	return v;
+ }
+ 
+-void ExceptionSelfTest()
++[[maybe_unused]] void ExceptionSelfTest()
+ {
+ 	if (!OrbisLogEnabled())
+ 		return;
+@@ -281,7 +282,7 @@ void ExceptionSelfTest()
+ }
+ #endif
+ 
+-int Run(int argc, char** argv)
++int Run(int, char**)
+ {
+ 	setvbuf(stdout, nullptr, _IOLBF, 0);
+ 	crashlog::Install();
+@@ -289,35 +290,35 @@ int Run(int argc, char** argv)
+ 	OrbisLog("[boot] FBNeo PS5 %s, FBNeo %s (built %s %s), pid %d", FBNEO_PS5_VERSION, FBNEO_CORE_VERSION, __DATE__,
+ 		__TIME__, int(getpid()));
+ 
+-	// Covers first, as PS5SX2 (orbis_frontend_prefetch_covers, 30 s, before its jailbreak): HTTPS works here,
+-	// and after the jailbreak it failed on the console (fe_prefetch.h).
+-	const fe::PrefetchResult prefetch = fe::PrefetchCovers(30.0);
+-
+-	// out of the sandbox, like PS5SX2: before it the app sees no /data and no USB drives
+-	FBNEO_STAGE(Boot, "jailbreak");
+-	std::string how;
+-	const bool freed = jailbreak::RequestForSelf(how);
+-	OrbisLog("[boot] jailbreak: %s", freed ? how.c_str() : "nobody answered");
++	constexpr char request[] = "/app0/fbneo/launch-once.txt";
++	char path[4096]{}, id[32]{};
++	FILE* input = fopen(request, "r");
++	if (!input)
++		return 1;
++	const bool read = fgets(path, sizeof(path), input) && fgets(id, sizeof(id), input);
++	fclose(input);
++	if (unlink(request) != 0 || !read || path[0] != '/')
++		return 1;
++	char* newline = strchr(path, '\n');
++	if (!newline || strchr(path, '\r'))
++		return 1;
++	*newline = 0;
++	if (!OrbisIsFile(path))
++		return 1;
+ 	const bool have_data = OrbisPathsInit();
+-	OrbisLogOpen(); // also writes the lines above
+-#ifndef __PROSPERO__
+-	if (const char* e = getenv("FBNEO_HOST_CRASH_TEST"); e && *e == '1')
+-		CrashForTest();
+-#endif
+-	ExceptionSelfTest();
+-	fe::SavePrefetched(prefetch);
+-	fe::RememberPrefetch(prefetch);
+-	// the shelf downloads nothing after the jailbreak (PS5SX2's download_usb_only); without one (the host
+-	// tests, no helper) it still does
+-	fe::SetShelfDownloads(!freed);
+-	if (!have_data)
+-		OrbisLog("[boot] can't create %s: no access to /data", OrbisRoot().c_str());
+-	else
++	OrbisLogOpen();
++	fe::SetShelfDownloads(false);
++	fe::Config().Load();
++	const std::string game_id(id);
++	if (game_id.size() != 17 || game_id.compare(0, 4, "rom-") != 0 || game_id.back() != '\n' ||
++		game_id.substr(4, 12).find_first_not_of("0123456789abcdef") != std::string::npos)
++		return 1;
++	const std::string profiles = OrbisRoot() + "/game-settings";
++	if (have_data && OrbisMkdirs(profiles))
+ 	{
+-		WritePid();
+-		AutoCheckUpdates();
++		fe::UseGameProfile(profiles + "/" + game_id.substr(0, 16) + ".ini");
++		fe::Config().Load();
+ 	}
+-	fe::Config().Load();
+ 
+ 	if (have_data)
+ 	{
+@@ -374,19 +375,7 @@ int Run(int argc, char** argv)
+ 		return 1;
+ 	}
+ 
+-	const bool from_command_line = argc > 1 && argv[1] && OrbisIsFile(argv[1]);
+-	std::string rom = from_command_line ? argv[1] : "";
+-	for (;;)
+-	{
+-		if (rom.empty())
+-			rom = fe::Shelf();
+-		if (rom.empty())
+-			break; // OPTIONS on the shelf
+-		const bool again = PlayGame(rom, from_command_line);
+-		rom.clear();
+-		if (!again)
+-			break;
+-	}
++	PlayGame(path, true);
+ 
+ 	OrbisLog("[boot] leaving");
+ 	fe::ShelfShutdown();
+diff --git a/ps5/frontend/fe_emu.cpp b/ps5/frontend/fe_emu.cpp
+index 940f99e..3f289b4 100644
+--- a/ps5/frontend/fe_emu.cpp
++++ b/ps5/frontend/fe_emu.cpp
+@@ -1441,7 +1441,14 @@ bool LoadGame(const std::string& path, std::string* error)
+ 		set = set.substr(0, set.size() - 3);
+ 	for (char& c : set)
+ 		c = char(tolower(uint8_t(c)));
+-	const int drv = burn::FindDriver(set);
++	int drv = burn::FindDriver(set);
++	if (drv < 0 && hash == std::string::npos && set.rfind("ngp_", 0) != 0)
++	{
++		const auto pocket = "ngp_" + set;
++		drv = burn::FindDriver(pocket);
++		if (drv >= 0)
++			set = pocket;
++	}
+ 	if (drv < 0)
+ 	{
+ 		OrbisLog("[emu] could not start %s: no FBNeo driver is called %s", path.c_str(), set.c_str());
+@@ -1451,7 +1458,8 @@ bool LoadGame(const std::string& path, std::string* error)
+ 	}
+ 	const std::string dir = zip.substr(0, zip.find_last_of('/'));
+ 	auto find = [&](const std::string& name) {
+-		if (name == set && hash == std::string::npos)
++		if (hash == std::string::npos &&
++			(name == set || (set.rfind("ngp_", 0) == 0 && name == set.substr(4))))
+ 			return zip;
+ 		std::string p = fe::FindSetZip(name);
+ 		// not scanned (a game started from the command line): beside the game
+@@ -1937,7 +1945,17 @@ FrameResult RunFrame()
+ 
+ 	// -- the pause menu's combination (controller 1, whatever player it plays)
+ 	ps5input::Poll();
+-	const uint32_t raw = ps5input::Pad(0).raw_buttons;
++	const auto& controller = ps5input::Pad(0);
++	const uint32_t raw = controller.raw_buttons;
++	uint32_t exit_buttons = raw;
++	if (controller.l2 >= 200) exit_buttons |= SCE_PAD_BUTTON_L2;
++	if (controller.r2 >= 200) exit_buttons |= SCE_PAD_BUTTON_R2;
++	constexpr uint32_t return_chord = SCE_PAD_BUTTON_L1 | SCE_PAD_BUTTON_R1 |
++	                                SCE_PAD_BUTTON_L2 | SCE_PAD_BUTTON_R2 |
++	                                SCE_PAD_BUTTON_L3 | SCE_PAD_BUTTON_R3;
++	if ((exit_buttons & return_chord) == return_chord)
++		return FrameResult::Stopped;
++
+ 	WatchPads();
+ 	// each controller is let through once it has let go of the buttons the menus use
+ 	const uint32_t menu_buttons = SCE_PAD_BUTTON_L3 | SCE_PAD_BUTTON_R3 | SCE_PAD_BUTTON_CROSS | SCE_PAD_BUTTON_CIRCLE |
+@@ -1949,8 +1967,10 @@ FrameResult RunFrame()
+ 			g.wait_release &= ~(1u << c);
+ 	const uint32_t pressed = raw & ~g.prev_p1;
+ 	g.prev_p1 = raw;
+-	const uint32_t menu_combo = SCE_PAD_BUTTON_L3 | SCE_PAD_BUTTON_R3;
+-	if ((raw & menu_combo) == menu_combo && (pressed & menu_combo))
++	constexpr uint32_t menu_combo = SCE_PAD_BUTTON_L3 | SCE_PAD_BUTTON_R3;
++	constexpr uint32_t limitless_menu = SCE_PAD_BUTTON_L1 | SCE_PAD_BUTTON_OPTIONS;
++	if (((raw & limitless_menu) == limitless_menu && (pressed & limitless_menu)) ||
++	    ((raw & menu_combo) == menu_combo && (pressed & menu_combo)))
+ 	{
+ 		PictureIdle(); // the last frame drawn before the menu draws
+ 		return FrameResult::OpenMenu;
+diff --git a/ps5/frontend/fe_settings.cpp b/ps5/frontend/fe_settings.cpp
+index f89ddcc..ce8fc27 100644
+--- a/ps5/frontend/fe_settings.cpp
++++ b/ps5/frontend/fe_settings.cpp
+@@ -14,9 +14,11 @@ namespace fe
+ {
+ namespace
+ {
++std::string profile;
++
+ std::string IniPath()
+ {
+-	return OrbisRoot() + "/fbneo-ps5.ini";
++	return profile.empty() ? OrbisRoot() + "/fbneo-ps5.ini" : profile;
+ }
+ 
+ int Clamp(int v, int lo, int hi)
+@@ -86,6 +88,11 @@ void FixPadPlayers(int* players, unsigned named, const int* base, const char* fi
+ 		}
+ }
+ 
++void UseGameProfile(const std::string& path)
++{
++	profile = path;
++}
++
+ Settings& Config()
+ {
+ 	static Settings s;
+diff --git a/ps5/frontend/fe_settings.h b/ps5/frontend/fe_settings.h
+index e2b122f..1a46080 100644
+--- a/ps5/frontend/fe_settings.h
++++ b/ps5/frontend/fe_settings.h
+@@ -6,6 +6,7 @@
+ 
+ namespace fe
+ {
++void UseGameProfile(const std::string& path);
+ struct Settings
+ {
+ 	// video

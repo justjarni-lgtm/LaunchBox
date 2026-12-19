@@ -276,8 +276,8 @@ int main()
     // there from the start, so it can be edited over FTP.
     if (std::string keys; !save::read_file("/data/orion/keys.txt", &keys, 64u << 10))
         save::write_atomic("/data/orion/keys.txt",
-                           "# ORION's keys for other services, one a line. Paste a key after\n"
-                           "# the = and take the # away, then open ORION again.\n"
+                           "# Limitless's keys for other services, one a line. Paste a key after\n"
+                           "# the = and take the # away, then open Limitless again.\n"
                            "# steamgriddb = \n");
 
     // ORION under a new title ID has a save area of its own: the console
@@ -440,6 +440,19 @@ int main()
         for (library::Title &program :
              library::scan_payloads({titles.state_dir + "/payloads", "/data/payloads"}))
             titles.titles.push_back(std::move(program));
+        for (const auto &utility : library::kBundledUtilities)
+        {
+            struct stat info = {};
+            if (::stat(utility.path, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0)
+                continue;
+            library::Title title;
+            title.id = utility.id;
+            title.name = utility.name;
+            title.path = utility.path;
+            title.homebrew = true;
+            title.category = library::Category::app;
+            titles.titles.push_back(std::move(title));
+        }
         titles.themes_dir = std::string(kAssets) + "/themes";
         titles.offer_setup = true;
         library::prefer_saved_icons(titles, titles.state_dir + "/icons");
@@ -755,7 +768,7 @@ int main()
             }
             library::load_icons(titles, renderer.batch());
             ++titles.generation;
-            sys::log("[ORION] emulators scanned again: %zu apps, %d games",
+            sys::log("[Limitless] emulators scanned again: %zu apps, %d games",
                      titles.emulator.apps.size(), games);
         }
         // The player renamed titles.
@@ -820,7 +833,7 @@ int main()
                 library::load_icons(titles, renderer.batch());
                 ++titles.generation;
             }
-            sys::log("[ORION] %d downloaded games joined the library", added);
+            sys::log("[Limitless] %d downloaded games joined the library", added);
         }
         if (shell.take_custom_art_change())
         {

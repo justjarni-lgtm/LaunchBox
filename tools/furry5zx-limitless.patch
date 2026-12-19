@@ -1,0 +1,251 @@
+diff --git a/ps5/app/app.c b/ps5/app/app.c
+index 392fed8..63e69de 100644
+--- a/ps5/app/app.c
++++ b/ps5/app/app.c
+@@ -19,7 +19,7 @@ static char const *const menu_labels[MI_COUNT] = {
+     [MI_CAT_CONTROLS] = "Controls",
+     [MI_CAT_DISPLAY] = "Picture and start-up",
+     [MI_IMPORT] = "Import games from USB",
+-    [MI_EXIT] = "Exit to PS5",
++    [MI_EXIT] = "Exit to Limitless",
+     [MI_SAVE] = "Save state",
+     [MI_LOADSTATE] = "Load state",
+     [MI_SHOT] = "Take a screenshot",
+@@ -90,16 +90,17 @@ clampi(int v, int lo, int hi)
+ }
+ 
+ static void
+-settings_load(struct app *a)
++settings_apply(struct app *a, const char *path)
+ {
+-    char path[320], key[32];
++    char line[128], key[32];
+     int value;
+-    a->set = (struct settings){.model = 0, .joystick = CJ_KEMPSTON, .welcome = 1};
+-    snprintf(path, sizeof(path), "%s/config/settings.txt", a->env.data_dir);
+     FILE *f = fopen(path, "r");
+     if (!f)
+         return;
+-    while (fscanf(f, "%31s %d", key, &value) == 2) {
++    while (fgets(line, sizeof(line), f)) {
++        if (sscanf(line, "%31[^= ]=%d", key, &value) != 2 &&
++            sscanf(line, "%31s %d", key, &value) != 2)
++            continue;
+         /* (an older "model" line is left behind: it was never a deliberate choice) */
+         if (!strcmp(key, "machine"))
+             for (int i = 0; i < CHOICES; i++)
+@@ -119,18 +120,34 @@ settings_load(struct app *a)
+     fclose(f);
+ }
+ 
++static void settings_load(struct app *a) {
++    char path[320];
++    a->set = (struct settings){.model = 0, .joystick = CJ_KEMPSTON, .welcome = 1};
++    snprintf(path, sizeof(path), "%s/config/settings.txt", a->env.data_dir);
++    settings_apply(a, path);
++    if (a->env.direct_profile)
++        settings_apply(a, a->env.direct_profile);
++}
++
+ void
+ app_settings_save(struct app *a)
+ {
+     char path[320], tmp[330];
+-    snprintf(path, sizeof(path), "%s/config/settings.txt", a->env.data_dir);
++    if (a->env.direct_profile)
++        snprintf(path, sizeof(path), "%s", a->env.direct_profile);
++    else
++        snprintf(path, sizeof(path), "%s/config/settings.txt", a->env.data_dir);
+     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+     FILE *f = fopen(tmp, "w");
+     if (!f) {
+         a->env.log("settings: cannot write %s", tmp);
+         return;
+     }
+-    fprintf(f, "machine %d\njoystick %d\narrows %d\npicture %d\nsize %d\nclassic %d\ntab %d\nsort %d\nview %d\nwelcome %d\nfilter %d\n", a->set.model,
++    if (a->env.direct_profile)
++        fprintf(f, "machine=%d\njoystick=%d\narrows=%d\npicture=%d\nsize=%d\nclassic=%d\n",
++                a->set.model, a->set.joystick, a->set.arrows, a->set.picture, a->set.size, a->set.classic);
++    else
++        fprintf(f, "machine %d\njoystick %d\narrows %d\npicture %d\nsize %d\nclassic %d\ntab %d\nsort %d\nview %d\nwelcome %d\nfilter %d\n", a->set.model,
+             a->set.joystick, a->set.arrows, a->set.picture, a->set.size, a->set.classic, a->set.tab, a->set.sort, a->set.view,
+             a->set.welcome, a->set.filter);
+     fclose(f);
+@@ -165,7 +182,7 @@ database_thread(void *arg)
+ struct app *
+ app_create(struct app_env const *env)
+ {
+-    static char const *const folders[] = {"roms", "downloads", "art", "config", "logs", "tmp", "states", "screenshots"};
++    static char const *const folders[] = {"roms", "downloads", "art", "config", "logs", "tmp", "states", "screenshots", "game-settings"};
+     struct app *a = calloc(1, sizeof(*a));
+     char path[320];
+     if (!a)
+@@ -190,6 +207,11 @@ app_create(struct app_env const *env)
+     emu_reset(a->set.model ? a->set.model : 48);
+     emu_pause(true);
+     a->paused = true;
++    if (env->direct_path) {
++        const char *name = strrchr(env->direct_path, '/');
++        app_play(a, env->direct_path, name ? name + 1 : env->direct_path, 0, 0);
++        return a;
++    }
+     snprintf(path, sizeof(path), "%s/art", env->data_dir);
+     fetch_start(path, env->log, env->threaded);
+     covers_start(env->log, env->threaded);
+@@ -334,7 +356,10 @@ menu_input(struct app *a, struct nav const *n)
+         }
+     switch (item) {
+     case MI_RESUME: app_go(a, SC_PLAY); break;
+-    case MI_GAMES: home_open(a); break;
++    case MI_GAMES:
++        if (a->env.direct_path) a->exit = true;
++        else home_open(a);
++        break;
+     case MI_IMPORT: home_import(a); break;
+     case MI_SAVE: play_states_open(a, false); break;
+     case MI_LOADSTATE: play_states_open(a, true); break;
+@@ -474,7 +499,9 @@ input(struct app *a, struct app_input const *in, double now, struct emu_status c
+             play_osk_toggle(a);
+         bool fast = fast_key || (pad & PAD_R2);
+         bool rewind = back_key || (pad & PAD_L2);
+-        if (menu_key || esc_key || (in->pressed & PAD_OPTIONS)) {
++        const uint32_t menu_chord = PAD_L1 | PAD_OPTIONS;
++        const bool universal_menu = (pad & menu_chord) == menu_chord && (in->pressed & menu_chord);
++        if (menu_key || esc_key || (in->pressed & PAD_OPTIONS) || universal_menu) {
+             app_open_menu(a);
+             ci = (struct core_input){.extended_key = -1};
+             fast = false;
+diff --git a/ps5/app/app.h b/ps5/app/app.h
+index 43f0a61..cd31c97 100644
+--- a/ps5/app/app.h
++++ b/ps5/app/app.h
+@@ -37,6 +37,8 @@ struct app_env {
+     char data_dir[200];   /* writable: roms/, downloads/, art/, config/, logs/, tmp/ */
+     char asset_dir[200];  /* read only: /app0/assets on the console (db/zxdb.txt, demo/, fonts/) */
+     void (*log)(char const *fmt, ...);
++    char const *direct_path;
++    char const *direct_profile;
+     bool threaded;        /* false: the harness steps the emulator itself */
+ };
+ 
+diff --git a/ps5/platform/main_ps5.c b/ps5/platform/main_ps5.c
+index 56c9c60..02cc29b 100644
+--- a/ps5/platform/main_ps5.c
++++ b/ps5/platform/main_ps5.c
+@@ -33,6 +33,25 @@ int sceKernelDebugOutText(int channel, char const *text);
+ int ps5_klog_capture_stderr(char const *prefix);
+ 
+ /* SDK imports used here (the link recipe checks every one is exported by a module the title loads) */
++int sceVideoOutSubmitChangeBufferAttribute2(int32_t handle, int32_t set, const void *attribute, const void *options);
++int ps5_title_videoout_change_attribute(int32_t handle, int32_t set, const void *attribute)
++{
++    return sceVideoOutSubmitChangeBufferAttribute2(handle, set, attribute, NULL);
++}
++
++int sceVideoOutGetOutputStatus(int32_t handle, void *status);
++int ps5_title_videoout_output_status(int32_t handle, void *status)
++{
++    return sceVideoOutGetOutputStatus(handle, status);
++}
++
++/* This title uses a fixed-rate swapchain. */
++int ps5_title_videoout_vrr_unpeg(int32_t handle)
++{
++    (void)handle;
++    return -1;
++}
++
+ int sceSystemServiceHideSplashScreen(void);
+ int sceSystemServiceLoadExec(char const *path, char *const argv[]);
+ int scePadInit(void);
+@@ -142,6 +161,8 @@ pad_poll(struct app_input *in, double now)
+     }
+     in->connected = true;
+     held = d.buttons & ~(PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT);
++    if (d.l2 >= 200) held |= PAD_L2;
++    if (d.r2 >= 200) held |= PAD_R2;
+     /* Left stick as a D-pad. Running needs only a light push (about 35%); up and down need half way and a mostly
+        vertical push, so running past a ladder at a slight angle does not grab it. */
+     int sx = d.lx - 128, sy = d.ly - 128;
+@@ -210,6 +231,10 @@ DEVICE_COMMANDS(DECLARE)
+ static PFN_vkCreateInstance vkCreateInstance;
+ static PFN_vkEnumerateInstanceExtensionProperties vkEnumerateInstanceExtensionProperties;
+ 
++/* RADV's optional diagnostic hooks are local to the title. */
++void ps5_title_thread_named(const char *name) { report("RADV thread: %s", name); }
++void ps5_title_breadcrumb(const char *text) { report("RADV: %s", text); }
++
+ static bool
+ vk_start(struct vkr_ctx *ctx, VkSwapchainKHR *swapchain, VkImage *images, VkImageView *views, uint32_t *image_count,
+          VkCommandBuffer *cmd, VkFence *fence, VkSemaphore *acquired, VkSemaphore *rendered)
+@@ -406,6 +431,20 @@ main(void)
+     bool audio_started = false;
+     char const *data_dir;
+     char logpath[300];
++    const char *request = "/app0/furry5zx/launch-once.txt";
++    char rom[4096], id[32], profile[300];
++    FILE *launch = fopen(request, "r");
++    int received = launch && fgets(rom, sizeof(rom), launch) && fgets(id, sizeof(id), launch);
++    if (launch) fclose(launch);
++    char *newline = received ? strchr(rom, '\n') : NULL;
++    if (!received || unlink(request) != 0 || !newline || rom[0] != '/' ||
++        strlen(id) != 17 || id[16] != '\n' || strncmp(id, "rom-", 4) ||
++        strspn(id + 4, "0123456789abcdef") != 12) {
++        sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
++        return 1;
++    }
++    *newline = 0;
++    id[16] = 0;
+     data_dir = dir_writable(DATA_DIR) ? DATA_DIR : FALLBACK_DIR;
+ 
+     ps5_klog_capture_stderr("[" APP_SLUG ":stderr] ");
+@@ -417,12 +456,12 @@ main(void)
+     report(APP_NAME " starts; data dir %s", data_dir);
+ 
+     memset(&ctx, 0, sizeof(ctx));
+-    ctx.font_path[VKR_DISPLAY] = "/app0/assets/fonts/Fraunces-Bold.ttf";
+-    ctx.font_path[VKR_DISPLAY_SEMI] = "/app0/assets/fonts/Fraunces-SemiBold.ttf";
+-    ctx.font_path[VKR_SANS] = "/app0/assets/fonts/DMSans-Medium.ttf";
+-    ctx.font_path[VKR_SANS_BOLD] = "/app0/assets/fonts/DMSans-Bold.ttf";
+-    ctx.font_path[VKR_MONO] = "/app0/assets/fonts/JetBrainsMono-Medium.ttf";
+-    ctx.font_path[VKR_MONO_BOLD] = "/app0/assets/fonts/JetBrainsMono-Bold.ttf";
++    ctx.font_path[VKR_DISPLAY] = "/app0/furry5zx/assets/fonts/Fraunces-Bold.ttf";
++    ctx.font_path[VKR_DISPLAY_SEMI] = "/app0/furry5zx/assets/fonts/Fraunces-SemiBold.ttf";
++    ctx.font_path[VKR_SANS] = "/app0/furry5zx/assets/fonts/DMSans-Medium.ttf";
++    ctx.font_path[VKR_SANS_BOLD] = "/app0/furry5zx/assets/fonts/DMSans-Bold.ttf";
++    ctx.font_path[VKR_MONO] = "/app0/furry5zx/assets/fonts/JetBrainsMono-Medium.ttf";
++    ctx.font_path[VKR_MONO_BOLD] = "/app0/furry5zx/assets/fonts/JetBrainsMono-Bold.ttf";
+     ctx.log = report;
+     if (!vk_start(&ctx, &swapchain, images, views, &image_count, &cmd, &fence, &acquired, &rendered)) {
+         report("ABORT: Vulkan failed");
+@@ -436,7 +475,10 @@ main(void)
+ 
+     memset(&env, 0, sizeof(env));
+     snprintf(env.data_dir, sizeof(env.data_dir), "%s", data_dir);
+-    snprintf(env.asset_dir, sizeof(env.asset_dir), "/app0/assets");
++    snprintf(env.asset_dir, sizeof(env.asset_dir), "/app0/furry5zx/assets");
++    snprintf(profile, sizeof(profile), "%s/game-settings/%s.ini", data_dir, id);
++    env.direct_path = rom;
++    env.direct_profile = profile;
+     env.log = report;
+     env.threaded = true;
+     {
+@@ -468,6 +510,9 @@ main(void)
+             uint32_t index;
+             VkResult r;
+             pad_poll(&in, t0);
++            const uint32_t return_chord = 0x00000f06u; /* L1, R1, L2, R2, L3, R3 */
++            if ((in.held & return_chord) == return_chord)
++                break;
+             kbd_snapshot(&in.kbd);
+             app_frame(g_app, &in, t0, vkr);
+ 
+@@ -541,7 +586,7 @@ main(void)
+     }
+     pthread_mutex_unlock(&g_log_lock);
+     /* Ask the system to close us (a plain _exit ends in SIGSYS inside libkernel and shows a crash dialog). */
+-    sceSystemServiceLoadExec("exit", NULL);
++    sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
+     for (int i = 0; i < 100; i++)
+         usleep(100 * 1000);
+     _exit(0);

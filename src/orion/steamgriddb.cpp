@@ -110,7 +110,7 @@ std::string write_service_key(const std::string &state_dir, std::string_view ser
         }
     }
     if (out.empty())
-        out = "# ORION's keys for other services, one a line.\n";
+        out = "# Limitless's keys for other services, one a line.\n";
     if (!written && !value.empty())
         out += std::string(service) + " = " + value + "\n";
     return save::write_atomic(state_dir + "/keys.txt", out);
