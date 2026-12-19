@@ -52,6 +52,11 @@ void quit()
     std::exit(0);
 }
 
+int launch_bundled_emulator(const char *)
+{
+    return kLaunchUnsupported;
+}
+
 int launch_app(const char *title_id)
 {
     std::fprintf(stderr, "[HUI] launch %s: not on a console\n", title_id);
@@ -61,6 +66,11 @@ int launch_app(const char *title_id)
 bool on_console()
 {
     return false;
+}
+
+NetworkStatus network_status()
+{
+    return NetworkStatus::unknown;
 }
 
 std::string system_language()
@@ -81,6 +91,11 @@ bool http_get(const std::string &url, std::size_t limit, std::string *body, std:
     (void)limit;
     body->clear();
     *error = "the PC preview has no network";
+    return false;
+}
+
+bool http_preview(const std::string &, std::size_t, std::string *, const std::atomic<bool> &)
+{
     return false;
 }
 
@@ -190,6 +205,19 @@ bool smb_shares(const SmbLogin &login, std::vector<std::string> *shares, std::st
     (void)login;
     shares->clear();
     *error = "the PC preview has no network";
+    return false;
+}
+
+bool unpack_local_archive(const std::string &, const std::string &, std::string *error)
+{
+    *error = "Archive extraction is available on the console.";
+    return false;
+}
+
+bool unpack_ps2_textures(const std::string &, const std::string &, const std::string &,
+                         std::string *error)
+{
+    *error = "Texture installation is available on the console";
     return false;
 }
 

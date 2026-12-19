@@ -1,0 +1,162 @@
+diff --git a/src/main.c b/src/main.c
+index 90b37c5..9081465 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -1821,6 +1821,9 @@ static bool opened_by_daemon;  /* the disc daemon started the app (payload/discd
+  * that game starts at once, and with the flag the app closes when it ends. */
+ static char launch_rom[SwanStationPS5_PATH_MAX];
+ static bool exit_after_game;
++#if defined(__PROSPERO__)
++static char limitless_profile[17];
++#endif
+ static bool started_from_argument;
+ static uint64_t app_started_us;
+ 
+@@ -3250,6 +3253,15 @@ void app_start_game(int index, bool resume)
+ #endif
+     char error[480], own[SwanStationPS5_PATH_MAX];
+     app_game_config_path(own, sizeof(own), g);
++#if defined(__PROSPERO__)
++    if (limitless_profile[0])
++    {
++        char profile[SwanStationPS5_PATH_MAX];
++        snprintf(profile, sizeof(profile), "/data/YmirStation/game-settings/%s.ini", limitless_profile);
++        if (path_exists(profile))
++            str_copy(own, sizeof(own), profile);
++    }
++#endif
+     app.game_has_own = config_load_game(&app.settings, &app.global, own);
+     bool translated = play_prepare_patch(g);
+     play_rewind_reset();
+@@ -3823,10 +3835,31 @@ static void game_screen(PadState *pads)
+     static uint64_t menu_since;
+     static const uint64_t MENU_HOLD_US[3] = {0, 500000, 1000000};
+     const uint32_t first_pad = pads[0].buttons;
++#if defined(__PROSPERO__)
++    const uint32_t exit_chord = BIT(BTN_L1) | BIT(BTN_R1) | BIT(BTN_L2) | BIT(BTN_R2) |
++                                BIT(BTN_L3) | BIT(BTN_R3);
++    uint32_t exit_buttons = first_pad;
++    if (pads[0].l2 >= 200)
++        exit_buttons |= BIT(BTN_L2);
++    if (pads[0].r2 >= 200)
++        exit_buttons |= BIT(BTN_R2);
++    if ((exit_buttons & exit_chord) == exit_chord)
++    {
++        app_stop_game();
++        app.quit_requested = true;
++        return;
++    }
++#endif
+     const int menu_combo = app.global.menu_combo;
+     const bool menu_held = menu_combo == 1 ? (first_pad & BIT(BTN_L3)) && (first_pad & BIT(BTN_R3)) && !(first_pad & shoulders)
+                            : menu_combo == 2 ? touch_of[0] && !chord_of[0] && (first_pad & BIT(BTN_START))
+                                              : touch_of[0] && !chord_of[0] && (first_pad & BIT(BTN_R3));
++    const uint32_t limitless_menu = BIT(BTN_L1) | BIT(BTN_START);
++    static bool limitless_menu_was_held;
++    const bool limitless_menu_held = (first_pad & limitless_menu) == limitless_menu;
++    if (limitless_menu_held && !limitless_menu_was_held)
++        open_menu = true;
++    limitless_menu_was_held = limitless_menu_held;
+     if (!menu_held)
+         menu_since = 0;
+     else if (!menu_since)
+@@ -4702,6 +4735,31 @@ int station_embedded_run(char *path, size_t size)
+ #else
+ int main(int argc, char **argv)
+ {
++#endif
++#if defined(__PROSPERO__)
++    const char *request = "/app0/ymirstation/launch-once.txt";
++    FILE *launch = fopen(request, "r");
++    exit_after_game = true;
++    if (launch)
++    {
++        char id[32];
++        if (fgets(launch_rom, sizeof(launch_rom), launch))
++        {
++            char *end = strchr(launch_rom, '\n');
++            if (end && launch_rom[0] == '/')
++                *end = '\0';
++            else
++                launch_rom[0] = '\0';
++            if (fgets(id, sizeof(id), launch) && strlen(id) == 17 && id[16] == '\n' &&
++                strncmp(id, "rom-", 4) == 0 && strspn(id + 4, "0123456789abcdef") == 12)
++            {
++                id[16] = '\0';
++                str_copy(limitless_profile, sizeof(limitless_profile), id);
++            }
++        }
++        fclose(launch);
++        remove(request);
++    }
+ #endif
+     for (int i = 1; i < argc; ++i)
+     {
+@@ -4987,7 +5045,20 @@ int main(int argc, char **argv)
+     shelf_select_game(app.global.last_game);
+     if (launch_rom[0] && !app.storage_error[0])
+     {
+-        const int index = game_for_launch_path(launch_rom);
++        int index = game_for_launch_path(launch_rom);
++        if (index < 0)
++        {
++            char directory[SwanStationPS5_PATH_MAX];
++            str_copy(directory, sizeof(directory), launch_rom);
++            char *separator = strrchr(directory, '/');
++            if (separator && separator != directory)
++            {
++                *separator = '\0';
++                const char *roots[] = {directory};
++                library_scan_append(&app.library, roots, 1);
++                index = game_for_launch_path(launch_rom);
++            }
++        }
+         SwanStationPS5_log("forwarder: --rom %s -> %s%s", launch_rom,
+                            index >= 0 ? app.library.games[index].path : "not in the library",
+                            exit_after_game ? " (exit after the game)" : "");
+@@ -5015,7 +5086,7 @@ int main(int argc, char **argv)
+     (void)first_start; /* no setup: the host's settings and folders */
+     if (false)
+ #else
+-    if ((first_start || app.global.setup_next_start) && app.screen == SCREEN_LIBRARY && !opened_by_daemon)
++    if (!exit_after_game && (first_start || app.global.setup_next_start) && app.screen == SCREEN_LIBRARY && !opened_by_daemon)
+ #endif
+     {
+         if (app.global.setup_next_start)
+@@ -5033,7 +5104,7 @@ int main(int argc, char **argv)
+ #if defined(STATION_EMBEDDED)
+ resume:;
+ #endif
+-    bool quit = false;
++    bool quit = exit_after_game && !started_from_argument;
+     PadState pads[SwanStationPS5_MAX_PADS];
+     uint64_t last = plat_ticks_us();
+     const uint64_t opened = last;
+@@ -5539,7 +5610,8 @@ resume:;
+     for (;;)
+     {
+         /* sceSystemServiceKillApp(sceSystemServiceGetAppIdOfRunningBigApp(), -1, 0, 0); */
+-        int rc = sceSystemServiceLoadExec("exit", NULL);
++        int rc = sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
++        (void)sceSystemServiceLoadExec("exit", NULL);
+         SwanStationPS5_log("shutdown: LoadExec exit refused rc=0x%x", (unsigned)rc);
+         plat_sleep_us(1000000); /* until the shell takes the title down; asked again if it did not */
+     }
+diff --git a/src/platform/plat_sdl.c b/src/platform/plat_sdl.c
+index c194d11..8023f27 100644
+--- a/src/platform/plat_sdl.c
++++ b/src/platform/plat_sdl.c
+@@ -2544,10 +2544,10 @@ void plat_asset_path(char *out, size_t size, const char *relative)
+ #if defined(STATION_EMBEDDED)
+ #define STATION_ASSETS "/assets/station" /* beside the host's own assets */
+ #else
+-#define STATION_ASSETS "/assets"
++#define STATION_ASSETS "/ymirstation/assets"
+ #endif
+-    static const char *const bases[] = {"/app0" STATION_ASSETS, "/system_ex/app/" SwanStationPS5_TITLE_ID STATION_ASSETS,
+-                                        "/data/homebrew/" SwanStationPS5_TITLE_ID STATION_ASSETS};
++    static const char *const bases[] = {"/app0" STATION_ASSETS, "/system_ex/app/PPSA99062" STATION_ASSETS,
++                                        "/data/homebrew/PPSA99062" STATION_ASSETS};
+     static int chosen = -1;
+     if (chosen < 0)
+     {

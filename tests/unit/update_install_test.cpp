@@ -164,6 +164,18 @@ TEST(OrionUpdates, AsksTheReleaseATestFileNames)
     EXPECT_EQ(orion::update_source(state), orion::kLatestRelease);
 }
 
+TEST(OrionUpdates, StagesOnlyTheTitleFromAWrappedStandaloneRelease)
+{
+    const std::string stage = fresh_dir("orion-update-wrapped-ps5sx2") + "/stage";
+    const auto zip = zip_files({{"PS5SX2-test/PCSX2/gs.ini", "default settings"},
+                                {"PS5SX2-test/PPSA99203/eboot.bin", "test executable"},
+                                {"PS5SX2-test/PPSA99203/sce_sys/param.json", "{}"}});
+    std::string error, files;
+    ASSERT_TRUE(orion::stage_update(zip, "PPSA99203", stage, &error, {}, "PS5SX2-test")) << error;
+    ASSERT_TRUE(save::read_file(stage + "/files.txt", &files));
+    EXPECT_EQ(files, "eboot.bin\nsce_sys/param.json\n");
+}
+
 TEST(OrionUpdates, StagesTheNextTitleIdsRelease)
 {
     // ORION under PPSA90000 told its next title ID is PPSA99061: that
@@ -242,7 +254,7 @@ TEST(OrionUpdates, DownloadsChecksAndStagesARelease)
     ASSERT_TRUE(bad.start(release, "PPSA99061", fresh_dir("orion-update-tampered")));
     finish(bad);
     EXPECT_EQ(bad.state(), orion::UpdateInstaller::State::failed);
-    EXPECT_EQ(bad.error(), "the download does not match SHA256SUMS");
+    EXPECT_EQ(bad.error(), "the download does not match the published SHA-256");
 }
 
 } // namespace hui

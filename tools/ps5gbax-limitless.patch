@@ -1,0 +1,321 @@
+diff --git a/gba/src/main_shelf.cpp b/gba/src/main_shelf.cpp
+index d0c102a..fecb92d 100644
+--- a/gba/src/main_shelf.cpp
++++ b/gba/src/main_shelf.cpp
+@@ -1,6 +1,6 @@
+ // (AI-assisted) Original PS5SX2 frontend startup, with a GBA playback backend.
+ #include "fe_ps5.h"
+-#include "elevation.hpp"
++#include <fstream>
+ #include <cerrno>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -18,7 +18,7 @@ extern "C" int sceKernelUsleep(unsigned int microseconds);
+ extern "C" [[noreturn]] void gbaxy_exit_to_shell(const char* reason) {
+     std::printf("[GBAXY] System exit requested: %s\n",reason ? reason : "unknown");
+     std::fflush(nullptr);
+-    const int rc=sceSystemServiceLoadExec("exit",nullptr);
++    const int rc=sceSystemServiceLoadExec("/app0/eboot.bin",nullptr);
+     // A successful LoadExec replaces/closes the process and never returns.
+     // If the system refuses it, do NOT call exit(), _Exit() or return to CRT.
+     std::printf("[GBAXY] System exit request returned rc=0x%08x; waiting for shell\n",unsigned(rc));
+@@ -31,7 +31,16 @@ extern "C" [[noreturn]] void catchReturnFromMain(int status) {
+ }
+ int main() {
+     sceNetInit();
+-    const auto access=elevation::request(elevation::Capability::filesystem);
++    constexpr const char* request="/app0/gbax/launch-once.txt";
++    std::ifstream input(request);
++    std::string rom,id;
++    const bool parsed=bool(std::getline(input,rom)&&std::getline(input,id));
++    input.close();
++    struct stat game_info{};
++    if(!parsed||unlink(request)!=0||rom.empty()||rom.front()!='/'||
++       stat(rom.c_str(),&game_info)!=0||!S_ISREG(game_info.st_mode)||
++       id.size()!=16||id.compare(0,4,"rom-")!=0||id.find_first_not_of("0123456789abcdef",4)!=id.npos)
++        gbaxy_exit_to_shell("invalid Limitless launch request");
+     std::string root="/data/PS5GBA";
+     if(mkdir(root.c_str(),0777)!=0&&errno!=EEXIST)root="/download0/PS5GBA";
+     mkdir(root.c_str(),0777);
+@@ -40,17 +49,14 @@ int main() {
+     setenv("PS5VK_SHADER_CACHE_DIR",(root+"/cache/ps5vk-shader-cache").c_str(),1);
+     int fd=open((root+"/logs/boot.log").c_str(),O_WRONLY|O_CREAT|O_TRUNC|O_APPEND,0666);
+     if(fd>=0){dup2(fd,fileno(stdout));dup2(fd,fileno(stderr));close(fd);setvbuf(stdout,nullptr,_IOLBF,4096);}
+-    std::printf("[boot] GBAXY v2.2.1 by YAHBALLON (AI-assisted), original PS5SX2 shelf, filesystem=%u\n",unsigned(access));
++    std::printf("[boot] GBAXY v2.2.1 by YAHBALLON (AI-assisted), original PS5SX2 shelf, bundled in Limitless\n");
+     OrbisFrontendPaths paths;paths.top_dir=root;paths.games_dir=root+"/games";paths.settings_dir=root+"/settings";
+     paths.gs_ini=root+"/gs.ini";paths.covers_dir=root+"/covers";paths.cache_dir=root+"/cache";
+     paths.logs_dir=root+"/logs";paths.settings_log=root+"/logs/settings.log";paths.serial_cache=root+"/cache/serials.txt";
+     paths.usb_list=root+"/cache/usb-games.txt";paths.allow_download=true;paths.sound=true;
+     paths.report_header="GBAXY v2.2.1 by YAHBALLON (AI-assisted)";
+-    for(int i=0;i<8;++i){auto usb="/mnt/usb"+std::to_string(i);
+-        for(const char* folder:{"/homebrew/PS5GBA/games","/homebrew/PS5GBA/roms","/PS5GBA/games","/PS5GBA/roms","/homebrew/PPSA99209/games","/homebrew/PPSA99209/roms","/GBA"})paths.usb_dirs.push_back(usb+folder);}
+-    for(const char* local:{"/data/PS5GBA/games","/data/PS5GBA/roms","/data/GBA","/data/homebrew/PS5GBA/roms","/data/homebrew/PS5GBA/games","/data/homebrew/PPSA99209/games","/data/homebrew/PPSA99209/roms"})paths.usb_dirs.push_back(local);
+-    orbis_frontend_set_language("/download0/english-language");
+-    orbis_web_start(paths,"v2.2.1 by YAHBALLON");
++    paths.direct_game=rom;
++    paths.direct_profile=root+"/game-settings/"+id+".ini";
+     bool ran=false;orbis_frontend_run(paths,"v2.2.1 by YAHBALLON",&ran);
+     gbaxy_exit_to_shell("frontend completed");
+ }
+diff --git a/gba/src/shelf_runtime.cpp b/gba/src/shelf_runtime.cpp
+index 0b17be6..fabf5dc 100644
+--- a/gba/src/shelf_runtime.cpp
++++ b/gba/src/shelf_runtime.cpp
+@@ -25,17 +25,21 @@ public:
+     void Push(const std::vector<int16_t>& samples) {std::lock_guard<std::mutex> lock(mutex);
+         for(size_t i=0;i+1<samples.size();i+=2){size_t a=(write_at+1)%ring.size(),b=(a+1)%ring.size();
+             if(a==read_at||b==read_at)break;ring[write_at]=samples[i];ring[a]=samples[i+1];write_at=b;}}
++    void Flush(){std::lock_guard<std::mutex> lock(mutex);read_at=write_at;}
+     ~ShelfAudio(){quit=true;if(thread.joinable())thread.join();if(handle>=0)sceAudioOutClose(handle);}
+ };
+ ShelfRuntime::ShelfRuntime(const std::string& directory,const fe::Fonts* text):core(directory+"/saves"),root(directory),fonts(text){}
+ ShelfRuntime::~ShelfRuntime()=default;
+-bool ShelfRuntime::Start(const std::string& path,fe::Renderer& renderer) {
++bool ShelfRuntime::Start(const std::string& path,fe::Renderer& renderer,const std::string& profile) {
+     error.clear();std::vector<uint8_t> rom;if(!ReadRom(path,rom,error))return false;
+     std::map<std::string,std::string> options;
+     auto read=[&](const std::string& file){std::string text;fe::settings::ReadFile(file,text);
+         for(const auto& item:fe::settings::ReadState(text).kv)options[item.first]=item.second;};
+-    read(root+"/gs.ini");std::string file=path.substr(path.find_last_of('/')+1);file.resize(file.find_last_of('.'));
++    read(root+"/gs.ini");
++    std::string file=path.substr(path.find_last_of('/')+1);
++    if(const auto dot=file.find_last_of('.');dot!=std::string::npos)file.resize(dot);
+     read(root+"/settings/"+file+".ini");
++    if(!profile.empty())read(profile);
+     auto get=[&](const std::string& key,const std::string& fallback){auto at=options.find(key);return at==options.end()?fallback:at->second;};
+     core.SetOption("mgba_use_bios","ON");core.SetOption("mgba_skip_bios","ON");
+     aspect=get("GBA/Aspect","Stretch");bindings.Load(options);sound=get("GBA/Sound","true")=="true";
+@@ -49,6 +53,11 @@ bool ShelfRuntime::Start(const std::string& path,fe::Renderer& renderer) {
+     resampler.Reset(core.sample_rate);
+     if(sound){audio=std::make_unique<ShelfAudio>();if(!audio->Open()){error="GBA audio port failed";audio.reset();}}
+     menu_atlas=renderer.Atlas();active=true;previous=0;accumulated=0;last_save=0;
++    direct_launch=!profile.empty();
++    paused=false;
++    release_menu_buttons=true;
++    previous_buttons=0;
++    pause_status=nullptr;
+     return true;
+ }
+ void ShelfRuntime::Stop(fe::Renderer& renderer) {
+@@ -72,18 +81,52 @@ void ShelfRuntime::Stop(fe::Renderer& renderer) {
+     std::printf("[gba] stop: shelf resources restored\n");std::fflush(stdout);
+ }
+ bool ShelfRuntime::Build(fe::Renderer& renderer,fe::FrameDesc& frame,uint32_t raw,double now) {
+-    const auto input=bindings.Update(raw,now);
+-    if(input.menu){std::printf("[gba] menu input: returning to shelf\n");std::fflush(stdout);Stop(renderer);return false;}
+-    if(input.save||input.load) {
++    constexpr uint32_t return_chord = 0x00000f06u; // L1, R1, L2, R2, L3, R3
++    if((raw & return_chord) == return_chord)
++    {
++        Stop(renderer);
++        return false;
++    }
++    constexpr uint32_t menu_chord=0x0408u; // L1 + Options
++    constexpr uint32_t cross=0x4000u, circle=0x2000u, square=0x8000u, triangle=0x1000u;
++    uint32_t pressed=raw&~previous_buttons;
++    previous_buttons=raw;
++    if(release_menu_buttons){
++        release_menu_buttons=raw!=0;
++        pressed=0;
++        raw=0;
++    }
++    bool menu_pressed=(raw&menu_chord)==menu_chord && (pressed&menu_chord)!=0;
++    const auto input=bindings.Update(paused || (direct_launch && menu_pressed)?0:raw,now);
++    menu_pressed=menu_pressed||input.menu;
++    if(!direct_launch && input.menu){Stop(renderer);return false;}
++    if(direct_launch && game_sets[texture_slot]){
++        if(menu_pressed || (paused && (pressed&cross))){
++            paused=!paused;
++            if(paused && audio)audio->Flush();
++            release_menu_buttons=true;
++            pause_status=nullptr;
++            pressed=0;
++        }
++        if(paused && (pressed&circle)){Stop(renderer);return false;}
++        if(paused && (pressed&(square|triangle))){
++            const bool saving=(pressed&square)!=0;
++            const bool okay=saving?core.SaveState():core.LoadState();
++            pause_status=okay?(saving?"State saved":"State loaded"):"State operation failed";
++            if(!okay)error=core.error;
++        }
++    }
++    if(!paused && !release_menu_buttons && (input.save||input.load)) {
+         const bool okay=input.save?core.SaveState():core.LoadState();
+         if(!okay)error=core.error;
+         std::printf("[nes] state %s: %s\n",input.save?"save":"load",okay?"OK":core.error.c_str());
+     }
+-    core.buttons[0]=input.joypad;
++    core.buttons[0]=paused || release_menu_buttons?0:input.joypad;
+     if(previous==0){previous=now;last_save=now;accumulated=1/core.fps;}
+-    accumulated+=std::clamp(now-previous,0.0,0.1)*(input.fast_forward?3.0:1.0);previous=now;
++    if(!paused)accumulated+=std::clamp(now-previous,0.0,0.1)*(input.fast_forward?3.0:1.0);
++    previous=now;
+     bool changed=false;unsigned runs=0;
+-    while(accumulated>=1/core.fps&&runs++<6){core.Run();if(audio&&!input.fast_forward)audio->Push(resampler.Process(core.audio));accumulated-=1/core.fps;changed=true;}
++    while(!paused&&accumulated>=1/core.fps&&runs++<6){core.Run();if(audio&&!input.fast_forward)audio->Push(resampler.Process(core.audio));accumulated-=1/core.fps;changed=true;}
+     if(now-last_save>=5){if(!core.SaveBattery())error=core.error;last_save=now;}
+     // (AI-assisted) Deferred texture retirement uses the existing renderer's fenced frame slots.
+     // Continuous menu/game transitions still need proper testing on PS5 hardware.
+@@ -118,6 +161,11 @@ bool ShelfRuntime::Build(fe::Renderer& renderer,fe::FrameDesc& frame,uint32_t ra
+               vertex(x,y+height,0,1),vertex(x+width,y,1,0),vertex(x+width,y+height,1,1)};
+     frame.game_set=game_sets[texture_slot];frame.game_vertices=6;
+     if(fps_counter&&fonts){char text[64];std::snprintf(text,sizeof(text),"GBA %.2f FPS / core %.2f",measured_fps,core.fps);fonts->AddText(frame.ui,text,24,40,24,0xffffffff);}
++    if(paused && fonts){
++        fonts->AddText(frame.ui,"Paused",24,80,34,0xffffffff);
++        fonts->AddText(frame.ui,"Cross Resume   Square Save   Triangle Load   Circle Exit to Limitless",24,120,24,0xffffffff);
++        if(pause_status)fonts->AddText(frame.ui,pause_status,24,152,24,0xffffffff);
++    }
+     return true;
+ }
+ }
+diff --git a/gba/src/shelf_runtime.h b/gba/src/shelf_runtime.h
+index 363c0b7..60745ca 100644
+--- a/gba/src/shelf_runtime.h
++++ b/gba/src/shelf_runtime.h
+@@ -12,7 +12,7 @@ class ShelfRuntime {
+ public:
+     explicit ShelfRuntime(const std::string& directory,const fe::Fonts* text=nullptr);
+     ~ShelfRuntime();
+-    bool Start(const std::string& path,fe::Renderer& renderer);
++    bool Start(const std::string& path,fe::Renderer& renderer,const std::string& profile={});
+     bool Build(fe::Renderer& renderer,fe::FrameDesc& frame,uint32_t buttons,double now);
+     void Stop(fe::Renderer& renderer);
+     bool Active()const{return active;}
+@@ -28,6 +28,9 @@ private:
+     std::array<fe::Texture*,3> game_textures{};std::array<VkDescriptorSet,3> game_sets{};unsigned texture_slot=0;
+     const fe::Fonts* fonts=nullptr;double fps_time=0;unsigned fps_frames=0;float measured_fps=0;
+     bool active=false,sound=true;
++    bool direct_launch=false,paused=false,release_menu_buttons=false;
++    uint32_t previous_buttons=0;
++    const char* pause_status=nullptr;
+     std::string aspect="Stretch",mode="Enhanced";
+     bool integer=true,correction=false,fps_counter=false;float sharpness=.25f,boost=.15f,contrast=1.05f;
+     double previous=0,accumulated=0,last_save=0;
+diff --git a/gba/tools/build_shelf.py b/gba/tools/build_shelf.py
+index bcbd8e0..5c7db53 100644
+--- a/gba/tools/build_shelf.py
++++ b/gba/tools/build_shelf.py
+@@ -116,30 +116,9 @@ shutil.copy2(deps/'PS5_Vulkan/runtime/libc.prx',app/'sce_module/libc.prx')
+ # Upstream's historical Lapy commit is no longer fetchable. Reuse only the
+ # exact-title helper already included in our previous independently verified
+ # release, after checking the entire archive's pinned SHA-256 in CI.
+-baseline=os.environ.get('PS5GBA_LAPY_BASELINE')
+-if not baseline:
+-    raise RuntimeError('PS5GBA_LAPY_BASELINE is required: pinned prior PPSA99209 release ZIP')
+-baseline=Path(baseline)
+-with zipfile.ZipFile(baseline) as archive:
+-    names=set(archive.namelist())
+-    for name in ['lapy.elf','lapy-manifest.json']:
+-        item='PPSA99209/'+name
+-        if item not in names:raise RuntimeError('Missing verified Lapy helper: '+item)
+-        (app/name).write_bytes(archive.read(item))
+-    license_name='PPSA99209/licenses/Lapy-MIT.txt'
+-    if license_name not in names:raise RuntimeError('Lapy MIT license missing in pinned release')
+-    (out/'filesystem-helper').mkdir(exist_ok=True)
+-    (out/'filesystem-helper/Lapy-MIT.txt').write_bytes(archive.read(license_name))
+-lapy=json.loads((app/'lapy-manifest.json').read_text())
+-if lapy.get('target_title')!='PPSA99209' or lapy.get('mode')!='elf-helper':
+-    raise RuntimeError('Pinned Lapy helper has invalid target-title or mode')
+-if lapy.get('elf_sha256')!=hashlib.sha256((app/'lapy.elf').read_bytes()).hexdigest():
+-    raise RuntimeError('Pinned Lapy helper ELF does not match its manifest')
+-if (app/'lapy.elf').read_bytes()[:6]!=b'\x7fELF\x02\x01':
+-    raise RuntimeError('Pinned Lapy helper is not an ELF64 executable')
+ licenses=app/'licenses';licenses.mkdir(exist_ok=True)
+ for path,name in [(core/'LICENSE','mGBA-MPL-2.0.txt'),(project/'COPYING.GPLv3','GPLv3.txt'),
+-                  (out/'filesystem-helper/Lapy-MIT.txt','Lapy-MIT.txt'),(deps/'libnfs/COPYING','libnfs.txt')]:
++                  (deps/'libnfs/COPYING','libnfs.txt')]:
+     if not path.is_file():
+         raise FileNotFoundError(f'Required license missing: {path}')
+     shutil.copy2(path,licenses/name)
+diff --git a/ps5/frontend/fe_ps5.cpp b/ps5/frontend/fe_ps5.cpp
+index f962407..fe109c4 100644
+--- a/ps5/frontend/fe_ps5.cpp
++++ b/ps5/frontend/fe_ps5.cpp
+@@ -1437,7 +1437,21 @@ std::string orbis_frontend_run(const OrbisFrontendPaths& paths, const char* buil
+ 
+ 	// Heap objects, so a download still running at the end can be left to finish on its own.
+ 	Display* display = new Display();
+-    std::string display_ini;settings::ReadFile(paths.gs_ini,display_ini);for(const auto& item:settings::ReadState(display_ini).kv){if(item.first=="GBA/Resolution")display->preferred_resolution=item.second;if(item.first=="GBA/VSync")display->vsync=item.second!="false";}
++    std::string standalone_profile;
++    if(!paths.direct_game.empty()){
++        auto stem=paths.direct_game.substr(paths.direct_game.find_last_of('/')+1);
++        if(const auto dot=stem.find_last_of('.');dot!=std::string::npos)stem.resize(dot);
++        if(!stem.empty())standalone_profile=paths.settings_dir+"/"+stem+".ini";
++    }
++    for(const auto& file:{paths.gs_ini,standalone_profile,paths.direct_profile}){
++        if(file.empty())continue;
++        std::string display_ini;
++        settings::ReadFile(file,display_ini);
++        for(const auto& item:settings::ReadState(display_ini).kv){
++            if(item.first=="GBA/Resolution")display->preferred_resolution=item.second;
++            if(item.first=="GBA/VSync")display->vsync=item.second!="false";
++        }
++    }
+ 	if (!display->Init())
+ 	{
+ 		display->Destroy();
+@@ -1462,6 +1476,50 @@ std::string orbis_frontend_run(const OrbisFrontendPaths& paths, const char* buil
+ 		return {};
+ 	}
+ 
++    if(!paths.direct_game.empty()){
++        gba::ShelfRuntime runtime(paths.top_dir,fonts);
++        unsigned slot=0;
++        if(runtime.Start(paths.direct_game,renderer,paths.direct_profile)){
++            orbis_hide_splash();
++            while(renderer.WaitForSlot()){
++                PadData state{};
++                state.lx=state.ly=128;
++                scePadReadState(pad,&state);
++                uint32_t buttons=state.buttons;
++                if(runtime.UseLeftStickDpad()){
++                    if(state.lx<48)buttons|=kPadLeft;else if(state.lx>208)buttons|=kPadRight;
++                    if(state.ly<48)buttons|=kPadUp;else if(state.ly>208)buttons|=kPadDown;
++                }
++                if(state.l2>160)buttons|=kPadL2;
++                if(state.r2>160)buttons|=kPadR2;
++                FrameDesc frame;
++                if(!runtime.Build(renderer,frame,buttons,Now()))break;
++                uint32_t image=0;
++                const auto acquired=display->vk.vkAcquireNextImageKHR(display->device,display->swapchain,
++                    UINT64_MAX,display->acquired[slot],VK_NULL_HANDLE,&image);
++                if(acquired!=VK_SUCCESS&&acquired!=VK_SUBOPTIMAL_KHR)break;
++                if(!renderer.Render(frame,image,display->acquired[slot],display->rendered[slot]))break;
++                VkPresentInfoKHR present={VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
++                present.waitSemaphoreCount=1;
++                present.pWaitSemaphores=&display->rendered[slot];
++                present.swapchainCount=1;
++                present.pSwapchains=&display->swapchain;
++                present.pImageIndices=&image;
++                const auto result=display->vk.vkQueuePresentKHR(display->queue,&present);
++                if(result!=VK_SUCCESS&&result!=VK_SUBOPTIMAL_KHR)break;
++                slot^=1;
++            }
++            runtime.Stop(renderer);
++        }
++        renderer.WaitIdle();
++        renderer.Shutdown();
++        display->Destroy();
++        delete display;
++        delete fonts;
++        scePadClose(pad);
++        return {};
++    }
++
+     // (AI-assisted) Present the first loading frame before any slow filesystem/NFS calls.
+     int lw=0,lh=0,lc=0;auto* logo_bytes=stbi_load_from_memory(gba_logo_png,sizeof(gba_logo_png),&lw,&lh,&lc,4);
+     Texture* brand_logo=logo_bytes?renderer.CreateTexture(lw,lh,VK_FORMAT_R8G8B8A8_UNORM,logo_bytes):nullptr;stbi_image_free(logo_bytes);
+diff --git a/ps5/frontend/fe_ps5.h b/ps5/frontend/fe_ps5.h
+index 239e82f..9ea0c90 100644
+--- a/ps5/frontend/fe_ps5.h
++++ b/ps5/frontend/fe_ps5.h
+@@ -11,6 +11,8 @@
+ 
+ struct OrbisFrontendPaths
+ {
++	std::string direct_game;
++	std::string direct_profile;
+ 	std::string games_dir;    // /data/PCSX2/games
+ 	std::string top_dir;      // /data/PCSX2 (older setups keep images here; lastgame.txt lives here)
+ 	std::string settings_dir; // per-game settings, <image name>.ini

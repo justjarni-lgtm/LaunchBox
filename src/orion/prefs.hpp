@@ -37,11 +37,19 @@ inline constexpr const char *kSortNames[kSortCount] = {
 
 // The weather that can fall over the player's own background picture: the
 // keys library.json keeps, and their names.
-inline constexpr int kPictureEffectCount = 4;
-inline constexpr const char *kPictureEffects[kPictureEffectCount] = {"none", "snow", "rain",
-                                                                     "fireflies"};
-inline constexpr const char *kPictureEffectNames[kPictureEffectCount] = {
-    i18n::marked("None"), i18n::marked("Snow"), i18n::marked("Rain"), i18n::marked("Fireflies")};
+inline constexpr int kPictureEffectCount = 12;
+inline constexpr const char *kPictureEffects[kPictureEffectCount] = {
+    "none", "snow", "rain", "fireflies", "lightning", "clouds", "rainbow", "fire",
+    "fireworks", "sandstorm", "police", "matrix"};
+inline constexpr const char *kPictureEffectNames[kPictureEffectCount] = {i18n::marked("None"),
+                                                                         i18n::marked("Snow"),
+                                                                         i18n::marked("Rain"),
+                                                                         i18n::marked("Fireflies"),
+                                                                         "Lightning",
+                                                                         "Clouds",
+                                                                         "Rainbow",
+                                                                         "Fire", "Fireworks",
+                                                                         "Sandstorm", "Police siren", "Matrix"};
 
 // The place of a kPictureEffects key; 0 (none) for one not there.
 inline int picture_effect_index(std::string_view key)
@@ -62,6 +70,8 @@ struct CustomTab
 // A folder of games the player added for one emulator: under /data or /mnt.
 // An empty system means "worked out from the folder's name", an empty
 // emulator RetroArch (library/emulators.hpp, GameFolder).
+inline constexpr std::size_t kMaxRomFolders = 128;
+
 struct RomFolder
 {
     std::string path;
@@ -200,6 +210,7 @@ struct LibraryPrefs
     // The tab bar in the player's order, by key ("games", "tab:t1"...);
     // empty: ORION's own order.
     std::vector<std::string> tab_order;
+    std::vector<std::string> platform_order; // Retro separates home and Retro tiles.
     std::vector<SystemPref> systems;
     std::vector<RomFolder> rom_folders;
     std::vector<TabPrefs> tab_prefs;
@@ -258,6 +269,8 @@ struct LibraryPrefs
     bool auto_art = true;
     // A game started from ORION brings ORION back when it closes.
     bool return_on_close = true;
+    bool launcher_lock = false;
+    bool retroarch_shortcuts = false;
     // Ask GitHub for a newer ORION each time it opens (orion/updates.hpp).
     bool check_updates = true;
     // A newer ORION found is downloaded and made ready by itself; ORION
@@ -266,11 +279,18 @@ struct LibraryPrefs
     // The focused game's home-screen picture behind the library; for games
     // with none, their cover blurred (blurred_covers). Strength 0.2 to 1:
     // below 1 the sky and its clouds show through.
+    bool background_video = true;
     bool game_backgrounds = true;
     bool blurred_covers = false;
     float background_strength = 1.0f;
     // Weather over the player's own background picture: a kPictureEffects key.
     std::string picture_effect = "none";
+    int weather_speed = 1;
+    float weather_intensity = 1.0f;
+    float weather_coverage = 1.0f;
+    bool hide_wallpaper = false;
+    float video_blur = 0.0f;
+    float wallpaper_blur = 0.0f;
     // Where box art is looked for first and downloaded to; empty: ORION's
     // own <state_dir>/art. Always a folder under /data or /mnt.
     std::string art_dir;
@@ -354,6 +374,7 @@ struct LibraryPrefs
     // Titles (and games for an emulator) the player hid: they leave every
     // tab but Hidden. By item id (library::is_item_id).
     std::vector<std::string> hidden_titles;
+    std::vector<std::string> soft_patches_disabled;
     // How the player chose to play a game for an emulator (library::Player
     // key), by its id; games not listed play as found.
     std::vector<std::pair<std::string, std::string>> game_players;
@@ -407,7 +428,8 @@ bool valid_art_dir(std::string_view path);
 // The places box art can live, as Settings and the setup offer them: ORION's
 // folder (art_dir empty), a USB drive, the extended storage.
 constexpr int kArtPlaceCount = 3;
-constexpr const char *kArtPlaceNames[] = {i18n::marked("ORION's folder"), i18n::marked("USB drive"),
+constexpr const char *kArtPlaceNames[] = {i18n::marked("Limitless's folder"),
+                                          i18n::marked("USB drive"),
                                           i18n::marked("Extended storage")};
 constexpr const char *kArtPlacePaths[] = {"", "/mnt/usb0/ORION/art", "/mnt/ext0/ORION/art"};
 // Which of them art_dir is, or kArtPlaceCount for a folder of the player's.

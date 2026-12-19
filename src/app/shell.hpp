@@ -5,6 +5,7 @@
 #pragma once
 
 #include "app/concept.hpp"
+#include "audio/stream_ring.hpp"
 #include "core/tween.hpp"
 
 #include "library/animation.hpp"
@@ -13,6 +14,7 @@
 #include <atomic>
 #include <cstddef>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -137,6 +139,11 @@ class Shell
     {
         return telemetry_;
     }
+    void set_preview_audio(audio::StreamRing &ring)
+    {
+        preview_audio_ = &ring;
+    }
+
     void set_version(std::string version)
     {
         version_ = std::move(version);
@@ -199,19 +206,44 @@ class Shell
         // which shows (advanced by update()).
         std::vector<std::uint32_t> textures;
         library::AnimationClock clock;
+        std::uint32_t texture = 0;          // current animated preview texture
         std::string shown;                  // the request the texture holds
         std::vector<std::uint32_t> retired; // freed a frame later: lists may still use them
     };
     // may_move: an animated GIF or WebP plays (the player's own background);
     // otherwise its first frame is the picture.
     void load_picture(PictureLoad &load, const std::string &path, int version, int size,
-                      bool may_move);
-    static bool stream_frames(PictureLoad &load, const std::string &bytes,
-                              const library::AnimationPlan &plan, const std::string &wanted,
-                              bool bounded);
+                      bool may_move, bool gameplay_clip = false);
+    static bool stream_frames(PictureLoad &load, const std::string &wanted, bool bounded,
+                              const std::function<bool(library::Image *, int *)> &next);
     // Uploads what was made; with let_go, frees the texture instead.
     void upload_picture(PictureLoad &load, gfx::Renderer &renderer, bool let_go,
                         std::uint32_t *texture, float *aspect);
+    struct VideoFrame
+    {
+        library::Image image;
+        float timestamp = 0.0f;
+        int delay_ms = 0;
+    };
+    struct VideoPlayback
+    {
+        std::thread worker;
+        std::atomic<bool> busy{false};
+        std::atomic<bool> cancel{false};
+        std::atomic<bool> failed{false};
+        std::mutex mutex;
+        std::deque<VideoFrame> frames;
+        float duration = 0.0f; // protected by mutex
+        std::string path;
+        float position = 0.0f;
+        float presented_end = 0.0f;
+        bool restart = false;
+        std::uint32_t texture = 0;
+        std::uint32_t retired = 0;
+    };
+    void update_video_preview(const std::string &path, float dt, float seek,
+                              bool background = false);
+    void upload_video_preview(gfx::Renderer &renderer, bool background = false);
     void load_backdrop();
     void upload_backdrop(gfx::Renderer &renderer);
     void draw_chrome();
@@ -242,6 +274,10 @@ class Shell
     // The pictures Context::backdrop_path and wallpaper_path name.
     PictureLoad backdrop_;
     PictureLoad wallpaper_;
+    PictureLoad gameplay_preview_;
+    VideoPlayback video_preview_;
+    VideoPlayback background_video_;
+    audio::StreamRing *preview_audio_ = nullptr;
 };
 
 } // namespace hui::app

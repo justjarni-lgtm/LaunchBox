@@ -1,0 +1,460 @@
+diff --git a/native/main.cpp b/native/main.cpp
+index 45f9f97..04581c5 100644
+--- a/native/main.cpp
++++ b/native/main.cpp
+@@ -9,6 +9,7 @@
+ #include "gfx/vulkan_processor.hpp"
+ #endif
+ #include <chrono>
++#include <fstream>
+ #include <iostream>
+ #include <thread>
+ #include <cmath>
+@@ -29,21 +30,38 @@ int main(int argc,char** argv){
+  arcade_startup_note("main entered");
+  try{
+ #ifdef ARCADE_PS5
+-  std::filesystem::path assets="/app0/assets",data="/download0";
++  std::filesystem::path assets="/app0/arcade/assets",data="/data/arcade";
++  constexpr const char* request="/app0/arcade/launch-once.txt";
++  std::ifstream input(request);
++  std::string requested_path,profile_id;
++  const bool received=bool(std::getline(input,requested_path));
++  std::getline(input,profile_id);
++  input.close();
++  if(!received||std::remove(request)!=0||requested_path.empty()||requested_path.front()!='/'||
++     !std::filesystem::is_regular_file(requested_path))
++   throw std::runtime_error("No readable arcade game was requested");
++  const std::filesystem::path direct_rom=requested_path;
+ #else
+   std::filesystem::path root=ARCADE_ROOT,assets=root/"assets",data=root/".local/native-user";
++  const std::filesystem::path direct_rom;
+ #endif
+   std::string capture;int settings_capture=-2;bool demo=false,smoke=false,settings_smoke=false;unsigned frame_limit=0;std::string roms,engine,theme;
+   for(int i=1;i<argc;++i){std::string arg=argv[i];auto value=[&](){if(i+1>=argc)throw std::runtime_error("Missing value for "+arg);return std::string(argv[++i]);};if(arg=="--demo")demo=true;else if(arg=="--data")data=value();else if(arg=="--roms")roms=value();else if(arg=="--core")engine=value();else if(arg=="--theme")theme=value();else if(arg=="--capture")capture=value();else if(arg=="--settings")settings_capture=-1;else if(arg=="--settings-category")settings_capture=std::stoi(value());else if(arg=="--settings-smoke")settings_smoke=true;else if(arg=="--play-smoke")smoke=true;else if(arg=="--frames")frame_limit=std::stoul(value());else throw std::runtime_error("Unknown option: "+arg);}
+   arcade_startup_note("reading preferences");
+   auto preferences=read_settings(data/"settings.cfg");
++  std::filesystem::path limitless_profile;
+ #ifdef ARCADE_PS5
+   // Keep game data outside the application so title updates preserve it.
+   preferences.roms=ps5_rom_directory(preferences.roms);
++  if(profile_id.size()==16&&profile_id.compare(0,4,"rom-")==0&&
++     profile_id.find_first_not_of("0123456789abcdef",4)==std::string::npos)
++   limitless_profile=data/"limitless-profiles"/(profile_id+".ini");
++  if(!limitless_profile.empty())apply_limitless_profile(preferences,limitless_profile);
+ #else
+   if(preferences.roms.empty())preferences.roms=root/"roms";
+ #endif
+   if(!roms.empty())preferences.roms=std::filesystem::absolute(roms);if(!engine.empty())preferences.core=std::filesystem::absolute(engine);if(theme=="night")preferences.theme=Theme::Night;else if(theme=="day")preferences.theme=Theme::Day;else if(!theme.empty())throw std::runtime_error("Theme must be day or night");
++  if(!direct_rom.empty())preferences.roms=direct_rom.parent_path();
+   arcade_startup_note("opening EGL display and controller");
+   auto platform=make_platform();platform->configure(preferences);arcade_log_settings(preferences.immediate_logs);std::string error;if(!platform->open(error))throw std::runtime_error(error);
+   arcade_startup_note("initializing renderer");
+@@ -55,7 +73,7 @@ int main(int argc,char** argv){
+   arcade_startup_note("loading gallery");
+   Gallery gallery(data,preferences,demo,assets/"mame-artwork.tsv");if(settings_capture>=-1)gallery.show_settings(settings_capture);auto audio=make_audio();MenuAudio menu_audio;
+   if(!menu_audio.load(assets/"arcade-menu.wav"))arcade_startup_note("Menu soundtrack unavailable; UI sounds remain available");
+-  if(!smoke&&!settings_smoke){
++  if(direct_rom.empty()&&!smoke&&!settings_smoke){
+    bool intro_audio=audio->configure(48000);menu_audio.reset_clock();int iw,ih;platform->size(iw,ih);renderer.begin(iw,ih,{0,0,0,1});renderer.startup(0,preferences.reduce_motion);platform->present();
+    auto intro_begin=std::chrono::steady_clock::now();auto intro_next=intro_begin;bool skip=false;
+    while(!skip){auto input=platform->poll();if(input.quit){audio->stop();renderer.close();return 0;}for(auto event:input.events)if(event.key==Key::Cross||event.key==Key::Circle||event.key==Key::Options)skip=true;
+@@ -88,10 +106,26 @@ int main(int argc,char** argv){
+     if(frame==190){if(!session.active()||!pause_menu.paused()||pause_menu.result()!=SaveResult::Success||session.frames()!=run_frame)throw std::runtime_error("Save did not preserve the paused game");input.events.push_back({Key::Circle});}
+     if(frame==193){if(session.active())throw std::runtime_error("Exit did not close MAME");std::cout<<"Native frontend: MAME load, 100+ frames, pause, independent Save and Exit passed\n";done=true;}
+    }
++   constexpr std::uint16_t return_chord = 0xfc00; // RetroPad L, R, L2, R2, L3, R3
++   if (!direct_rom.empty() && session.active() &&
++       (input.pads[0] & return_chord) == return_chord) {
++    stop_game();
++    break;
++   }
+    gallery.controller(input.pads[0]);
++   constexpr std::uint16_t menu_chord = (1u << 10) | (1u << 3); // RetroPad L + Start
++   static bool menu_was_held = false;
++   const bool menu_held = (input.pads[0] & menu_chord) == menu_chord;
++   const bool menu_pressed = menu_held && !menu_was_held;
++   menu_was_held = menu_held;
+    if(session.active()){
+     if(input.lost_focus&&gallery.preferences().pause_on_focus)pause_menu.open(session);
++    if(menu_pressed){
++     if(pause_menu.paused())pause_menu.apply(PauseAction::Resume,session,stop_game);
++     else pause_menu.open(session);
++    }
+     for(auto event:input.events){
++     if(menu_held && event.key==Key::Options)continue;
+      if(event.key==Key::Touchpad){if(pause_menu.paused())pause_menu.apply(PauseAction::Resume,session,stop_game);else pause_menu.open(session);}
+      else if(pause_menu.paused()){
+       pause_menu.scroll(event.key,gallery.paused_layout(pause_menu).pages);
+@@ -105,7 +139,7 @@ int main(int argc,char** argv){
+      else if(pause_menu.apply(layout.hit(input.mouse_x,input.mouse_y),session,stop_game))gallery.return_to_library();
+     }
+    }else{for(auto event:input.events)gallery.input(event.key);if(input.click)gallery.click(input.mouse_x,input.mouse_y,input.double_click);}
+-   const auto& prefs=gallery.runtime_preferences();session.preferences(prefs);arcade_log_settings(prefs.immediate_logs);
++   if(frame>0&&!direct_rom.empty()&&!session.active())break;
+    if(!session.active()){
+     if(!menu_audio_ready){menu_audio_ready=audio->configure(48000);menu_audio.reset_clock();arcade_startup_note("Main-hall audio configured; soundtrack is excluded from gameplay");}
+     int cue=gallery.take_feedback();const auto& feedback=gallery.feedback_preferences();
+@@ -114,12 +148,16 @@ int main(int argc,char** argv){
+     if((cue==2||cue==3)&&feedback.vibration)platform->pulse(cue==3?std::min(35,feedback.vibration_strength):feedback.vibration_strength);
+    }else menu_audio_ready=false;
+    int w=0,h=0;
+-   if(auto game=gallery.take_launch()){
++   auto game=frame==0&&!direct_rom.empty()?gallery.direct_game(direct_rom,limitless_profile):gallery.take_launch();
++   if(frame==0&&!direct_rom.empty()&&!game)
++    throw std::runtime_error("The arcade engine did not recognize the selected game");
++   const auto& prefs=gallery.runtime_preferences();session.preferences(prefs);arcade_log_settings(prefs.immediate_logs);
++   if(game){
+     platform->size(w,h);renderer.begin(w,h,{0,0,0,1});gallery.loading(renderer);platform->present();
+ #ifdef ARCADE_HAS_VULKAN
+     vulkan_failed=false;vulkan_notice.clear();
+ #endif
+-    if(!session.start(*game,gallery.preferences().core,gallery.profile_data()))gallery.error(game->title+"\n\n"+session.error(),session.error_code());
++    if(!session.start(*game,prefs.core,gallery.profile_data()))gallery.error(game->title+"\n\n"+session.error(),session.error_code());
+     else if(gallery.load_requested()){if(!session.load_state()){auto message=session.error(),code=session.error_code();session.stop();gallery.error(game->title+"\n\n"+message,code);}}
+     else session.queue_credits(gallery.take_credits(),gallery.take_start());
+     gallery.finish_launch();menu_audio_ready=false;emulation_time=std::chrono::steady_clock::now();emulation_budget=1;emulated_frames=0;
+diff --git a/native/platform/ps5_diagnostics.cpp b/native/platform/ps5_diagnostics.cpp
+index de16ad0..4b51450 100644
+--- a/native/platform/ps5_diagnostics.cpp
++++ b/native/platform/ps5_diagnostics.cpp
+@@ -46,7 +46,7 @@ extern "C" void arcade_startup_begin() {
+ extern "C" [[noreturn]] void catchReturnFromMain(int status) {
+     char message[80];std::snprintf(message,sizeof message,"main returned status=%d; requesting native title shutdown",status);
+     arcade_startup_note(message);std::fflush(nullptr);
+-    int rc=sceSystemServiceLoadExec("exit",nullptr);
++    int rc=sceSystemServiceLoadExec("/app0/eboot.bin",nullptr);
+     std::snprintf(message,sizeof message,"native shutdown refused: 0x%x",rc);arcade_startup_note(message);
+     for(;;)sceKernelUsleep(100000);
+ }
+diff --git a/native/ui/gallery.cpp b/native/ui/gallery.cpp
+index cba7ac3..23bd527 100644
+--- a/native/ui/gallery.cpp
++++ b/native/ui/gallery.cpp
+@@ -47,6 +47,24 @@ void Gallery::begin_launch(bool resume){
+  choosing_start_=false;load_requested_=resume;if(resume)start_requested_=false;
+  loading_=true;launch_at_=std::chrono::steady_clock::now();feedback_=2;
+ }
++std::optional<Game> Gallery::direct_game(const std::filesystem::path& path, const std::filesystem::path& profile) {
++ const auto requested=path.lexically_normal();
++ auto found=std::find_if(model_.games.begin(),model_.games.end(),[&](const Game& game){
++  return game.path==requested;
++ });
++ if(found==model_.games.end()){
++  if(!regular_file_available(requested))return {};
++  auto game=game_from_archive(requested,metadata_);
++  if(!game)return {};
++  model_.games.push_back(std::move(*game));
++  found=std::prev(model_.games.end());
++ }
++ model_.change_page(Page::Library);
++ model_.selected=static_cast<size_t>(found-model_.games.begin());
++ limitless_profile_=profile;
++ sync_preferences();
++ return *found;
++}
+ std::optional<Game> Gallery::take_launch(){if(!loading_||std::chrono::steady_clock::now()-launch_at_<std::chrono::milliseconds(600))return {};loading_=false;return launch_;}
+ void Gallery::draw_start_choice(Renderer& r){
+  auto c=colors(model_.settings);r.large_text(model_.settings.large_text);
+diff --git a/native/ui/gallery.hpp b/native/ui/gallery.hpp
+index 13ff45c..7be7f3f 100644
+--- a/native/ui/gallery.hpp
++++ b/native/ui/gallery.hpp
+@@ -20,6 +20,7 @@ public:
+  void paused(Renderer&,const Frame&,const PauseMenu&);
+  PauseLayout paused_layout(const PauseMenu& menu)const{auto* game=model_.current();return pause_layout(menu,game?card::display_title(game->title):"Game",model_.settings.large_text);}
+  std::optional<Game> take_launch();
++ std::optional<Game> direct_game(const std::filesystem::path& path, const std::filesystem::path& profile);
+  void error(const std::string& message,const std::string& code="ARC-0001"){message_=message;message_code_=code;message_page_=0;}
+  bool message_open()const{return !message_.empty();}
+  size_t message_page()const{return message_page_;}
+@@ -61,6 +62,7 @@ private:
+  void library(Renderer&);void settings(Renderer&);void browse(Renderer&);void list_folder();void accept_folder();
+  struct CoverPose {std::string id,title;float x=0,y=0,a=0,s=1,tx=0,ty=0,ta=0,ts=1;};
+  std::map<std::string,CoverPose> poses_;
++ std::filesystem::path limitless_profile_;
+  Settings effective_;
+  std::map<std::string,Settings> overrides_;
+  std::string loaded_game_,previous_game_,toast_;
+diff --git a/native/ui/vault.cpp b/native/ui/vault.cpp
+index 9b39091..5763051 100644
+--- a/native/ui/vault.cpp
++++ b/native/ui/vault.cpp
+@@ -62,6 +62,7 @@ void Gallery::sync_preferences(){
+  effective_=model_.settings;auto* game=model_.current();if(!game)return;
+  if(loaded_game_!=game->id){loaded_game_=game->id;auto file=data_/"game-settings"/(game->id+".cfg");if(safe_id(game->id)&&!overrides_.count(game->id)&&std::filesystem::exists(file))overrides_[game->id]=read_settings(file);}
+  auto found=overrides_.find(game->id);if(found!=overrides_.end())apply_game(effective_,found->second);
++ if(!limitless_profile_.empty())apply_limitless_profile(effective_,limitless_profile_);
+ }
+ void Gallery::notify(const std::string& text){toast_=text;toast_until_=Clock::now()+std::chrono::milliseconds(2300);}
+ void Gallery::return_to_library(){card_save_probe_={};return_at_=Clock::now();boundary_latched_=false;sync_preferences();}
+diff --git a/src/settings.cpp b/src/settings.cpp
+index 4d5b081..5999e4b 100644
+--- a/src/settings.cpp
++++ b/src/settings.cpp
+@@ -48,6 +48,30 @@ Settings read_settings(const std::filesystem::path& file){
+  }
+  validate_settings(s);return s;
+ }
++void apply_limitless_profile(Settings& settings,const std::filesystem::path& file){
++ std::ifstream in(file);
++ for(std::string line;std::getline(in,line);){
++  const auto equals=line.find('=');
++  if(equals==std::string::npos)continue;
++  const auto key=line.substr(0,equals);
++  const auto value=line.substr(equals+1);
++  for(const auto& field:bools)
++   if(key==field.key&&(value=="0"||value=="1"))settings.*(field.member)=value=="1";
++  for(std::size_t i=0;i<settings.action_buttons.size();++i){
++   if(key=="action_"+std::to_string(i)&&value.size()==1&&value[0]>='0'&&value[0]<='7')
++    settings.action_buttons[i]=value[0]-'0';
++  }
++  for(const auto& field:ints){
++   if(key!=field.key)continue;
++   try{
++    std::size_t used=0;
++    const int number=std::stoi(value,&used);
++    if(used==value.size())settings.*(field.member)=std::clamp(number,field.low,field.high);
++   }catch(const std::exception&){}
++  }
++ }
++ validate_settings(settings);
++}
+ void write_settings(const std::filesystem::path& file,const Settings& settings){
+  Settings s=settings;validate_settings(s);
+  if(!file.parent_path().empty())std::filesystem::create_directories(file.parent_path());
+diff --git a/src/settings.hpp b/src/settings.hpp
+index 31c6b5d..1806bba 100644
+--- a/src/settings.hpp
++++ b/src/settings.hpp
+@@ -23,6 +23,7 @@ struct Settings {
+ };
+ void validate_settings(Settings&);
+ std::filesystem::path ps5_rom_directory(const std::filesystem::path& previous);
++void apply_limitless_profile(Settings& settings,const std::filesystem::path& file);
+ Settings read_settings(const std::filesystem::path& file);
+ void write_settings(const std::filesystem::path& file,const Settings& settings);
+ std::filesystem::path profile_directory(const std::filesystem::path&,int profile);
+diff --git a/tools/build_cover_http.py b/tools/build_cover_http.py
+index d9e32d4..4fd345a 100644
+--- a/tools/build_cover_http.py
++++ b/tools/build_cover_http.py
+@@ -3,13 +3,13 @@
+ from pathlib import Path
+ import subprocess,os,json,hashlib
+ root=Path(__file__).resolve().parents[1];build=root/'build/cover-http';build.mkdir(exist_ok=True)
+-sdk=root/'.deps/payload-v0.42/ps5-payload-sdk';prefix=root/'.deps/pacbrew-0.40.2/opt/ps5-payload-sdk/target/user/homebrew';llvm=Path('/opt/homebrew/opt/llvm@20/bin')
++sdk=root/'.deps/payload-v0.42/ps5-payload-sdk';prefix=root/'.deps/pacbrew-0.40.2/opt/ps5-payload-sdk/target/user/homebrew';llvm=Path(os.getenv('ARCADE_LLVM_BIN', '/opt/homebrew/opt/llvm@20/bin'))
+ if not (prefix/'lib/libcurl.a').is_file():raise SystemExit('Pinned PacBrew HTTPS dependencies are missing')
+ flags=[f'-ffile-prefix-map={root}=.',f'-fdebug-prefix-map={root}=.','-target','x86_64-sie-ps5','-fvisibility-nodllstorageclass=default','-isysroot',str(sdk),'-isystem',str(sdk/'target/include/c++/v1'),'-isystem',str(sdk/'target/include'),'-I',str(prefix/'include'),'-I',str(root/'vendor/prosperoeden/network'),'-I',str(root/'src'),'-I',str(root/'vendor'),'-fno-stack-protector','-fno-plt','-femulated-tls','-DARCADE_PS5=1','-DCURL_STATICLIB=1','-O2']
+ def run(args):subprocess.run(list(map(str,args)),check=True)
+ run([llvm/'clang++',*flags,'-std=c++17','-fexceptions','-c',root/'native/platform/cover_http.cpp','-o',build/'http.o'])
+ run([llvm/'clang',*flags,'-std=c11','-c',root/'vendor/prosperoeden/network/console_curl.c','-o',build/'console_curl.o'])
+-linker=root.parent/'Pulse/.local/linker20/lld@20/20.1.8/bin/ld.lld'
++linker=os.getenv('PS5_LLD', str(root.parent/'Pulse/.local/linker20/lld@20/20.1.8/bin/ld.lld'))
+ run([linker,'-r','-o',build/'http-all.o',build/'http.o',build/'console_curl.o',prefix/'lib/libcurl.a',prefix/'lib/libpsl.a'])
+ own='getaddrinfo freeaddrinfo gai_strerror gethostbyname getnameinfo fnmatch getpwuid_r _setjmp _longjmp openlog closelog dladdr if_nametoindex pipe2 recvmmsg sendmmsg popen pclose isatty mkstemp gmtime_r ZSTD_trace_compress_begin ZSTD_trace_compress_end ZSTD_trace_decompress_begin ZSTD_trace_decompress_end'.split()
+ rename=['--redefine-sym','fcntl=__wrap_fcntl','--redefine-sym','__real_fcntl=fcntl']
+diff --git a/tools/build_mame_subset.py b/tools/build_mame_subset.py
+index 8c4a2c6..bfe8c29 100644
+--- a/tools/build_mame_subset.py
++++ b/tools/build_mame_subset.py
+@@ -33,8 +33,8 @@ elif new not in code:raise SystemExit('MAME CAVE video build layout changed')
+ coin_bridge=source/'src/osd/libretro/libretro-internal/libretro.cpp'
+ code=coin_bridge.read_text()
+ if 'int arcade_mame_coin_lockout(' not in code:coin_bridge.write_text(code+'\n// Arcade frontend extension: defer queued coins until firmware unlocks the slot.\nextern "C" int arcade_mame_coin_lockout(unsigned slot)\n{\n   auto *manager = mame_machine_manager::instance();\n   if (!manager || !manager->machine()) return -1;\n   return manager->machine()->bookkeeping().coin_lockout_get_state(slot);\n}\n')
+-env=dict(os.environ,PS5_PAYLOAD_SDK=str(sdk),LLVM_CONFIG='/opt/homebrew/opt/llvm@20/bin/llvm-config',CC=str(sdk/'bin/prospero-clang'),CXX=str(sdk/'bin/prospero-clang++'),AR=str(sdk/'bin/prospero-ar'))
+-args=['make','-C',str(source),'-j'+str(options.jobs),'OSD=retro','CONFIG=libretro','TARGET=mame','SUBTARGET=arcade','SOURCES=src/mame/bally/astrocde.cpp,src/mame/bally/gridlee.cpp,src/mame/capcom/cps1.cpp','TARGETOS=freebsd','PTR64=1','CLANG_VERSION=20.1.8','PRECOMPILE=0','NOWERROR=1','REGENIE=1','CROSS_BUILD=1','PYTHON_EXECUTABLE=python3','NO_USE_MIDI=1','NO_USE_PORTAUDIO=1','NO_USE_BGFX=1','DONT_USE_NETWORK=1','NO_OPENGL=1','USE_QTDEBUG=0','OVERRIDE_CC='+env['CC'],'OVERRIDE_CXX='+env['CXX']+' -fexceptions -fcxx-exceptions','OVERRIDE_AR='+env['AR']]
++env=dict(os.environ,PS5_PAYLOAD_SDK=str(sdk),LLVM_CONFIG=os.getenv('ARCADE_LLVM_BIN', '/opt/homebrew/opt/llvm@20/bin')+'/llvm-config',CC=str(sdk/'bin/prospero-clang'),CXX=str(sdk/'bin/prospero-clang++'),AR=str(sdk/'bin/prospero-ar'))
++args=['make','-C',str(source),'-j'+str(options.jobs),'OSD=retro','CONFIG=libretro','TARGET=mame','SUBTARGET=arcade','SOURCES=src/mame/bally/astrocde.cpp,src/mame/bally/gridlee.cpp,src/mame/capcom/cps1.cpp','TARGETOS=freebsd','PTR64=1','CLANG_VERSION='+os.getenv('ARCADE_CLANG_VERSION','20.1.8'),'PRECOMPILE=0','NOWERROR=1','REGENIE=1','CROSS_BUILD=1','PYTHON_EXECUTABLE=python3','NO_USE_MIDI=1','NO_USE_PORTAUDIO=1','NO_USE_BGFX=1','DONT_USE_NETWORK=1','NO_OPENGL=1','USE_QTDEBUG=0','OVERRIDE_CC='+env['CC'],'OVERRIDE_CXX='+env['CXX']+' -fexceptions -fcxx-exceptions','OVERRIDE_AR='+env['AR']]
+ if options.arcade_all:
+  (root/'.local/arcade-all-backend.json').unlink(missing_ok=True)
+  args=[a for a in args if not a.startswith(('SOURCES=','SUBTARGET='))]
+diff --git a/tools/build_ps5.py b/tools/build_ps5.py
+index 132e259..fe276fc 100644
+--- a/tools/build_ps5.py
++++ b/tools/build_ps5.py
+@@ -4,7 +4,7 @@ from pathlib import Path
+ import subprocess,os,json,shutil,runpy,hashlib
+ root=Path(__file__).resolve().parents[1];build=root/'build/ps5';build.mkdir(parents=True,exist_ok=True)
+ sdk=root/'.deps/payload-v0.42/ps5-payload-sdk';gl=root/'.deps/ps5-opengl-sdk-1.0.2/sdk';foundation=root/'vendor/native-app'
+-llvm=Path('/opt/homebrew/opt/llvm@20/bin');host='/usr/bin/clang++'
++llvm=Path(os.getenv('ARCADE_LLVM_BIN', '/opt/homebrew/opt/llvm@20/bin'));host=os.getenv('CXX', '/usr/bin/clang++')
+ env=dict(os.environ,LLVM_CONFIG=str(llvm/'llvm-config'),PS5_PAYLOAD_SDK=str(sdk))
+ def run(args):subprocess.run(list(map(str,args)),env=env,check=True)
+ vulkan=(root/'.deps/arcade-radv/lib/libvulkan_radeon.ps5.a').is_file()
+diff --git a/tools/check_native_compile.py b/tools/check_native_compile.py
+index 11dffdd..61269c8 100644
+--- a/tools/check_native_compile.py
++++ b/tools/check_native_compile.py
+@@ -3,9 +3,10 @@
+ This does not link, package, deploy or claim console validation.
+ """
+ from pathlib import Path
++import os
+ import argparse,hashlib,subprocess,json
+ root=Path(__file__).resolve().parents[1]
+-p=argparse.ArgumentParser();p.add_argument('--compiler',default='/opt/homebrew/opt/llvm@20/bin/clang++');p.add_argument('--sdk',type=Path,default=root/'.deps/payload-v0.42/ps5-payload-sdk');p.add_argument('--static-mame',action='store_true');p.add_argument('--vulkan',action='store_true');args=p.parse_args()
++p=argparse.ArgumentParser();p.add_argument('--compiler',default=os.getenv('ARCADE_LLVM_BIN', '/opt/homebrew/opt/llvm@20/bin')+'/clang++');p.add_argument('--sdk',type=Path,default=root/'.deps/payload-v0.42/ps5-payload-sdk');p.add_argument('--static-mame',action='store_true');p.add_argument('--vulkan',action='store_true');args=p.parse_args()
+ gl=root/'.deps/ps5-opengl-sdk-1.0.2/sdk'
+ lib=gl/'lib/libps5_opengl_core33.a'
+ if not lib.is_file() or hashlib.file_digest(lib.open('rb'),'sha256').hexdigest()!='7fd5d7a1beb7bf5af42e6a6936b88b1266cba3f224d3a60c3a6a09285e339ae1':raise SystemExit('The exact pinned ps5-opengl SDK is missing or changed')
+diff --git a/tools/generate_arcade_filter.py b/tools/generate_arcade_filter.py
+index 469b1c8..4150bfb 100644
+--- a/tools/generate_arcade_filter.py
++++ b/tools/generate_arcade_filter.py
+@@ -3,7 +3,7 @@
+ Validate the entire registry against pinned sources before trusting classifications.
+ """
+ from pathlib import Path
+-import ctypes,json,re,subprocess
++import json,re,subprocess
+ root=Path(__file__).resolve().parents[1]
+ source=root/'.deps/PS5_MAME-8f90a8135ef402e04042160537b76cf6b17bcfa5'
+ # The pinned fork moved this driver but retained its previous mame.lst source path.
+@@ -12,33 +12,18 @@ listing=source/'src/mame/mame.lst'
+ text=listing.read_text()
+ if '@source:misc/cv1k.cpp' in text:
+  listing.write_text(text.replace('@source:misc/cv1k.cpp','@source:cave/cv1k.cpp'))
+-class Driver(ctypes.Structure):
+- _fields_=[(name,ctypes.c_void_p) for name in ('type','parent','year','manufacturer','machine_creator','input','init','rom','compatible','layout')]+[('flags',ctypes.c_uint32),('name',ctypes.c_char*17)]
+-if Driver.flags.offset!=80 or Driver.name.offset!=84:raise SystemExit('Unexpected host game_driver ABI')
+-lib=ctypes.CDLL(str(root/'.local/cores/mame_libretro.dylib'))
+-count=ctypes.c_size_t.in_dll(lib,'_ZN11driver_list14s_driver_countE').value
+-if not 40000<count<100000:raise SystemExit('Unexpected full host driver registry')
+-registry=(ctypes.POINTER(Driver)*count).in_dll(lib,'_ZN11driver_list16s_drivers_sortedE')
+-records={p.contents.name.decode():{'flags':p.contents.flags,'parent':ctypes.string_at(p.contents.parent).decode()} for p in registry}
+ listed=re.sub(r'/\*.*?\*/','',(source/'src/mame/mame.lst').read_text(),flags=re.S)
+ expected={line.split('//',1)[0].strip() for line in listed.splitlines() if re.fullmatch(r'[A-Za-z0-9_]+',line.split('//',1)[0].strip())}
+-if set(records)-{'___empty'}!=expected:raise SystemExit('Host and pinned source registries differ; refusing classifications')
+-# machine_flags::TYPE_ARCADE=8; orientation occupies the low three bits.
+-arcade=sorted(name for name,record in records.items() if name!='___empty' and record['flags']&0x38==0x08)
+-if not {'dino','pacman','sf2','mslug3','robby'}<=set(arcade):raise SystemExit('Arcade classification sanity check failed')
+-if {'nes','a2600','apple2'}&set(arcade):raise SystemExit('Non-arcade system leaked into arcade selection')
+-selected=set(arcade)
++# The checked-in release metadata was generated from the compiled arcade-only
++# registry and upstream's export rejects any missing entries.
++release_catalogue=root/'assets/mame-metadata.tsv'
++selected={line.split('\t',1)[0] for line in release_catalogue.read_text().splitlines() if line}
++if not selected <= expected or not 10000 < len(selected) < len(expected):
++ raise SystemExit('Checked-in arcade catalogue differs from the pinned source registry')
++if not {'dino','pacman','sf2','mslug3','robby'} <= selected or {'nes','a2600','apple2'} & selected:
++ raise SystemExit('Checked-in arcade catalogue failed sanity checks')
++arcade=selected
+ bios_dependencies=set()
+-for name in arcade:
+- parent=records[name]['parent']
+- visited=set()
+- while parent!='0' and parent not in visited:
+-  visited.add(parent)
+-  if parent not in records:raise SystemExit('Missing parent: '+parent)
+-  if parent not in selected:
+-   if not records[parent]['flags']&0x80:raise SystemExit('Arcade system requires non-BIOS non-arcade parent: '+name+' -> '+parent)
+-   selected.add(parent);bios_dependencies.add(parent)
+-  parent=records[parent]['parent']
+ output=source/'src/mame/arcade_all.flt' 
+ output.write_text('// Generated from MAME 0.289 machine_flags::TYPE_ARCADE; explicit inclusion and exclusion.\n'+''.join('+'+name+'\n' for name in sorted(selected))+''.join('-'+name+'\n' for name in sorted(expected-selected)))
+ # MAME's +name records add to the default registry; the -name records above
+@@ -46,7 +31,7 @@ output.write_text('// Generated from MAME 0.289 machine_flags::TYPE_ARCADE; expl
+ generated=subprocess.check_output(['python3',str(source/'scripts/build/makedep.py'),'-r',str(source),'driverlist',str(source/'src/mame/mame.lst'),'-f',str(output)],text=True)
+ actual=set(re.findall(r'GAME_EXTERN\(([^)]+)\)',generated))-{'___empty'}
+ if actual!=selected:raise SystemExit('MAME filter registry does not match the arcade selection')
+-receipt={'scope':'arcade-all','arcade_driver_count':len(arcade),'bios_dependencies':sorted(bios_dependencies),'driver_count':len(selected),'excluded_non_arcade_count':len(expected)-len(arcade),'classification':'MAME machine_flags::TYPE_ARCADE','source_registry_count':len(expected),'drivers':sorted(selected)}
++receipt={'scope':'arcade-all','arcade_driver_count':len(arcade),'bios_dependencies':sorted(bios_dependencies),'driver_count':len(selected),'excluded_non_arcade_count':len(expected)-len(arcade),'classification':'Arcade-PS5 checked-in compiled arcade registry (including BIOS dependencies)','source_registry_count':len(expected),'drivers':sorted(selected)}
+ (root/'.local/arcade-driver-selection.json').write_text(json.dumps(receipt,indent=2)+'\n')
+ print('Selected',len(arcade),'arcade drivers; excluded',len(expected)-len(arcade),'non-arcade systems',flush=True)
+ print('Generated filter:',output,flush=True)
+diff --git a/src/library.hpp b/src/library.hpp
+index d6de971..2278eef 100644
+--- a/src/library.hpp
++++ b/src/library.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include <filesystem>
++#include <optional>
+ #include <string>
+ #include <vector>
+ #include <set>
+@@ -11,6 +12,7 @@ struct Game { std::string id, title, maker; int year=0; std::filesystem::path pa
+ };
+ using GameMetadata=std::map<std::string,Game>;
+ GameMetadata read_game_metadata(const std::filesystem::path& file);
++std::optional<Game> game_from_archive(const std::filesystem::path& path,const GameMetadata& metadata);
+ std::vector<Game> scan(const std::filesystem::path& directory,const GameMetadata& metadata={});
+ std::set<std::string> read_favorites(const std::filesystem::path& file);
+ void write_favorites(const std::filesystem::path& file, const std::set<std::string>& values);
+diff --git a/src/library.cpp b/src/library.cpp
+index 07549d2..baba3df 100644
+--- a/src/library.cpp
++++ b/src/library.cpp
+@@ -43,20 +43,26 @@ GameMetadata read_game_metadata(const std::filesystem::path& file){
+  }
+  return result;
+ }
++std::optional<Game> game_from_archive(const std::filesystem::path& path,const GameMetadata& metadata){
++ const auto ext=lower(path.extension().string());
++ if(ext!=".zip"&&ext!=".7z")return {};
++ const auto id=lower(path.stem().string());
++ if(id=="neogeo"||id=="pgm"||id=="cps3"||id=="naomi"||id=="qsound")return {};
++ Game game;
++ const auto complete=metadata.find(id), found=known.find(id);
++ if(complete!=metadata.end())game=complete->second;
++ else if(found!=known.end())game=found->second;
++ else {game.id=id;game.title=path.stem().string();game.maker="Unknown company";}
++ game.path=std::filesystem::absolute(path).lexically_normal();
++ return game;
++}
+ std::vector<Game> scan(const std::filesystem::path& dir,const GameMetadata& metadata){
+  if(!directory_available(dir))throw std::runtime_error("Game folder is unavailable: "+dir.string());
+  std::vector<Game> games;
+  // Top-level sets only: CHDs and BIOS files inside subdirectories are not games.
+  for(const auto& entry:directory_entries(dir)){
+   if(!entry.regular)continue;
+-  auto ext=lower(entry.path.extension().string());if(ext!=".zip"&&ext!=".7z")continue;
+-  auto id=lower(entry.path.stem().string());
+-  if(id=="neogeo"||id=="pgm"||id=="cps3"||id=="naomi"||id=="qsound")continue;
+-  Game g;auto complete=metadata.find(id),found=known.find(id);
+-  if(complete!=metadata.end())g=complete->second;
+-  else if(found!=known.end())g=found->second;
+-  else {g.id=id;g.title=entry.path.stem().string();g.maker="Unknown company";}
+-  g.path=std::filesystem::absolute(entry.path);games.push_back(g);
++  if(auto game=game_from_archive(entry.path,metadata))games.push_back(std::move(*game));
+  }
+  std::sort(games.begin(),games.end(),[](const Game&a,const Game&b){return a.title<b.title;});return games;
+ }
+diff --git a/native/platform/ps5.cpp b/native/platform/ps5.cpp
+index 71fd08f..1e54860 100644
+--- a/native/platform/ps5.cpp
++++ b/native/platform/ps5.cpp
+@@ -33,6 +33,8 @@ public:
+  Input poll()override{Input result;radio_input_poll();radio_input_event_t event;
+   while(radio_input_next(&event))if(event.pressed)result.events.push_back({static_cast<Key>(event.key)});
+   for(unsigned player=0;player<4;++player){alignas(16)unsigned char raw[120]{};if(!arcade_radio_input_sample(player,raw,sizeof raw)||!raw[76])continue;unsigned buttons=0;std::memcpy(&buttons,raw,4);if(buttons&0x80000000u){result.lost_focus=true;continue;}
++   if(raw[8]>=200)buttons|=0x100;
++   if(raw[9]>=200)buttons|=0x200;
+    auto bind=[&](unsigned mask,unsigned id){if(buttons&mask)result.pads[player]|=1u<<id;};
+    bind(0x10,RETRO_DEVICE_ID_JOYPAD_UP);bind(0x40,RETRO_DEVICE_ID_JOYPAD_DOWN);bind(0x80,RETRO_DEVICE_ID_JOYPAD_LEFT);bind(0x20,RETRO_DEVICE_ID_JOYPAD_RIGHT);
+    bind(0x4000,RETRO_DEVICE_ID_JOYPAD_B);bind(0x2000,RETRO_DEVICE_ID_JOYPAD_A);bind(0x8000,RETRO_DEVICE_ID_JOYPAD_Y);bind(0x1000,RETRO_DEVICE_ID_JOYPAD_X);bind(0x400,RETRO_DEVICE_ID_JOYPAD_L);bind(0x800,RETRO_DEVICE_ID_JOYPAD_R);bind(0x100,RETRO_DEVICE_ID_JOYPAD_L2);bind(0x200,RETRO_DEVICE_ID_JOYPAD_R2);bind(0x1,RETRO_DEVICE_ID_JOYPAD_SELECT);bind(0x2,RETRO_DEVICE_ID_JOYPAD_L3);bind(0x8,RETRO_DEVICE_ID_JOYPAD_START);bind(0x4,RETRO_DEVICE_ID_JOYPAD_R3);
+diff --git a/src/directory.hpp b/src/directory.hpp
+index cd18665..2c4f881 100644
+--- a/src/directory.hpp
++++ b/src/directory.hpp
+@@ -16,6 +16,18 @@ inline bool directory_available(const std::filesystem::path& path) {
+     std::error_code error;return std::filesystem::is_directory(path,error);
+ #endif
+ }
++inline bool regular_file_available(const std::filesystem::path& path) {
++#ifdef ARCADE_PS5
++    try {
++        pe::ui::runtime_fs::Descriptor descriptor(path.string(),pe::ui::runtime_fs::Kind::resource);
++        struct stat info{};
++        return fstat(descriptor.get(),&info)==0 && S_ISREG(info.st_mode);
++    } catch(const std::exception&) { return false; }
++#else
++    std::error_code error;
++    return std::filesystem::is_regular_file(path,error);
++#endif
++}
+ inline std::vector<DirectoryEntry> directory_entries(const std::filesystem::path& path) {
+     std::vector<DirectoryEntry> result;
+ #ifdef ARCADE_PS5

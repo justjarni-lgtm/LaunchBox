@@ -45,6 +45,25 @@ TEST(KeyPage, ReadsFormFields)
     EXPECT_EQ(value, "%zz%4"); // a broken escape is kept as it is
 }
 
+TEST(KeyPage, PayloadDashboardEscapesNamesAndShowsTheStartupQueue)
+{
+    const std::string dir = ::testing::TempDir() + "limitless-payload-dashboard";
+    ASSERT_TRUE(save::ensure_directory(dir));
+    ASSERT_TRUE(save::ensure_directory(dir + "/payloads"));
+    ASSERT_TRUE(save::write_atomic(dir + "/payloads/a&b.elf", "sample").empty());
+    ASSERT_TRUE(save::write_atomic(dir + "/payloads/private.txt", "sample").empty());
+    ASSERT_TRUE(save::write_atomic(dir + "/payload-autoload.txt", "a&b.elf\ttest-digest\n").empty());
+    bool saved = true;
+    const auto page = orion::answer_key_request("GET /payloads HTTP/1.1\r\n\r\n", dir, &saved);
+    EXPECT_FALSE(saved);
+    EXPECT_NE(page.find("200 OK"), std::string::npos);
+    EXPECT_NE(page.find("a&amp;b.elf</td><td>Queued"), std::string::npos);
+    EXPECT_EQ(page.find("test-digest"), std::string::npos);
+    EXPECT_EQ(page.find("private.txt"), std::string::npos);
+    EXPECT_NE(orion::answer_key_request("POST /payloads HTTP/1.1\r\n\r\n", dir, &saved)
+                  .find("405 Method Not Allowed"), std::string::npos);
+}
+
 // The form, a key saved through it (never shown back), and anything else
 // turned away.
 TEST(KeyPage, SavesTheKeyFromTheForm)

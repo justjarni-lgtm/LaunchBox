@@ -22,4 +22,9 @@ int count_files(const std::string &folder, std::string_view suffix = "");
 // Returns how many went.
 int remove_files(const std::string &folder, std::string_view suffix);
 
+// Paths stay within one mounted volume and never follow links below its root.
+bool local_path(const std::string &root, const std::string &path);
+std::string transfer_local(const std::string &from, const std::string &directory, bool move);
+std::string erase_local(const std::string &path);
+
 } // namespace hui::orion

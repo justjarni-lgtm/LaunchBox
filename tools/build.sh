@@ -119,6 +119,18 @@ pacbrew_archives=()
 [[ -z ${PACBREW_PACKAGES:-} ]] || read -r -a pacbrew_packages <<< "$PACBREW_PACKAGES"
 [[ -z ${PACBREW_INCLUDE_PATHS:-} ]] || read -r -a pacbrew_includes <<< "$PACBREW_INCLUDE_PATHS"
 [[ -z ${PACBREW_STATIC_ARCHIVES:-} ]] || read -r -a pacbrew_archives <<< "$PACBREW_STATIC_ARCHIVES"
+# A prepared workspace already has the target CHD reader. Use it even when
+# the build runs without an explicit override, such as a resumed Cloud build.
+chd_prefix=${LIMITLESS_CHD_PREFIX-}
+if [[ ! ${LIMITLESS_CHD_PREFIX+x} && -f $root/.deps/native/limitless-chd/lib/libchdr.a ]]; then
+    chd_prefix=.deps/native/limitless-chd
+fi
+if [[ -n $chd_prefix ]]; then
+    includes+=("$chd_prefix/include")
+    archives+=("$chd_prefix/lib/libchdr.a")
+    definitions+=(HUI_PS2_CHD=1)
+    pacbrew_archives+=(lib/libzstd.a lib/libz.a)
+fi
 
 pacbrew_cflags=()
 pacbrew_libs=()
@@ -150,6 +162,14 @@ if (( ${#pacbrew_packages[@]} > 0 || ${#pacbrew_includes[@]} > 0 || ${#pacbrew_a
         pacbrew_libs+=("$pacbrew_root/user/homebrew/$archive")
     done
     printf 'PacBrew dependencies: %s\n' "${pacbrew_packages[*]:-(manual archives)}"
+fi
+
+if [[ " ${pacbrew_packages[*]} " == *" libavformat "* &&
+      " ${pacbrew_packages[*]} " == *" libswscale "* ]]; then
+    definitions+=(HUI_FFMPEG_PREVIEWS)
+    if [[ " ${pacbrew_packages[*]} " == *" libswresample "* ]]; then
+        definitions+=(HUI_FFMPEG_PREVIEW_AUDIO)
+    fi
 fi
 
 objects=()
@@ -262,6 +282,336 @@ for asset in icon0.png pic0.dds pic1.dds snd0.at9; do
     [[ -f $root/sce_sys/$asset ]] && cp "$root/sce_sys/$asset" "$app/sce_sys/$asset"
 done
 [[ ! -d $root/assets ]] || cp -a "$root/assets" "$app/assets"
+if [[ -n ${LIMITLESS_PS5X360_STAGE:-} ]]; then
+    runtime="$LIMITLESS_PS5X360_STAGE/ps5x360.bin"
+    [[ -s $runtime && -d $LIMITLESS_PS5X360_STAGE/assets ]] || {
+        echo "The patched PS5X360 executable and assets are required in LIMITLESS_PS5X360_STAGE" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/ps5x360.bin"
+    mkdir -p "$app/assets/ps5x360"
+    cp -a "$LIMITLESS_PS5X360_STAGE/assets/." "$app/assets/ps5x360/"
+fi
+if [[ -n ${LIMITLESS_PSP5_STAGE:-} ]]; then
+    runtime="$LIMITLESS_PSP5_STAGE/eboot.bin"
+    [[ -s $runtime && -d $LIMITLESS_PSP5_STAGE/assets ]] || {
+        echo "The patched PSP5 executable and assets are required in LIMITLESS_PSP5_STAGE" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/psp5.bin"
+    mkdir -p "$app/psp5"
+    for directory in assets ui framegen licenses; do
+        [[ ! -d $LIMITLESS_PSP5_STAGE/$directory ]] ||
+            cp -a "$LIMITLESS_PSP5_STAGE/$directory" "$app/psp5/"
+    done
+fi
+if [[ -n ${LIMITLESS_SWANSTATION_STAGE:-} ]]; then
+    runtime="$LIMITLESS_SWANSTATION_STAGE/eboot.bin"
+    [[ -s $runtime && -d $LIMITLESS_SWANSTATION_STAGE/assets ]] || {
+        echo "The patched SwanStationPS5 executable and assets are required in LIMITLESS_SWANSTATION_STAGE" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/swanstation.bin"
+    mkdir -p "$app/swanstation"
+    cp -a "$LIMITLESS_SWANSTATION_STAGE/assets" "$app/swanstation/"
+    if [[ -d $LIMITLESS_SWANSTATION_STAGE/licenses ]]; then
+        cp -a "$LIMITLESS_SWANSTATION_STAGE/licenses" "$app/swanstation/"
+    fi
+fi
+if [[ -n ${LIMITLESS_PORPOISE_STAGE:-} ]]; then
+    runtime="$LIMITLESS_PORPOISE_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_PORPOISE_STAGE/cores/dolphin_libretro.so &&
+        -d $LIMITLESS_PORPOISE_STAGE/system/dolphin-emu/Sys ]] || {
+        echo "The patched Porpoise executable, Dolphin core, and Sys data are required in LIMITLESS_PORPOISE_STAGE" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/porpoise.bin"
+    mkdir -p "$app/porpoise-runtime"
+    for directory in assets cores info system porpoise licenses; do
+        [[ ! -d $LIMITLESS_PORPOISE_STAGE/$directory ]] ||
+            cp -a "$LIMITLESS_PORPOISE_STAGE/$directory" "$app/porpoise-runtime/"
+    done
+fi
+if [[ -n ${LIMITLESS_PS5SX2_STAGE:-} ]]; then
+    runtime="$LIMITLESS_PS5SX2_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_PS5SX2_STAGE/resources/GameIndex.yaml &&
+        -d $LIMITLESS_PS5SX2_STAGE/resources/shaders && -s $LIMITLESS_PS5SX2_STAGE/COPYING.GPLv3 ]] || {
+        echo "The patched PS5SX2 executable, resources, and license are required in LIMITLESS_PS5SX2_STAGE" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/ps5sx2.bin"
+    mkdir -p "$app/ps5sx2"
+    cp -a "$LIMITLESS_PS5SX2_STAGE/resources" "$LIMITLESS_PS5SX2_STAGE/COPYING.GPLv3" "$app/ps5sx2/"
+fi
+if [[ -n ${LIMITLESS_XPSEMU_STAGE:-} ]]; then
+    runtime="$LIMITLESS_XPSEMU_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_XPSEMU_STAGE/LICENSE ]] || {
+        echo "The patched XPSemu executable and license are required in LIMITLESS_XPSEMU_STAGE" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/xpsemu.bin"
+    mkdir -p "$app/xpsemu"
+    cp "$LIMITLESS_XPSEMU_STAGE/LICENSE" "$app/xpsemu/"
+    [[ ! -s $LIMITLESS_XPSEMU_STAGE/imports.txt ]] ||
+        cp "$LIMITLESS_XPSEMU_STAGE/imports.txt" "$app/xpsemu/"
+    for directory in licenses mods framegen; do
+        [[ ! -d $LIMITLESS_XPSEMU_STAGE/$directory ]] ||
+            cp -a "$LIMITLESS_XPSEMU_STAGE/$directory" "$app/xpsemu/"
+    done
+fi
+if [[ -n ${LIMITLESS_EGLANTINE_STAGE:-} ]]; then
+    runtime="$LIMITLESS_EGLANTINE_STAGE/eboot.bin"
+    [[ -s $runtime && -d $LIMITLESS_EGLANTINE_STAGE/ui &&
+        -s $LIMITLESS_EGLANTINE_STAGE/LICENSE ]] || {
+        echo "The patched EglantinePS5 executable, UI assets, and license are required in LIMITLESS_EGLANTINE_STAGE" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/eglantine.bin"
+    mkdir -p "$app/eglantine"
+    cp -a "$LIMITLESS_EGLANTINE_STAGE/ui" "$LIMITLESS_EGLANTINE_STAGE/LICENSE" "$app/eglantine/"
+fi
+if [[ -n ${LIMITLESS_VITA3K_STAGE:-} ]]; then
+    runtime="$LIMITLESS_VITA3K_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_VITA3K_STAGE/COPYING.txt &&
+        -d $LIMITLESS_VITA3K_STAGE/shaders-builtin && -d $LIMITLESS_VITA3K_STAGE/data ]] || {
+        echo "Vita3K needs a signed PS5 runtime, shaders, data, and its license" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/vita3k.bin"
+    mkdir -p "$app/vita3k"
+    cp -a "$LIMITLESS_VITA3K_STAGE/"{COPYING.txt,shaders-builtin,data} "$app/vita3k/"
+    if [[ -d $LIMITLESS_VITA3K_STAGE/icons ]]; then
+        cp -a "$LIMITLESS_VITA3K_STAGE/icons" "$app/vita3k/"
+    fi
+fi
+if [[ -n ${LIMITLESS_CHIRAL_STAGE:-} ]]; then
+    runtime="$LIMITLESS_CHIRAL_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_CHIRAL_STAGE/licenses/chiral-ftp-GPL-3.0.txt ]] || exit 2
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/chiral-ftp.bin"
+    mkdir -p "$app/chiral-ftp"
+    cp -a "$LIMITLESS_CHIRAL_STAGE/licenses" "$app/chiral-ftp/"
+fi
+if [[ -n ${LIMITLESS_ARTSWAP_STAGE:-} ]]; then
+    runtime="$LIMITLESS_ARTSWAP_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_ARTSWAP_STAGE/artswapd.elf &&
+        -s $LIMITLESS_ARTSWAP_STAGE/LEGAL.txt ]] || exit 2
+    "$tool" self --inspect --file "$runtime"
+    if ! cmp -s "$root/runtime/libc.prx" "$LIMITLESS_ARTSWAP_STAGE/sce_module/libc.prx"; then
+        echo "Art Swap must use the same libc.prx as Limitless" >&2
+        exit 2
+    fi
+    cp "$runtime" "$app/artswap.bin"
+    mkdir -p "$app/artswap"
+    cp -a "$LIMITLESS_ARTSWAP_STAGE/"{artswapd.elf,assets,shaders,licenses,LEGAL.txt} "$app/artswap/"
+fi
+if [[ -n ${LIMITLESS_GARLIC_STAGE:-} ]]; then
+    runtime="$LIMITLESS_GARLIC_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_GARLIC_STAGE/strings/payloads/garlic-savemgr.elf &&
+        -s $LIMITLESS_GARLIC_STAGE/LICENSE ]] || exit 2
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/garlic.bin"
+    mkdir -p "$app/garlic"
+    cp -a "$LIMITLESS_GARLIC_STAGE/"{assets,strings,sce_sys,LICENSE,THIRD_PARTY_NOTICES.md} "$app/garlic/"
+fi
+if [[ -n ${LIMITLESS_SUPERMODEL_STAGE:-} ]]; then
+    runtime="$LIMITLESS_SUPERMODEL_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_SUPERMODEL_STAGE/assets/Config/Games.xml &&
+        -s $LIMITLESS_SUPERMODEL_STAGE/licenses/LICENSE-Supermodel.txt ]] || exit 2
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/supermodel.bin"
+    mkdir -p "$app/supermodel"
+    cp -a "$LIMITLESS_SUPERMODEL_STAGE/"{assets,licenses} "$app/supermodel/"
+fi
+if [[ -n ${LIMITLESS_FCEUXS5_STAGE:-} ]]; then
+    runtime="$LIMITLESS_FCEUXS5_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_FCEUXS5_STAGE/LICENSE && -s $LIMITLESS_FCEUXS5_STAGE/COPYING ]] || exit 2
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/fceuxs5.bin"
+    mkdir -p "$app/fceuxs5"
+    cp "$LIMITLESS_FCEUXS5_STAGE/"{LICENSE,COPYING} "$app/fceuxs5/"
+fi
+if [[ -n ${LIMITLESS_CAPYMOBILE_STAGE:-} ]]; then
+    runtime="$LIMITLESS_CAPYMOBILE_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_CAPYMOBILE_STAGE/licenses/LICENSE-Capy-Mobile.txt &&
+        -s $LIMITLESS_CAPYMOBILE_STAGE/licenses/LICENSE-noJMe.txt ]] || {
+        echo "The patched Capy Mobile executable and licenses are required" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/capymobile.bin"
+    mkdir -p "$app/capymobile"
+    cp -a "$LIMITLESS_CAPYMOBILE_STAGE/licenses" "$app/capymobile/"
+fi
+if [[ -n ${LIMITLESS_FURRY5ZX_STAGE:-} ]]; then
+    runtime="$LIMITLESS_FURRY5ZX_STAGE/eboot.bin"
+    [[ -s $runtime && -d $LIMITLESS_FURRY5ZX_STAGE/assets &&
+        -s $LIMITLESS_FURRY5ZX_STAGE/LICENSE ]] || {
+        echo "The patched Furry5ZX executable, assets, and license are required" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/furry5zx.bin"
+    mkdir -p "$app/furry5zx"
+    cp -a "$LIMITLESS_FURRY5ZX_STAGE/"{assets,LICENSE,LICENSE-MBEDTLS,LICENSE-SPECTRAL,THIRD_PARTY_NOTICES.md} "$app/furry5zx/"
+fi
+if [[ -n ${LIMITLESS_RUFFLE_STAGE:-} ]]; then
+    runtime="$LIMITLESS_RUFFLE_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_RUFFLE_STAGE/LICENSE && -s $LIMITLESS_RUFFLE_STAGE/LICENSE-RUFFLE.md ]] || {
+        echo "The patched Ruffle executable and licenses are required" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/ruffle.bin"
+    mkdir -p "$app/ruffle"
+    cp "$LIMITLESS_RUFFLE_STAGE/"{LICENSE,LICENSE-RUFFLE.md} "$app/ruffle/"
+fi
+if [[ -n ${LIMITLESS_ARCADE_STAGE:-} ]]; then
+    runtime="$LIMITLESS_ARCADE_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_ARCADE_STAGE/assets/mame-metadata.tsv &&
+        -s $LIMITLESS_ARCADE_STAGE/LICENSE && -s $LIMITLESS_ARCADE_STAGE/THIRD-PARTY.md ]] || {
+        echo "The Arcade PS5 launcher build, driver metadata, and licenses are required" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/arcade.bin"
+    mkdir -p "$app/arcade"
+    cp -a "$LIMITLESS_ARCADE_STAGE/"{assets,LICENSE,THIRD-PARTY.md} "$app/arcade/"
+fi
+for handheld in gbax gbcx; do
+    if [[ $handheld == gbax ]]; then
+        stage=${LIMITLESS_GBAX_STAGE:-}
+    else
+        stage=${LIMITLESS_GBCX_STAGE:-}
+    fi
+    [[ -n $stage ]] || continue
+    runtime="$stage/eboot.bin"
+    [[ -s $runtime && -s $stage/licenses/mGBA-MPL-2.0.txt && -s $stage/licenses/GPLv3.txt ]] || {
+        echo "The patched $handheld executable and licenses are required" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/$handheld.bin"
+    mkdir -p "$app/$handheld"
+    cp -a "$stage/licenses" "$app/$handheld/"
+done
+if [[ -n ${LIMITLESS_STELLA_STAGE:-} ]]; then
+    runtime="$LIMITLESS_STELLA_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_STELLA_STAGE/licenses/COPYING.txt ]] || {
+        echo "The patched Stella executable and licenses are required" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/stella.bin"
+    mkdir -p "$app/stella"
+    cp -a "$LIMITLESS_STELLA_STAGE/licenses" "$app/stella/"
+fi
+if [[ -n ${LIMITLESS_YMIRSTATION_STAGE:-} ]]; then
+    runtime="$LIMITLESS_YMIRSTATION_STAGE/eboot.bin"
+    [[ -s $runtime && -d $LIMITLESS_YMIRSTATION_STAGE/assets &&
+        -s $LIMITLESS_YMIRSTATION_STAGE/licenses/LICENSE-SwanStationPS5.txt &&
+        -s $LIMITLESS_YMIRSTATION_STAGE/licenses/LICENSE-Ymir.txt ]] || {
+        echo "The patched YmirStation executable, assets, and license are required" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/ymirstation.bin"
+    mkdir -p "$app/ymirstation"
+    cp -a "$LIMITLESS_YMIRSTATION_STAGE/"{assets,licenses} "$app/ymirstation/"
+fi
+if [[ -n ${LIMITLESS_PSGOPHER_STAGE:-} ]]; then
+    runtime="$LIMITLESS_PSGOPHER_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_PSGOPHER_STAGE/LICENSE.txt &&
+        -s $LIMITLESS_PSGOPHER_STAGE/NOTICE.txt &&
+        -s $LIMITLESS_PSGOPHER_STAGE/gamedata/expansion-pak.tsv ]] || {
+        echo "The patched PSGopher executable, game data, and notices are required" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/psgopher.bin"
+    mkdir -p "$app/psgopher/sce_sys"
+    cp -a "$LIMITLESS_PSGOPHER_STAGE/"{gamedata,art,licenses,LICENSE.txt,NOTICE.txt} "$app/psgopher/"
+    cp "$LIMITLESS_PSGOPHER_STAGE/sce_sys/param.json" "$app/psgopher/sce_sys/"
+fi
+if [[ -n ${LIMITLESS_FBNEO_STAGE:-} ]]; then
+    runtime="$LIMITLESS_FBNEO_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_FBNEO_STAGE/LICENSE.md &&
+        -s $LIMITLESS_FBNEO_STAGE/neo-geo.txt && -s $LIMITLESS_FBNEO_STAGE/neo-geo-pocket.txt ]] || {
+        echo "The patched FBNeo executable, license, and Neo Geo game list are required" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/fbneo.bin"
+    mkdir -p "$app/fbneo"
+    cp "$LIMITLESS_FBNEO_STAGE/LICENSE.md" "$LIMITLESS_FBNEO_STAGE/"neo-geo*.txt "$app/fbneo/"
+fi
+if [[ -n ${LIMITLESS_BEETLEPCE_STAGE:-} ]]; then
+    runtime="$LIMITLESS_BEETLEPCE_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_BEETLEPCE_STAGE/COPYING ]] || {
+        echo "The patched Beetle PCE executable and license are required" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/beetlepce.bin"
+    mkdir -p "$app/beetlepce"
+    cp "$LIMITLESS_BEETLEPCE_STAGE/COPYING" "$app/beetlepce/"
+fi
+if [[ -n ${LIMITLESS_SNES9X_STAGE:-} ]]; then
+    runtime="$LIMITLESS_SNES9X_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_SNES9X_STAGE/LICENSE ]] || {
+        echo "The patched Snes9x executable and license are required" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/snes9x.bin"
+    mkdir -p "$app/snes9x"
+    cp "$LIMITLESS_SNES9X_STAGE/LICENSE" "$app/snes9x/"
+fi
+if [[ -n ${LIMITLESS_GENPLUSGX_STAGE:-} ]]; then
+    runtime="$LIMITLESS_GENPLUSGX_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_GENPLUSGX_STAGE/LICENSE.txt ]] || {
+        echo "The patched Genesis Plus GX executable and license are required" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/genplusgx.bin"
+    mkdir -p "$app/genplusgx"
+    cp "$LIMITLESS_GENPLUSGX_STAGE/LICENSE.txt" "$app/genplusgx/"
+fi
+if [[ -n ${LIMITLESS_PSFLYCAST_STAGE:-} ]]; then
+    runtime="$LIMITLESS_PSFLYCAST_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_PSFLYCAST_STAGE/LICENSE &&
+        -s $LIMITLESS_PSFLYCAST_STAGE/certs/cacert.pem ]] || {
+        echo "The patched PSFlyCast executable, license, and certificates are required in LIMITLESS_PSFLYCAST_STAGE" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/psflycast.bin"
+    mkdir -p "$app/psflycast"
+    cp -a "$LIMITLESS_PSFLYCAST_STAGE/LICENSE" "$LIMITLESS_PSFLYCAST_STAGE/certs" "$app/psflycast/"
+fi
+if [[ -n ${LIMITLESS_PLAYTENDOH_STAGE:-} ]]; then
+    runtime="$LIMITLESS_PLAYTENDOH_STAGE/eboot.bin"
+    [[ -s $runtime && -s $LIMITLESS_PLAYTENDOH_STAGE/LICENSE &&
+        -s $LIMITLESS_PLAYTENDOH_STAGE/assets/mihawkgen/network.fgw &&
+        -s $LIMITLESS_PLAYTENDOH_STAGE/assets/ui/fonts/lexend.sdf &&
+        -d $LIMITLESS_PLAYTENDOH_STAGE/assets/cemu/gameProfiles ]] || {
+        echo "The bundled Playtendoh executable and assets are required in LIMITLESS_PLAYTENDOH_STAGE" >&2
+        exit 2
+    }
+    "$tool" self --inspect --file "$runtime"
+    cp "$runtime" "$app/playtendoh.bin"
+    mkdir -p "$app/playtendoh"
+    cp -a "$LIMITLESS_PLAYTENDOH_STAGE/assets" "$LIMITLESS_PLAYTENDOH_STAGE/LICENSE" "$app/playtendoh/"
+fi
 # ORION's launch helper: a payload for the console's ELF loader, built with the
 # payload SDK and shipped in the app folder (see payload/launcher/main.c).
 bash "$root/payload/launcher/build.sh" "$sdk_root" "$app/assets/payloads/orion-launcher.elf"

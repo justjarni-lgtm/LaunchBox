@@ -58,30 +58,66 @@ std::vector<ui::DetailItem> title_detail_rows(const TitleFacts &facts, const std
             kDetailsFavourite);
     star.focusable = true;
     items.push_back(star);
+    if (facts.has_soft_patch)
+    {
+        auto patch = row(tr("RetroArch soft patches"),
+                         facts.soft_patches_enabled ? tr("On") : tr("Off"), kDetailsSoftPatch);
+        patch.focusable = true;
+        items.push_back(std::move(patch));
+    }
+    if (facts.has_psp5_cheats)
+    {
+        auto cheat = row(tr("PSP5 cheats"), facts.psp5_cheats_enabled ? tr("On") : tr("Off"),
+                         kDetailsPspCheat);
+        cheat.focusable = true;
+        items.push_back(std::move(cheat));
+    }
+    if (!facts.emulator_name.empty())
+    {
+        items.push_back(header("Emulator options"));
+        if (facts.resolution_scale > 0)
+        {
+            auto scale = row("Resolution scale",
+                             std::to_string(facts.resolution_scale) + facts.resolution_unit,
+                             kDetailsResolutionScale);
+            scale.focusable = true;
+            items.push_back(std::move(scale));
+        }
+        auto emulator = row("Emulator settings", facts.emulator_name, kDetailsEmulator);
+        emulator.focusable = true;
+        items.push_back(std::move(emulator));
+    }
     const auto add = [&](const char *label, const std::string &value, int tag = 0)
     {
         if (!value.empty())
             items.push_back(row(tr(label), value, tag));
     };
     items.push_back(header(tr("Game information")));
-    add(i18n::marked("Description"), facts.description.empty() ? tr("Unavailable") : facts.description);
+    add(i18n::marked("Description"),
+        facts.description.empty() ? tr("Unavailable") : facts.description);
+    add("Description source", facts.description_source);
     add(i18n::marked("Platform"), facts.platform);
     add(i18n::marked("Title ID"), facts.id);
     add(i18n::marked("File"), facts.file);
-    add(i18n::marked("Base version"), facts.version);
+    if (facts.show_installed_content)
+        add(i18n::marked("Base version"), facts.version);
     add(i18n::marked("Kind"), facts.kind);
     add(i18n::marked("Plays with"), facts.plays_with);
-    items.push_back(header(tr("DLC")));
-    if (!facts.dlc_known)
-        items.push_back(row(tr("Installed DLC"), tr("Unknown")));
-    else if (facts.dlc.empty())
-        items.push_back(row(tr("Installed DLC"), tr("None reported")));
-    else
-        for (const std::string &label : facts.dlc)
-            items.push_back(row(tr("Installed"), label));
-    items.push_back(header(tr("Updates")));
-    add(i18n::marked("Installed update version"),
-        facts.update_version.empty() ? tr("Unknown") : facts.update_version);
+    if (facts.show_installed_content)
+    {
+        items.push_back(header(tr("DLC")));
+        if (!facts.dlc_known)
+            items.push_back(row(tr("Installed DLC"), tr("Unknown")));
+        else if (facts.dlc.empty())
+            items.push_back(row(tr("Installed DLC"), tr("None reported")));
+        else
+            for (const std::string &label : facts.dlc)
+                items.push_back(row(tr("Installed"), label));
+        items.push_back(header(tr("Updates")));
+        add(i18n::marked("Installed version"), facts.installed_version);
+        add(i18n::marked("Installed update version"),
+            facts.update_version.empty() ? tr("Unknown") : facts.update_version);
+    }
     items.push_back(header(tr("Media")));
     items.push_back(row(tr("Artwork"), facts.texture != 0 ? tr("Available") : tr("Unavailable")));
     items.push_back(header(tr("Where it is")));
@@ -151,7 +187,7 @@ void TitleDetails::set_theme(const ui::Theme &theme, bool reduced_motion)
     sheet_.style.reduced_motion = rows_.style.reduced_motion = reduced_motion;
 }
 
-void TitleDetails::open(TitleFacts facts, ui::Feedback &feedback)
+void TitleDetails::open(TitleFacts facts, ui::Feedback &feedback, Page page)
 {
     facts_ = std::move(facts);
     sheet_.set_title(facts_.name);
@@ -180,8 +216,30 @@ void TitleDetails::open(TitleFacts facts, ui::Feedback &feedback)
         if (::stat(facts_.path.c_str(), &info) == 0 && S_ISREG(info.st_mode))
             size = format_bytes(static_cast<std::uint64_t>(info.st_size));
     }
-    rows_.set_items(title_detail_rows(facts_, size));
-    rows_.set_focus(0);
+    auto items = title_detail_rows(facts_, size);
+    if (page == Page::content)
+    {
+        const auto first = std::find_if(items.begin(), items.end(), [](const ui::DetailItem &item)
+                                        { return item.header && item.label == tr("DLC"); });
+        if (first != items.end())
+            items.erase(items.begin(), first);
+    }
+    int focus = 0;
+    if (page == Page::options)
+    {
+        const auto option = std::find_if(items.begin(), items.end(),
+                                         [](const ui::DetailItem &item)
+                                         {
+                                             return item.tag == kDetailsSoftPatch ||
+                                                    item.tag == kDetailsPspCheat ||
+                                                    item.tag == kDetailsEmulator ||
+                                                    item.tag == kDetailsResolutionScale;
+                                         });
+        if (option != items.end())
+            focus = static_cast<int>(option - items.begin());
+    }
+    rows_.set_items(std::move(items));
+    rows_.set_focus(focus);
     rows_.set_active(true);
     layout();
     rows_.enter();
@@ -204,6 +262,30 @@ void TitleDetails::set_favourite(bool favourite)
     }
 }
 
+void TitleDetails::set_soft_patches_enabled(bool enabled)
+{
+    facts_.soft_patches_enabled = enabled;
+    for (int i = 0; i < static_cast<int>(rows_.items().size()); ++i)
+        if (rows_.items()[static_cast<std::size_t>(i)].tag == kDetailsSoftPatch)
+            rows_.item(i).value = enabled ? tr("On") : tr("Off");
+}
+
+void TitleDetails::set_psp5_cheats_enabled(bool enabled)
+{
+    facts_.psp5_cheats_enabled = enabled;
+    for (int i = 0; i < static_cast<int>(rows_.items().size()); ++i)
+        if (rows_.items()[static_cast<std::size_t>(i)].tag == kDetailsPspCheat)
+            rows_.item(i).value = enabled ? tr("On") : tr("Off");
+}
+
+void TitleDetails::set_resolution_scale(int scale)
+{
+    facts_.resolution_scale = scale;
+    for (int i = 0; i < static_cast<int>(rows_.items().size()); ++i)
+        if (rows_.items()[static_cast<std::size_t>(i)].tag == kDetailsResolutionScale)
+            rows_.item(i).value = std::to_string(scale) + facts_.resolution_unit;
+}
+
 void TitleDetails::layout()
 {
     const gfx::Rect area = sheet_.content_rect();
@@ -223,9 +305,13 @@ TitleDetails::Choice TitleDetails::handle(const InputFrame &input, ui::Feedback 
     if (focus < 0)
         return Choice::none;
     const int tag = rows_.items()[static_cast<std::size_t>(focus)].tag;
-    return tag == kDetailsPlay        ? Choice::play
-           : tag == kDetailsFavourite ? Choice::favourite
-                                      : Choice::none;
+    return tag == kDetailsPlay              ? Choice::play
+           : tag == kDetailsFavourite       ? Choice::favourite
+           : tag == kDetailsSoftPatch       ? Choice::soft_patch
+           : tag == kDetailsPspCheat        ? Choice::psp_cheats
+           : tag == kDetailsEmulator        ? Choice::emulator_settings
+           : tag == kDetailsResolutionScale ? Choice::resolution_scale
+                                            : Choice::none;
 }
 
 void TitleDetails::update(float dt)

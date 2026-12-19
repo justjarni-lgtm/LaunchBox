@@ -12,6 +12,9 @@
 #include <cctype>
 #include <cstdio>
 #include <utility>
+#if !defined(__PROSPERO__)
+#include <sys/stat.h>
+#endif
 
 namespace hui::orion
 {
@@ -741,6 +744,14 @@ LibraryPrefs load_prefs(const std::string &state_dir)
         prefs.place(member.first, member.second.string_or(""));
     for (const json::Value &value : root["copies"].elements())
         prefs.copy_to(value["title"].string_or(""), value["tab"].string_or(""));
+    for (const json::Value &value : root["platform_order"].elements())
+    {
+        const auto key = value.string_or("");
+        if (!key.empty() && key.size() <= 32 && prefs.platform_order.size() < 64 &&
+            std::find(prefs.platform_order.begin(), prefs.platform_order.end(), key) ==
+                prefs.platform_order.end())
+            prefs.platform_order.push_back(key);
+    }
     for (const json::Value &value : root["tab_order"].elements())
     {
         const std::string key = value.string_or("");
@@ -749,6 +760,14 @@ LibraryPrefs load_prefs(const std::string &state_dir)
     }
     for (const json::Value &value : root["hidden_titles"].elements())
         prefs.set_title_hidden(value.string_or(""), true);
+    for (const auto &value : root["soft_patches_disabled"].elements())
+    {
+        const std::string id = value.string_or("");
+        if (prefs.soft_patches_disabled.size() < kMaxHidden && library::is_item_id(id) &&
+            std::find(prefs.soft_patches_disabled.begin(), prefs.soft_patches_disabled.end(), id) ==
+                prefs.soft_patches_disabled.end())
+            prefs.soft_patches_disabled.push_back(id);
+    }
     for (const auto &member : root["game_players"].members())
         prefs.set_game_player(member.first, member.second.string_or(""));
     for (const auto &member : root["title_names"].members())
@@ -832,13 +851,22 @@ LibraryPrefs load_prefs(const std::string &state_dir)
     prefs.moved_leave_shelf = root["moved_leave_shelf"].bool_or(prefs.moved_leave_shelf);
     prefs.auto_art = root["auto_art"].bool_or(prefs.auto_art);
     prefs.return_on_close = root["return_on_close"].bool_or(prefs.return_on_close);
+    prefs.launcher_lock = root["launcher_lock"].bool_or(false);
+    prefs.retroarch_shortcuts = root["retroarch_shortcuts"].bool_or(prefs.retroarch_shortcuts);
     prefs.check_updates = root["check_updates"].bool_or(prefs.check_updates);
     prefs.auto_update = root["auto_update"].bool_or(prefs.auto_update);
+    prefs.background_video = root["background_video"].bool_or(prefs.background_video);
     prefs.game_backgrounds = root["game_backgrounds"].bool_or(prefs.game_backgrounds);
     prefs.blurred_covers = root["blurred_covers"].bool_or(prefs.blurred_covers);
     prefs.background_strength = std::clamp(
         static_cast<float>(root["background_strength"].number_or(prefs.background_strength)), 0.2f,
         1.0f);
+    prefs.weather_speed = static_cast<int>(std::clamp(root["weather_speed"].number_or(1), 0.0, 2.0));
+    prefs.weather_intensity = static_cast<float>(std::clamp(root["weather_intensity"].number_or(1), 0.0, 1.0));
+    prefs.weather_coverage = static_cast<float>(std::clamp(root["weather_coverage"].number_or(1), 0.0, 1.0));
+    prefs.hide_wallpaper = root["hide_wallpaper"].bool_or(false);
+    prefs.video_blur = static_cast<float>(std::clamp(root["video_blur"].number_or(0), 0.0, 1.0));
+    prefs.wallpaper_blur = static_cast<float>(std::clamp(root["wallpaper_blur"].number_or(0), 0.0, 1.0));
     if (const std::string effect = root["picture_effect"].string_or("");
         std::find(std::begin(kPictureEffects), std::end(kPictureEffects), effect) !=
         std::end(kPictureEffects))
@@ -849,8 +877,17 @@ LibraryPrefs load_prefs(const std::string &state_dir)
         folder.path = value["path"].string_or("");
         folder.system = value["system"].string_or("");
         folder.emulator = value["emulator"].string_or("");
-        if (valid_art_dir(folder.path) && folder.system.size() <= 80 &&
-            folder.emulator.size() <= 16 && prefs.rom_folders.size() < 16)
+        bool valid_path = valid_art_dir(folder.path);
+#if !defined(__PROSPERO__)
+        // Host libraries can live outside the console's storage mounts.
+        if (!valid_path && folder.path.starts_with('/') && valid_art_dir("/data" + folder.path))
+        {
+            struct stat info = {};
+            valid_path = ::stat(folder.path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
+        }
+#endif
+        if (valid_path && folder.system.size() <= 80 && folder.emulator.size() <= 16 &&
+            prefs.rom_folders.size() < kMaxRomFolders)
             prefs.rom_folders.push_back(std::move(folder));
     }
     const std::string art_dir = root["art_dir"].string_or("");
@@ -888,10 +925,15 @@ bool save_prefs(const std::string &state_dir, const LibraryPrefs &prefs)
     text += std::string("  \"moved_leave_shelf\": ") +
             (prefs.moved_leave_shelf ? "true" : "false") + ",\n";
     text += std::string("  \"auto_art\": ") + (prefs.auto_art ? "true" : "false") + ",\n";
+    text += std::string("  \"launcher_lock\": ") + (prefs.launcher_lock ? "true" : "false") + ",\n";
     text +=
         std::string("  \"return_on_close\": ") + (prefs.return_on_close ? "true" : "false") + ",\n";
+    text += std::string("  \"retroarch_shortcuts\": ") +
+            (prefs.retroarch_shortcuts ? "true" : "false") + ",\n";
     text += std::string("  \"check_updates\": ") + (prefs.check_updates ? "true" : "false") + ",\n";
     text += std::string("  \"auto_update\": ") + (prefs.auto_update ? "true" : "false") + ",\n";
+    text += std::string("  \"background_video\": ") + (prefs.background_video ? "true" : "false") +
+            ",\n";
     text += std::string("  \"game_backgrounds\": ") + (prefs.game_backgrounds ? "true" : "false") +
             ",\n";
     text +=
@@ -899,6 +941,12 @@ bool save_prefs(const std::string &state_dir, const LibraryPrefs &prefs)
     text += "  \"background_strength\": " +
             std::to_string(static_cast<int>(prefs.background_strength * 100.0f + 0.5f) / 100.0) +
             ",\n";
+    text += "  \"weather_speed\": " + std::to_string(prefs.weather_speed) + ",\n";
+    text += "  \"weather_intensity\": " + std::to_string(prefs.weather_intensity) + ",\n";
+    text += "  \"weather_coverage\": " + std::to_string(prefs.weather_coverage) + ",\n";
+    text += "  \"hide_wallpaper\": " + std::string(prefs.hide_wallpaper ? "true" : "false") + ",\n";
+    text += "  \"video_blur\": " + std::to_string(prefs.video_blur) + ",\n";
+    text += "  \"wallpaper_blur\": " + std::to_string(prefs.wallpaper_blur) + ",\n";
     text += "  \"picture_effect\": " + json::quote(prefs.picture_effect) + ",\n";
     text += "  \"art_dir\": " + json::quote(prefs.art_dir) + ",\n";
     text += "  \"rom_folders\": [";
@@ -934,6 +982,10 @@ bool save_prefs(const std::string &state_dir, const LibraryPrefs &prefs)
                 ", \"tab\": " + json::quote(prefs.copies[i].tab) + "}";
     }
     text += prefs.copies.empty() ? "],\n" : "\n  ],\n";
+    text += "  \"platform_order\": [";
+    for (std::size_t i = 0; i < prefs.platform_order.size(); ++i)
+        text += (i == 0 ? "" : ", ") + json::quote(prefs.platform_order[i]);
+    text += "],\n";
     text += "  \"tab_order\": [";
     for (std::size_t i = 0; i < prefs.tab_order.size(); ++i)
         text += (i == 0 ? "" : ", ") + json::quote(prefs.tab_order[i]);
@@ -941,6 +993,10 @@ bool save_prefs(const std::string &state_dir, const LibraryPrefs &prefs)
     text += "  \"hidden_titles\": [";
     for (std::size_t i = 0; i < prefs.hidden_titles.size(); ++i)
         text += (i == 0 ? "" : ", ") + json::quote(prefs.hidden_titles[i]);
+    text += "],\n";
+    text += "  \"soft_patches_disabled\": [";
+    for (std::size_t i = 0; i < prefs.soft_patches_disabled.size(); ++i)
+        text += (i == 0 ? "" : ", ") + json::quote(prefs.soft_patches_disabled[i]);
     text += "],\n";
     text += "  \"game_players\": {";
     for (std::size_t i = 0; i < prefs.game_players.size(); ++i)

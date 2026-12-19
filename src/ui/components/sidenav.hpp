@@ -26,6 +26,8 @@ struct NavEntry
 
 struct SideNavStyle : ComponentStyle
 {
+    float focus_zoom = 0.0f; // temporary scale added on focus
+
     // ---- geometry ----
     float collapsed_width = 92.0f; // icons only
     float expanded_width = 300.0f; // icons and labels
@@ -160,6 +162,7 @@ class SideNav
     tween::Spring marker_; // the current entry's top, in content space
     tween::Spring focus_amount_{1.0f, 0.0f, 1.0f};
     Pulse press_;
+    FocusZoom focus_zoom_;
 };
 
 } // namespace hui::ui

@@ -39,6 +39,20 @@ enum class Source : std::uint8_t
     payload,   // an ELF for the console's ELF loader, from a payloads folder (scan_payloads)
 };
 
+struct BundledUtility
+{
+    const char *id;
+    const char *name;
+    const char *path;
+};
+
+inline constexpr BundledUtility kBundledUtilities[] = {
+    {"LMTL00001", "Chiral FTP", "/app0/chiral-ftp.bin"},
+    {"LMTL00002", "Art Swap", "/app0/artswap.bin"},
+    {"LMTL00003", "Garlic Save Companion", "/app0/garlic.bin"},
+    {"LMTL00004", "Torrent & DL", "/app0/torrent-dl.bin"},
+};
+
 struct Title
 {
     std::string id;       // "PPSA01234"
@@ -48,15 +62,17 @@ struct Title
     bool kind_set = false;
     bool own_homebrew = false;
     Category own_category = Category::game;
-    std::string version; // "01.000.010"; empty when unknown
+    std::string description; // from local title metadata when available
+    std::string version;     // "01.000.010"; empty when unknown
     Category category = Category::game;
     Platform platform = Platform::unknown;
     Source source = Source::folder;
     // Homebrew is what declares no DRM ("applicationDrmType": "free");
     // retail titles say "standard" or "upgradable", and images are dumps.
     bool homebrew = false;
-    std::string path; // the folder or image file it was found at
-    std::string icon; // a PNG to show for it; empty when there is none
+    std::string path;           // the folder or image file it was found at
+    std::string content_folder; // root of an extracted game when its launch path is an executable
+    std::string icon;           // a PNG to show for it; empty when there is none
     // The picture it came with while one of the player's shows instead
     // (apply_custom_art); else empty.
     std::string own_icon;
@@ -153,12 +169,18 @@ struct Emulator
     // The app a game for an emulator starts in (Title::launcher).
     const EmulatorApp *app_of(const Title &title) const
     {
+        const EmulatorApp *fallback = nullptr;
         for (const EmulatorApp &app : apps)
         {
-            if (app.title_id == title.launcher)
-                return &app;
+            if (app.title_id != title.launcher)
+                continue;
+            if (fallback == nullptr)
+                fallback = &app;
+            for (const auto &system : app.systems)
+                if (system == title.system)
+                    return &app;
         }
-        return nullptr;
+        return fallback;
     }
 };
 
@@ -178,11 +200,19 @@ struct CaseTemplate
     bool window_solid = false; // a flat colour, not clear: the cover goes over it
 };
 
+struct PlatformLogo
+{
+    std::string key;
+    std::uint32_t texture = 0;
+    float aspect = 1.0f;
+};
+
 struct Library
 {
     std::vector<Title> titles;
     // The player's case pictures, uploaded at start (load_case_templates).
     std::vector<CaseTemplate> cases;
+    std::vector<PlatformLogo> platform_logos;
     // True once a scan ran (an empty list then means "nothing installed").
     bool scanned = false;
     // Where ORION keeps what the player chooses (favourites, ...); empty

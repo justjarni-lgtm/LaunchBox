@@ -1,6 +1,5 @@
-// ORION Media Center - ORION's Settings: a full screen of sections, with a page for every tab.
-// Copyright (C) 2026 BlackBearReloaded
-// SPDX-License-Identifier: GPL-3.0-or-later
+// Limitless Media Center - Limitless's Settings: a full screen of sections, with a page for every
+// tab. Copyright (C) 2026 BlackBearReloaded SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "orion/settings_panel.hpp"
 
@@ -46,6 +45,13 @@ enum : int
     kPayloadInfo,
     kPayloadFolder,
     kRunSetup,
+    kInstallInternalPkg,
+    kInstallUsbPkg,
+    kChiralFtp,
+    kArtSwap,
+    kGarlicSaves,
+    kTorrentDl,
+    kDeveloperName,
     kCheckUpdates,
     kAutoUpdate,
     kUpdateNow,
@@ -79,9 +85,24 @@ enum : int
     kOwnBackground,
     kClearBackground,
     kPictureEffect,
+    kWeatherSpeed,
+    kWeatherIntensity,
+    kWeatherCoverage,
+    kChooseBackgroundVideo,
+    kHideWallpaper,
+    kVideoBlur,
+    kWallpaperBlur,
     kNewTab,
     kArtAuto,
     kReturn,
+    kLauncherLock,
+    kPsp5TextureReplacement,
+    kPsp5TextureDump,
+    kPsp5UsbPads,
+    kPsp5FrameGeneration,
+    kPsp5Reset,
+    kRetroArchShortcuts,
+    kBackgroundVideo,
     kGameBackgrounds,
     kBlurredCovers,
     kBackgroundStrength,
@@ -90,6 +111,7 @@ enum : int
     kGridKey,
     kGridShape,
     kArtFolder,
+    kFileManager,
     kAddRomFolder,
     kBackdropsInfo,
     kBackdropsAgain,
@@ -97,6 +119,7 @@ enum : int
     kThemesInfo,
     kFolderSystem,
     kFolderRemove,
+    kFolderMove,
     kMusicVolume,
     kTitleVolume,
     kSfxVolume,
@@ -109,6 +132,8 @@ enum : int
     kBrowseUp,
     kBrowseType,
     kScanEmulators,
+    kEmulatorUpdate,
+    kSwanStationSettings,
     kRommServer,
     kRommPair,
     kRommSync,
@@ -118,6 +143,7 @@ enum : int
     kRommFolder,
     kEveryVersion,
     kAppInfo,
+    kEmulatorVersion,
     kAppStarts,
     // A tab's page.
     kPageShow,
@@ -166,7 +192,8 @@ enum : int
     kBrowseRow = 80000,    // + the folder's index in browse_folders_ (or in places_)
     kDriveRow = 90000,     // + the drive's index in drives_
     kLabelRow = 100000,    // + the label's index in label_rows_
-    kShareRow = 110000,    // + the drive's index in shares_
+    kHomePlatformRow = 120000,
+    kShareRow = 110000, // + the drive's index in shares_
 };
 static_assert(kPlainEnd < kTabRow, "a plain row id would answer for a tab's row");
 
@@ -297,12 +324,14 @@ SettingsPanel::SettingsPanel()
 
     nav_.style.expanded_width = 320.0f;
     nav_.style.row_height = 66.0f;
+    nav_.style.focus_zoom = 0.035f;
     nav_.style.text_size = 26.0f;
     nav_.style.icon_size = 0.0f; // words only
     nav_.style.label_gap = 0.0f;
     nav_.style.panel = false; // the sheet is the panel
 
     form_.style.on_page = false;
+    form_.style.focus_zoom = 0.025f;
     form_.style.row_height = 72.0f;
     form_.style.header_height = 58.0f;
     form_.style.label_size = 25.0f;
@@ -373,21 +402,44 @@ void SettingsPanel::set_theme(const ui::Theme &theme, bool reduced_motion)
     if (denser.style == ui::SurfaceStyle::glass)
         denser.surface = gfx::mix(denser.page, denser.surface, 0.35f)
                              .with_alpha(std::max(0.82f, denser.surface.a));
+    if (hub_navigation_)
+    {
+        denser.surface = gfx::mix(gfx::Color::rgb(0x050812), denser.accent, 0.13f);
+        denser.page = gfx::Color::rgb(0x040710);
+    }
+    sheet_.style.height = hub_navigation_ ? 984.0f : 0.0f;
     sheet_.style.theme = form_.style.theme = nav_.style.theme = denser;
     sheet_.style.reduced_motion = form_.style.reduced_motion = nav_.style.reduced_motion =
         reduced_motion;
 }
 
-void SettingsPanel::open(const Look &look, const LibraryPrefs &prefs, ui::Feedback &feedback)
+void SettingsPanel::open(const Look &look, const LibraryPrefs &prefs, ui::Feedback &feedback,
+                         Section section)
 {
     page_.clear();
     in_rows_ = false;
     build_nav();
-    show(sections_.front(), look, prefs);
+    show(std::find(sections_.begin(), sections_.end(), section) != sections_.end()
+             ? section
+             : sections_.front(),
+         look, prefs);
     sheet_.open(feedback);
     layout();
     nav_.enter();
     leave_rows();
+}
+
+void SettingsPanel::open_emulator(const std::string &key, const Look &look,
+                                  const LibraryPrefs &prefs, ui::Feedback &feedback)
+{
+    build_nav();
+    show(Section::emulators, look, prefs);
+    emulator_page_ = emulator_ != nullptr && emulator_->app(key) != nullptr ? key : std::string();
+    build(look, prefs);
+    sheet_.open(feedback);
+    layout();
+    nav_.enter();
+    enter_rows(true);
 }
 
 void SettingsPanel::open_tab(const std::string &key, const Look &look, const LibraryPrefs &prefs,
@@ -417,6 +469,7 @@ void SettingsPanel::open_at_background(const Look &look, const LibraryPrefs &pre
 
 void SettingsPanel::close(ui::Feedback &feedback)
 {
+    pending_emulator_shoulder_ = 0;
     sheet_.close(feedback);
 }
 
@@ -433,19 +486,27 @@ void SettingsPanel::build_nav()
     // Emulators always, so Scan for emulators is there before one is found.
     sections_ = {Section::library,   Section::tabs, Section::labels,
                  Section::emulators, Section::romm, Section::network};
-    if (emulator_ != nullptr && !emulator_->systems.empty())
-        sections_.push_back(Section::art);
-    sections_.push_back(Section::storage);
-    sections_.push_back(Section::appearance);
-    if (app_settings_ != nullptr)
-        sections_.push_back(Section::sound);
-    sections_.push_back(Section::system);
-    sections_.push_back(Section::about);
+    if (hub_navigation_)
+        sections_ = {Section::emulators, Section::art, Section::appearance, Section::system};
+    else
+    {
+        if (emulator_ != nullptr && !emulator_->systems.empty())
+            sections_.push_back(Section::art);
+        sections_.push_back(Section::appearance);
+        if (app_settings_ != nullptr)
+            sections_.push_back(Section::sound);
+        sections_.push_back(Section::system);
+        sections_.push_back(Section::about);
+    }
     std::vector<ui::NavEntry> entries;
     for (Section section : sections_)
     {
         ui::NavEntry entry;
-        entry.label = tr(section_name(section));
+        entry.label = hub_navigation_ && section == Section::emulators ? "Emulator Hub"
+                      : hub_navigation_ && section == Section::art ? "Artwork"
+                      : hub_navigation_ && section == Section::system ? "System Settings"
+                      : section == Section::appearance ? "Theme Settings"
+                                                        : tr(section_name(section));
         entries.push_back(std::move(entry));
     }
     nav_.set_entries(std::move(entries));
@@ -670,7 +731,7 @@ void SettingsPanel::build_network()
         : console_share_.on && !console_address_.empty()
             ? trf("On a PC, type \\\\{0} in File Explorer's address bar", {console_address_})
             : tr("Its storage and USB drives as network drives on a PC: copy games and files "
-                 "both ways. It keeps going after ORION closes");
+                 "both ways. It keeps going after Limitless closes");
     ui::FormRow &user = form_.add_action(kConsoleShareUser, tr("User name"));
     user.chevron = true;
     user.text = console_share_.user;
@@ -721,6 +782,17 @@ void SettingsPanel::build_romm(const LibraryPrefs &prefs)
 
 void SettingsPanel::build_library(const LibraryPrefs &prefs)
 {
+    if (hub_navigation_)
+    {
+        form_.add_header("Home screen platforms");
+        for (std::size_t i = 0; i < home_platforms_.size(); ++i)
+        {
+            const auto &platform = home_platforms_[i];
+            form_.add_toggle(kHomePlatformRow + static_cast<int>(i), platform.name,
+                             !prefs.tab_hidden(platform.key));
+        }
+        return;
+    }
     form_.add_header(tr("Library"));
     form_
         .add_choice(kSort, tr("Sort by"), i18n::tr_range(kSortNames, kSortNames + kSortCount),
@@ -733,18 +805,26 @@ void SettingsPanel::build_library(const LibraryPrefs &prefs)
     form_.add_toggle(kCasePictures, tr("Case pictures"), prefs.case_pictures).description =
         tr("Cases view puts each cover in a picture of its console's case; off draws a plain one");
     form_.add_toggle(kReopen, tr("Reopen on last tab"), prefs.reopen_last_tab).description =
-        tr("ORION starts on the tab you left it on");
+        tr("Limitless starts on the tab you left it on");
     form_.add_toggle(kContinueRow, tr("Continue playing"), prefs.continue_row).description =
         tr("A row of what you played last over the All tab's covers");
     form_.add_toggle(kLeaveShelf, tr("Moved titles leave shelf"), prefs.moved_leave_shelf)
         .description = tr("A title moved to your own tab leaves Games, Homebrew or Media");
 }
 
-// What is about the console and ORION as an app, not the library: its
+// What is about the console and Limitless as an app, not the library: its
 // language, when it opens by itself, what it sends.
 void SettingsPanel::build_system(const LibraryPrefs &prefs)
 {
-    form_.add_header(tr("System"));
+    form_.add_header(hub_navigation_ ? "System Settings" : tr("System"));
+    if (hub_navigation_)
+    {
+        form_.add_action(kInstallInternalPkg, "Install package from HDD");
+        form_.add_action(kInstallUsbPkg, "Install package from USB");
+        form_.add_value(kAboutVersion, "App version", version_.empty() ? tr("Unknown") : version_);
+        form_.add_value(kDeveloperName, "Developer", "Limitless contributors");
+        return;
+    }
     // The language first: everything after it reads in it.
     if (!languages_.empty())
     {
@@ -759,14 +839,23 @@ void SettingsPanel::build_system(const LibraryPrefs &prefs)
         form_.add_choice(kLanguage, tr("Language"), std::move(names), chosen).description =
             tr("Automatic follows the console's language");
     }
-    form_.add_toggle(kReturn, tr("Return to ORION after a game"), prefs.return_on_close)
-        .description = tr("Close a game from the PS button menu and ORION opens again");
-    form_.add_toggle(kReopenAfterRest, tr("Open ORION after rest mode"), prefs.reopen_after_rest)
-        .description = tr("When the console wakes on the home screen, ORION opens; a game left "
+    form_.add_toggle(kLauncherLock, "Launcher Lock Mode", prefs.launcher_lock).description =
+        "Keeps Limitless open and returns after supported games. Hold L1 + R1 and confirm to "
+        "unlock.";
+    form_.add_toggle(kReturn, tr("Return to Limitless after a game"), prefs.return_on_close)
+        .description = tr("Close a game from the PS button menu and Limitless opens again");
+    form_
+        .add_toggle(kRetroArchShortcuts, tr("RetroArch controller shortcuts"),
+                    prefs.retroarch_shortcuts)
+        .description = tr("L3 + R3 opens the menu. L1 + R1 + Start + Select quits.");
+    form_
+        .add_toggle(kReopenAfterRest, tr("Open Limitless after rest mode"), prefs.reopen_after_rest)
+        .description = tr("When the console wakes on the home screen, Limitless opens; a game left "
                           "running stays in front");
-    form_.add_toggle(kAutostart, tr("Autoboot ORION after the jailbreak"), prefs.autostart)
-        .description = tr("ORION opens on its own after each jailbreak, once the payload below is "
-                          "in your autoloader");
+    form_.add_toggle(kAutostart, tr("Autoboot Limitless after the jailbreak"), prefs.autostart)
+        .description =
+        tr("Limitless opens on its own after each jailbreak, once the payload below is "
+           "in your autoloader");
     const std::size_t slash = payload_.rfind('/');
     form_.add_value(kPayloadInfo, tr("Autoboot payload"), payload_.substr(slash + 1));
     form_.add_value(kPayloadFolder, tr("In the folder"), payload_.substr(0, slash));
@@ -777,7 +866,7 @@ void SettingsPanel::build_system(const LibraryPrefs &prefs)
 
 void SettingsPanel::build_about(const LibraryPrefs &prefs)
 {
-    form_.add_header(tr("ORION Media Center"));
+    form_.add_header(tr("Limitless Media Center"));
     form_.add_value(kAboutVersion, tr("Version"), version_.empty() ? tr("Unknown") : version_);
     ui::FormRow &news = form_.add_action(kWhatsNew, tr("What's new"));
     news.chevron = true;
@@ -790,14 +879,15 @@ void SettingsPanel::build_about(const LibraryPrefs &prefs)
                "PC, and attach the file to your report");
     form_.add_header(tr("Updates"));
     if (!update_ready_.empty())
-        form_.add_action(kInstallUpdate, trf("Install ORION {0}", {update_ready_})).description =
-            tr("ORION closes, updates itself and opens again");
+        form_.add_action(kInstallUpdate, trf("Install Limitless {0}", {update_ready_}))
+            .description = tr("Limitless closes, updates itself and opens again");
     form_.add_action(kUpdateNow, tr("Check now")).description = update_status_;
     form_.add_toggle(kCheckUpdates, tr("Check for updates"), prefs.check_updates).description =
-        tr("Each time ORION opens, it asks GitHub whether a newer ORION is out");
+        tr("Each time Limitless opens, it asks GitHub whether a newer Limitless is out");
     form_.add_toggle(kAutoUpdate, tr("Download updates by themselves"), prefs.auto_update)
-        .description = tr("A newer ORION is made ready in the background; ORION asks before it "
-                          "installs it");
+        .description =
+        tr("A newer Limitless is made ready in the background; Limitless asks before it "
+           "installs it");
     form_.add_value(kAboutLog, tr("Update log"), "/data/orion/update/log.txt");
 }
 
@@ -893,7 +983,7 @@ void SettingsPanel::build_tab_page(const LibraryPrefs &prefs)
                     view.empty() ? 0 : view_index(view) + 1)
         .description = tr("Grid, Cases or List on this tab");
     // Default label: what its titles wear unless given one of their own,
-    // ORION's labels and the player's alike.
+    // Limitless's labels and the player's alike.
     {
         std::vector<std::string> choices = {tr("Each its own")};
         tab_label_ids_ = {""};
@@ -1037,7 +1127,7 @@ void SettingsPanel::build_labels(const LibraryPrefs &prefs)
         ui::FormRow &row = form_.add_action(row_id, entry != nullptr ? entry->name : look.text);
         row.chevron = true;
         row.own_control = true;
-        row.description = entry != nullptr ? tr("ORION's label: its text and colours")
+        row.description = entry != nullptr ? tr("Limitless's label: its text and colours")
                                            : tr("Your label: its text and colours");
         pills_.emplace_back(row_id, look);
     }
@@ -1058,9 +1148,9 @@ void SettingsPanel::build_label_page(const LibraryPrefs &prefs)
     ui::FormRow &text = form_.add_action(kLabelText, tr("Text"));
     text.chevron = true;
     text.text = look.text;
-    text.description =
-        custom ? tr("What the label says") : tr("What the label says; empty gives it ORION's back");
-    // A colour row: the palette, ORION's own first for a built-in label, and
+    text.description = custom ? tr("What the label says")
+                              : tr("What the label says; empty gives it Limitless's back");
+    // A colour row: the palette, Limitless's own first for a built-in label, and
     // "Custom" for a colour set by hand in library.json.
     const std::span<const Swatch> colours = label_colours();
     const auto add_colour =
@@ -1068,7 +1158,7 @@ void SettingsPanel::build_label_page(const LibraryPrefs &prefs)
     {
         std::vector<std::string> names;
         if (!custom)
-            names.push_back(tr("ORION's"));
+            names.push_back(tr("Limitless's"));
         int index = -1;
         for (std::size_t i = 0; i < colours.size(); ++i)
         {
@@ -1093,10 +1183,10 @@ void SettingsPanel::build_label_page(const LibraryPrefs &prefs)
     {
         ui::FormRow &remove = form_.add_action(kLabelDelete, tr("Delete label"));
         remove.danger = true;
-        remove.description = tr("Games wearing it go back to ORION's label");
+        remove.description = tr("Games wearing it go back to Limitless's label");
     }
     else if (own != nullptr)
-        form_.add_action(kLabelReset, tr("Back to ORION's")).description =
+        form_.add_action(kLabelReset, tr("Back to Limitless's")).description =
             tr("Its own text and colours again");
 }
 
@@ -1115,7 +1205,7 @@ SettingsPanel::Change SettingsPanel::edit_label_page(int id, LibraryPrefs *prefs
     case kLabelFill:
     case kLabelInk:
     {
-        // ORION's own is the first choice of a built-in label's; "Custom"
+        // Limitless's own is the first choice of a built-in label's; "Custom"
         // (past the palette) leaves the colour as it was.
         const std::span<const Swatch> colours = label_colours();
         const int index = form_.choice_index(id) - (custom ? 0 : 1);
@@ -1152,28 +1242,34 @@ const library::EmulatorApp *SettingsPanel::page_app() const
 
 void SettingsPanel::build_emulators(const LibraryPrefs &prefs)
 {
-    form_.add_header(tr("Emulators"));
-    form_.add_action(kScanEmulators, tr("Scan for emulators")).description =
+    form_.add_header(hub_navigation_ ? "Emulator Hub" : tr("Emulators"));
+    form_.add_action(kScanEmulators, hub_navigation_ ? "Rescan library" : tr("Scan for emulators")).description =
         scan_status_.empty()
-            ? trf("Finds {0}, and their games",
-                  {"RetroArch, Porpoise, PS5SX2, PSwanStation, ProsperoEden, PS5-ECAM"})
+            ? trf("Finds {0}, and their games", {"RetroArch, Porpoise, PS5SX2, PS5-ECAM, XPSemu"})
             : scan_status_;
     for (std::size_t i = 0; emulator_ != nullptr && i < emulator_->apps.size(); ++i)
     {
         const library::EmulatorApp &app = emulator_->apps[i];
         ui::FormRow &row = form_.add_action(kEmulatorRow + static_cast<int>(i), app.name);
         row.chevron = true;
-        row.text = i18n::plural(app.games, "{0} game", "{0} games");
+        row.text = library::supports_emulator_scan(app.key)
+                       ? i18n::plural(app.games, "{0} game", "{0} games")
+                       : tr("Installed");
         std::string plays;
         for (const library::KnownEmulator &known : library::known_emulators())
         {
             if (app.key == known.key)
                 plays = tr(known.plays);
         }
-        row.description = app.starts_games
-                              ? trf("{0}. ORION starts its games", {plays})
-                              : trf("{0}. Its games open it; you pick the game there", {plays});
+        if (app.key == "vita3k")
+            row.description = app.starts_games ? "PlayStation Vita · Bundled runtime"
+                                              : "PlayStation Vita · Runtime unavailable";
+        else
+            row.description =
+                app.starts_games ? trf("{0}. Limitless starts its games", {plays}) : plays;
     }
+    form_.add_action(kAddRomFolder, "Scan a ROM folder").description =
+        "Choose a system folder (roms/gba) or a folder of systems (roms).";
     int missing = 0;
     for (const library::KnownEmulator &known : library::known_emulators())
     {
@@ -1183,51 +1279,29 @@ void SettingsPanel::build_emulators(const LibraryPrefs &prefs)
             trf("{0}. Install it, then scan", {tr(known.plays)});
     }
 
+    for (std::size_t i = 0; i < prefs.rom_folders.size(); ++i)
+    {
+        const auto &folder = prefs.rom_folders[i];
+        if (folder_key(folder) != "retroarch")
+            continue;
+        auto &row = form_.add_action(kRomFolderRow + static_cast<int>(i), folder.path);
+        row.chevron = true;
+        row.text = folder.system.empty() ? tr("Auto") : library::short_system_name(folder.system);
+    }
+
     form_.add_toggle(kAskPlayer, tr("Ask which emulator to use"), prefs.ask_player)
         .description = tr(
         "A game more than one emulator plays asks the first time; Options, Play with changes it");
     form_.add_toggle(kEveryVersion, tr("Every version of a game"), prefs.every_version)
         .description = tr("Bad dumps, hacks, translations and other regions as covers of their "
                           "own; off shows the best one");
-    if (emulator_ == nullptr || emulator_->systems.empty())
-        return;
-    form_.add_header(tr("Systems"));
-    for (std::size_t i = 0; i < emulator_->systems.size(); ++i)
-    {
-        const library::System &system = emulator_->systems[i];
-        const std::string games = i18n::plural(system.games, "{0} game", "{0} games");
-        form_
-            .add_toggle(kSystemRow + static_cast<int>(i), system.short_name + "  (" + games + ")",
-                        prefs.system_enabled(system.name))
-            .description = trf("{0}: on shows its tab", {system.name});
-        if (system.cores.size() < 2)
-            continue;
-        std::vector<std::string> names;
-        int chosen = 0;
-        for (std::size_t c = 0; c < system.cores.size(); ++c)
-        {
-            std::string name = system.cores[c];
-            for (const library::Core &core : emulator_->cores)
-            {
-                if (core.file == system.cores[c])
-                    name = core.name;
-            }
-            names.push_back(std::move(name));
-            if (system.cores[c] == prefs.system_core(system.name))
-                chosen = static_cast<int>(c);
-        }
-        form_
-            .add_choice(kCoreRow + static_cast<int>(i), trf("{0} core", {system.short_name}),
-                        std::move(names), chosen)
-            .description = trf("The RetroArch core {0} games start with", {system.short_name});
-    }
 }
 
 void SettingsPanel::build_art(const LibraryPrefs &prefs)
 {
     form_.add_header(tr("Box art"));
     form_.add_toggle(kArtAuto, tr("Find box art by itself"), prefs.auto_art).description =
-        tr("When ORION starts, new games get covers from the internet");
+        tr("When Limitless starts, new games get covers from the internet");
     form_.add_action(kArtNow, tr("Find box art now")).description = art_status_;
     if (!key_page_.empty())
         form_.add_value(kArtKeyPage, tr("Enter the key on a phone or PC"), key_page_).description =
@@ -1245,23 +1319,92 @@ void SettingsPanel::build_art(const LibraryPrefs &prefs)
                     prefs.square_covers ? 1 : 0)
         .description = tr("Square suits tabs with square icons. Find other art… on a title "
                           "replaces a cover it already has");
-    form_.add_value(kStateInfo, tr("Box art folder"), art_folder(prefs, state_dir_)).description =
-        tr("Chosen under Storage");
+    form_
+        .add_choice(kArtFolder, tr("Box art folder"), i18n::tr_range(kArtPlaces, kArtPlaces + 4),
+                    art_place(prefs.art_dir))
+        .description =
+        trf("Looked in first, and where downloads go: {0}. Moving it copies what is there",
+            {art_folder(prefs, state_dir_)});
 }
 
 void SettingsPanel::build_emulator_page(const library::EmulatorApp &app, const LibraryPrefs &prefs)
 {
     form_.add_header(tr("Emulators") + "  ·  " + app.name);
-    form_.add_value(kAppInfo, tr("App"), app.title_id).description = app.root;
+    form_.add_value(kAppInfo, "Application ID", app.title_id).description =
+        app.key == "vita3k" && !app.starts_games ? "Vita3K runtime unavailable · " + app.root : app.root;
+    library::Title metadata;
+    std::string contents;
+    if (app.title_id != "PPSA99062")
+    {
+        if (save::read_file(app.root + "/sce_sys/param.json", &contents, 256u << 10))
+            library::read_param_json(contents, &metadata);
+        if (metadata.version.empty() &&
+            save::read_file(app.root + "/sce_sys/param.sfo", &contents, 64u << 10))
+            library::read_param_sfo(contents, &metadata);
+    }
+    form_.add_value(kEmulatorVersion, "Emulator version",
+                    metadata.version.empty() ? "Unavailable" : metadata.version);
+    if (app.key == "ps5sx2" || app.key == "swanstationps5" ||
+        (app.title_id == "PPSA99062" && !bundled_update_runtime(app.key).empty()))
+        form_.add_action(kEmulatorUpdate, app.key == "ps5sx2" ? "Check for PS5SX2 Updates"
+                                                             : "Check for emulator updates").description =
+            "Checks for a verified update for this runtime";
+    if (app.key == "swanstationps5")
+        form_.add_action(kSwanStationSettings, "Configure SwanStationPS5").description =
+            "Display, graphics, controls, sound and achievements for this emulator profile.";
+    for (std::size_t i = 0; i < home_platforms_.size(); ++i)
+    {
+        const auto &platform = home_platforms_[i];
+        const auto &system = platform.system;
+        if (!system.empty() &&
+            std::find(app.systems.begin(), app.systems.end(), system) != app.systems.end())
+            form_.add_toggle(kHomePlatformRow + static_cast<int>(i), "Hide " + platform.name,
+                             prefs.tab_hidden(platform.key));
+    }
+    if (!app.folders.empty())
+        form_.add_value(kOwnFolderRow - 1, "Default ROM folder", app.folders.front());
+    if (!library::supports_emulator_scan(app.key))
+    {
+        form_.add_value(kAppStarts, tr("Games"), tr("Game scanning unavailable"));
+        return;
+    }
     form_.add_value(kAppStarts, tr("Games"), std::to_string(app.games)).description =
-        app.starts_games ? trf("Cross on a game starts it in {0}", {app.name})
-                         : trf("Cross on a game opens {0}; pick the game there", {app.name});
+        app.starts_games ? trf("Cross on a game starts it in {0}", {app.name}) : app.name;
+
+    if (app.key == "psp5")
+    {
+        const auto options = library::psp5_options(app.root);
+        constexpr const char *labels[] = {"Replace textures", "Dump new textures",
+                                          "USB controllers", "Frame generation (experimental)"};
+        if (std::any_of(options.begin(), options.end(),
+                        [](const auto &option) { return option.has_value(); }))
+        {
+            form_.add_header("PSP5 configuration");
+            for (std::size_t i = 0; i < options.size(); ++i)
+                if (options[i].has_value())
+                    form_.add_toggle(kPsp5TextureReplacement + static_cast<int>(i), labels[i],
+                                     *options[i]);
+            form_.add_action(kPsp5Reset, "Reset PSP5 options");
+        }
+    }
 
     form_.add_header(tr("Game folders"));
+    if (hub_navigation_ && app.title_id == "PPSA99062")
+    {
+        if (!update_ready_.empty())
+            form_.add_action(kInstallUpdate, trf("Install Limitless {0}", {update_ready_}))
+                .description = "Installs the verified Limitless release with its bundled emulators";
+        form_.add_action(kUpdateNow, "Check for bundled emulator updates").description =
+            update_status_.empty() ? "Bundled runtimes are updated with a Limitless release"
+                                   : update_status_;
+    }
+    form_.add_action(kScanEmulators, "Rescan library");
     ui::FormRow &add = form_.add_action(kAddRomFolder, tr("Add a game folder"));
     add.chevron = true;
     add.description =
-        app.key == "retroarch"
+        app.key == "vita3k"
+            ? "Choose a folder with VPK files, or a Vita3K folder containing ux0/app."
+        : app.key == "retroarch"
             ? tr("A system's folder (roms/gba) or a folder of them (roms), under /data or /mnt")
             : tr("A folder of discs (and the folders in it), under /data or /mnt");
     for (std::size_t i = 0; i < prefs.rom_folders.size(); ++i)
@@ -1278,9 +1421,10 @@ void SettingsPanel::build_emulator_page(const library::EmulatorApp &app, const L
         form_.add_value(kOwnFolderRow + static_cast<int>(i), app.folders[i], tr("Built in"))
             .description =
             app.key == "retroarch"
-                ? tr("RetroArch's content, or a folder its playlists list games from: ORION lists "
+                ? tr("RetroArch's content, or a folder its playlists list games from: Limitless "
+                     "lists "
                      "them too")
-                : trf("Where {0} looks by itself; ORION looks there too", {app.name});
+                : trf("Where {0} looks by itself; Limitless looks there too", {app.name});
 }
 
 void SettingsPanel::browse(std::string path, const Look &look, const LibraryPrefs &prefs)
@@ -1382,7 +1526,7 @@ void SettingsPanel::build_sound(const LibraryPrefs &prefs)
     form_
         .add_choice(kMusicVolume, tr("Music"), levels,
                     std::clamp(app_settings_->music_volume, 0, 10))
-        .description = tr("The songs behind ORION; Off stops them");
+        .description = tr("The songs behind Limitless; Off stops them");
     form_
         .add_choice(kSfxVolume, tr("Sound effects"), levels,
                     std::clamp(app_settings_->sfx_volume, 0, 10))
@@ -1404,12 +1548,14 @@ void SettingsPanel::build_sound(const LibraryPrefs &prefs)
         .description = tr("How loud a focused game's own music plays, apart from the Music "
                           "volume");
     form_.add_action(kNextSong, tr("Next song")).description =
-        tr("Your own songs join when ORION starts: .ogg files, 48 kHz, in the folder below");
+        tr("Your own songs join when Limitless starts: .ogg files, 48 kHz, in the folder below");
     form_.add_value(kMusicFolder, tr("Your music"), "/data/orion/music");
 }
 
 void SettingsPanel::build_storage(const LibraryPrefs &prefs)
 {
+    form_.add_action(kFileManager, tr("File Manager")).description =
+        tr("Browse local drives, manage files and folders, and install packages");
     if (!drives_.empty())
     {
         form_.add_header(tr("Drives"));
@@ -1469,9 +1615,11 @@ void SettingsPanel::build_folder_page(const LibraryPrefs &prefs)
     }
     form_.add_choice(kFolderSystem, tr("System"), std::move(names), chosen).description =
         tr("Auto reads gba, nds, ps2... from the folder's name, or from the folders inside it");
+    form_.add_action(kFolderMove, "Move game folder").description =
+        "Choose a destination on internal or external storage";
     ui::FormRow &remove = form_.add_action(kFolderRemove, tr("Remove this folder"));
     remove.danger = true;
-    remove.description = tr("ORION stops listing its games; nothing on the drive is touched");
+    remove.description = tr("Limitless stops listing its games; nothing on the drive is touched");
 }
 
 SettingsPanel::Change SettingsPanel::edit_folder_page(int id, LibraryPrefs *prefs)
@@ -1490,6 +1638,8 @@ SettingsPanel::Change SettingsPanel::edit_folder_page(int id, LibraryPrefs *pref
                             : std::string();
         return Change::folders;
     }
+    if (id == kFolderMove)
+        return Change::move_rom_folder;
     if (id == kFolderRemove)
     {
         prefs->rom_folders.erase(prefs->rom_folders.begin() + folder_page_);
@@ -1513,7 +1663,32 @@ std::vector<std::string> SettingsPanel::theme_names() const
 
 void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs)
 {
-    form_.add_header(tr("Appearance"));
+    if (hub_navigation_)
+    {
+        form_.add_header("Theme Settings");
+        form_.add_choice(kPictureEffect, "Theme effects",
+                         i18n::tr_range(kPictureEffectNames, kPictureEffectNames + kPictureEffectCount),
+                         picture_effect_index(prefs.picture_effect));
+        form_.add_choice(kWeatherSpeed, "Theme effect speed", {"Slow", "Normal", "Fast"},
+                         prefs.weather_speed);
+        form_.add_slider(kWeatherIntensity, "Theme effect intensity",
+                         prefs.weather_intensity * 100.0f, 0.0f, 100.0f, 5.0f).unit = " %";
+        form_.add_slider(kWeatherCoverage, "Theme effect coverage",
+                         prefs.weather_coverage * 100.0f, 0.0f, 100.0f, 5.0f).unit = " %";
+        form_.add_toggle(kBackgroundVideo, "Hide background movie", !prefs.background_video);
+        form_.add_toggle(kHideWallpaper, "Hide background wallpaper", prefs.hide_wallpaper);
+        add_swatches(form_, kAccent, i18n::marked("App colour"), accents(), look.accent,
+                     look.accent, false, i18n::marked("Changes the accent colour throughout Limitless"));
+        form_.add_slider(kVideoBlur, "Background movie blur", prefs.video_blur * 100.0f,
+                         0.0f, 100.0f, 5.0f).unit = " %";
+        form_.add_slider(kWallpaperBlur, "Wallpaper blur", prefs.wallpaper_blur * 100.0f,
+                         0.0f, 100.0f, 5.0f).unit = " %";
+        form_.add_action(kChooseBackgroundVideo, "Change background video").chevron = true;
+        form_.add_action(kOwnBackground, "Change wallpaper").chevron = true;
+        return;
+    }
+
+    form_.add_header("Theme Options");
     std::vector<std::string> style_names = theme_names();
     int base = 0;
     for (std::size_t i = 0; themes_ != nullptr && i < themes_->size(); ++i)
@@ -1522,7 +1697,7 @@ void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs
             base = static_cast<int>(i);
     }
     if (style_names.empty())
-        style_names.emplace_back("ORION");
+        style_names.emplace_back("Limitless");
     // The tab behind Settings can wear a theme of its own: chosen here, where
     // the preview shows it, as well as on its page under Tabs.
     if (const TabEntry *tab = tab_entry(current_tab_))
@@ -1566,7 +1741,7 @@ void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs
         .unit = " %";
     add_swatches(form_, kHighlight, i18n::marked("Highlight"), highlights(), look.highlight,
                  look.highlight, false, i18n::marked("The selected tab and the focused key"));
-    add_swatches(form_, kAccent, i18n::marked("Accent"), accents(), look.accent, look.accent, false,
+    add_swatches(form_, kAccent, i18n::marked("UI colour"), accents(), look.accent, look.accent, false,
                  i18n::marked("Labels, counts and the text cursor"));
     form_.add_slider(kCorners, tr("Cover corners"), look.corners, 0.0f, 40.0f, 2.0f).unit = " px";
     form_
@@ -1587,6 +1762,8 @@ void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs
         tr("The system's name on each cover, and the header across the top of a case");
     form_.add_toggle(kRim, tr("Cover rim"), look.chrome.cover_rim).description =
         tr("A hairline of light around each cover");
+    form_.add_toggle(kBackgroundVideo, "Background video", prefs.background_video).description =
+        "Play the looping background video behind the interface.";
     form_.add_toggle(kGameBackgrounds, tr("Game backgrounds"), prefs.game_backgrounds).description =
         tr("The focused game's home-screen picture fades in behind the library; off keeps the sky");
     form_.add_toggle(kBlurredCovers, tr("Blurred covers"), prefs.blurred_covers).description = tr(
@@ -1600,14 +1777,20 @@ void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs
     picture.text = own_background_ ? tr("Your picture") : tr("None");
     picture.description = tr("A PNG, JPEG or WebP of your own behind the library, in place of the "
                              "drawn sky; a GIF or WebP that moves plays over and over");
+    form_.add_choice(kPictureEffect, "Theme Effects",
+                     i18n::tr_range(kPictureEffectNames, kPictureEffectNames + kPictureEffectCount),
+                     picture_effect_index(prefs.picture_effect));
+    form_.add_choice(kWeatherSpeed, "Theme effect speed", {"Slow", "Normal", "Fast"},
+                     prefs.weather_speed);
+    form_.add_slider(kWeatherIntensity, "Theme effect intensity",
+                     prefs.weather_intensity * 100.0f, 0.0f, 100.0f, 5.0f).unit = " %";
+    form_.add_toggle(kHideWallpaper, "Hide background wallpaper", prefs.hide_wallpaper);
+    form_.add_slider(kVideoBlur, "Background movie blur", prefs.video_blur * 100.0f,
+                     0.0f, 100.0f, 5.0f).unit = " %";
+    form_.add_slider(kWallpaperBlur, "Wallpaper blur", prefs.wallpaper_blur * 100.0f,
+                     0.0f, 100.0f, 5.0f).unit = " %";
     if (own_background_)
     {
-        form_
-            .add_choice(
-                kPictureEffect, tr("Effect over your picture"),
-                i18n::tr_range(kPictureEffectNames, kPictureEffectNames + kPictureEffectCount),
-                picture_effect_index(prefs.picture_effect))
-            .description = tr("Snow, rain or fireflies drifting over your background picture");
         form_.add_action(kClearBackground, tr("Use the sky")).description =
             tr("Your picture goes; game backgrounds still show over the sky");
     }
@@ -1615,8 +1798,8 @@ void SettingsPanel::build_appearance(const Look &look, const LibraryPrefs &prefs
     save.description =
         tr("Keeps this look as a theme file in /data/orion/themes, to reuse or share");
     save.chevron = true;
-    form_.add_action(kRestore, tr("Restore the ORION look")).description =
-        tr("Back to the galaxy glass ORION starts with, without your picture");
+    form_.add_action(kRestore, tr("Restore the Limitless look")).description =
+        tr("Back to the galaxy glass Limitless starts with, without your picture");
 }
 
 void SettingsPanel::set_art_status(std::string status)
@@ -1659,11 +1842,48 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
     if (!sheet_.is_open())
         return Change::none;
 
-    // L1 and R1 step through the sections from anywhere (and the jumps the
-    // library takes for shelves, as the shelves do).
-    const bool next = input.is_pressed(Action::page_next) || input.is_pressed(Action::jump_next);
-    const bool previous =
-        input.is_pressed(Action::page_prev) || input.is_pressed(Action::jump_prev);
+    // On an emulator page, defer a physical shoulder press until release
+    // so either shoulder can be pressed first without leaving the page.
+    const auto *app = page_app();
+    const bool update_page = section_ == Section::emulators && app != nullptr &&
+                             folder_page_ < 0 && !browsing_ &&
+                             (app->key == "ps5sx2" || app->key == "swanstationps5" ||
+                              (app->title_id == "PPSA99062" &&
+                               !bundled_update_runtime(app->key).empty()));
+    bool next = input.is_pressed(Action::page_next) || input.is_pressed(Action::jump_next);
+    bool previous = input.is_pressed(Action::page_prev) || input.is_pressed(Action::jump_prev);
+    if (update_page)
+    {
+        const bool l1 = input.is_held(Action::page_prev);
+        const bool r1 = input.is_held(Action::page_next);
+        if (l1 && r1 && (input.is_pressed(Action::page_prev) ||
+                         input.is_pressed(Action::page_next)))
+        {
+            pending_emulator_shoulder_ = 0;
+            return Change::check_emulator_update;
+        }
+        if (input.is_pressed(Action::page_prev) && l1)
+        {
+            pending_emulator_shoulder_ = -1;
+            previous = false;
+        }
+        if (input.is_pressed(Action::page_next) && r1)
+        {
+            pending_emulator_shoulder_ = 1;
+            next = false;
+        }
+        if (input.is_pressed(Action::back))
+            pending_emulator_shoulder_ = 0;
+        else if (!l1 && !r1 && pending_emulator_shoulder_ != 0)
+        {
+            next = pending_emulator_shoulder_ > 0;
+            previous = pending_emulator_shoulder_ < 0;
+            pending_emulator_shoulder_ = 0;
+        }
+    }
+    else
+        pending_emulator_shoulder_ = 0;
+
     if (next || previous)
     {
         const auto at = std::find(sections_.begin(), sections_.end(), section_);
@@ -1781,10 +2001,34 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
 
     const ui::Event event = form_.handle(input, feedback);
     const int id = form_.changed_id();
+    if ((event == ui::Event::changed && id >= kPsp5TextureReplacement &&
+         id <= kPsp5FrameGeneration) ||
+        (event == ui::Event::activated && id == kPsp5Reset))
+    {
+        if (const auto *app = page_app(); app != nullptr && app->key == "psp5")
+        {
+            auto options = library::psp5_options(app->root);
+            if (id == kPsp5Reset)
+            {
+                for (std::size_t i = 0; i < options.size(); ++i)
+                    if (options[i].has_value())
+                        options[i] = library::kPsp5Defaults[i];
+            }
+            else
+                options[static_cast<std::size_t>(id - kPsp5TextureReplacement)] =
+                    form_.toggle_value(id);
+            const bool saved = library::write_psp5_options(app->root, options);
+            refresh(*look, *prefs);
+            feedback.play(saved ? audio::Cue::saved : audio::Cue::error);
+        }
+        return Change::none;
+    }
     if (event == ui::Event::activated)
     {
         if (id == kSaveTheme)
             return Change::save_theme;
+        if (id == kChooseBackgroundVideo)
+            return Change::choose_background_video;
         if (id == kOwnBackground)
             return Change::choose_background;
         if (id == kClearBackground)
@@ -1862,6 +2106,8 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
         }
         if (id == kBackdropsAgain)
             return Change::copy_backdrops;
+        if (id == kFileManager)
+            return Change::file_manager;
         if (id == kNextSong)
             return Change::skip_song;
         if (id == kRunSetup)
@@ -1872,8 +2118,24 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
             return Change::whats_new;
         if (id == kInstallUpdate)
             return Change::install_update;
+        if (id == kSwanStationSettings)
+            return Change::swanstation_settings;
+        if (id == kEmulatorUpdate)
+            return Change::check_emulator_update;
         if (id == kScanEmulators)
             return Change::scan_emulators;
+        if (id == kInstallInternalPkg)
+            return Change::install_internal_pkg;
+        if (id == kInstallUsbPkg)
+            return Change::install_usb_pkg;
+        if (id == kChiralFtp)
+            return Change::chiral_ftp;
+        if (id == kArtSwap)
+            return Change::art_swap;
+        if (id == kGarlicSaves)
+            return Change::garlic_saves;
+        if (id == kTorrentDl)
+            return Change::torrent_dl;
         if (id == kRommServer)
             return Change::type_romm_url;
         if (id == kRommPair)
@@ -1973,6 +2235,12 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
             prefs->set_system_core(system.name, system.cores[static_cast<std::size_t>(index)]);
         return Change::prefs;
     }
+    if (id >= kHomePlatformRow && id < kHomePlatformRow + static_cast<int>(home_platforms_.size()))
+    {
+        prefs->set_tab_hidden(home_platforms_[id - kHomePlatformRow].key,
+                              emulator_page_.empty() ? !form_.toggle_value(id) : form_.toggle_value(id));
+        return Change::prefs;
+    }
     switch (id)
     {
     case kLanguage:
@@ -2056,8 +2324,23 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
     case kArtAuto:
         prefs->auto_art = form_.toggle_value(kArtAuto);
         return Change::prefs;
+    case kLauncherLock:
+    {
+        const auto unlock = action_bit(Action::page_prev) | action_bit(Action::page_next);
+        if (prefs->launcher_lock && (input.held & unlock) != unlock)
+        {
+            form_.set_toggle(kLauncherLock, true);
+            feedback.play(audio::Cue::error);
+            return Change::none;
+        }
+        prefs->launcher_lock = form_.toggle_value(kLauncherLock);
+        return Change::prefs;
+    }
     case kReturn:
         prefs->return_on_close = form_.toggle_value(kReturn);
+        return Change::prefs;
+    case kRetroArchShortcuts:
+        prefs->retroarch_shortcuts = form_.toggle_value(kRetroArchShortcuts);
         return Change::prefs;
     case kGameBackgrounds:
         prefs->game_backgrounds = form_.toggle_value(kGameBackgrounds);
@@ -2065,8 +2348,29 @@ SettingsPanel::Change SettingsPanel::handle(const InputFrame &input, ui::Feedbac
     case kBlurredCovers:
         prefs->blurred_covers = form_.toggle_value(kBlurredCovers);
         return Change::prefs;
+    case kBackgroundVideo:
+        prefs->background_video = form_.toggle_value(kBackgroundVideo) != hub_navigation_;
+        return Change::prefs;
     case kBackgroundStrength:
         prefs->background_strength = form_.slider_value(kBackgroundStrength) / 100.0f;
+        return Change::prefs;
+    case kWeatherSpeed:
+        prefs->weather_speed = std::clamp(form_.choice_index(id), 0, 2);
+        return Change::prefs;
+    case kWeatherIntensity:
+        prefs->weather_intensity = form_.slider_value(id) / 100.0f;
+        return Change::prefs;
+    case kWeatherCoverage:
+        prefs->weather_coverage = form_.slider_value(id) / 100.0f;
+        return Change::prefs;
+    case kVideoBlur:
+        prefs->video_blur = form_.slider_value(id) / 100.0f;
+        return Change::prefs;
+    case kWallpaperBlur:
+        prefs->wallpaper_blur = form_.slider_value(id) / 100.0f;
+        return Change::prefs;
+    case kHideWallpaper:
+        prefs->hide_wallpaper = form_.toggle_value(id);
         return Change::prefs;
     case kPictureEffect:
         prefs->picture_effect = kPictureEffects[std::clamp(form_.choice_index(kPictureEffect), 0,
@@ -2279,18 +2583,21 @@ void SettingsPanel::update(float dt)
     // Wide enough for the rows and their values, and no wider: the rest of
     // the screen is the preview.
     constexpr float kPanel = 820.0f;
-    width_.target = previewing() ? kPanel : gfx::kVirtualWidth;
+    const bool preview = previewing();
+    const float full = hub_navigation_ ? 1624.0f : gfx::kVirtualWidth;
+    sheet_.style.edge = hub_navigation_ && !preview ? ui::SheetEdge::center : ui::SheetEdge::right;
+    sheet_.style.frosted = !hub_navigation_;
+    width_.target = preview ? kPanel : full;
     if (sheet_.style.reduced_motion || !sheet_.visible())
         width_.snap(width_.target);
     else
         width_.update(dt, 14.0f);
-    const float wide =
-        std::clamp((width_.value - kPanel) / (gfx::kVirtualWidth - kPanel), 0.0f, 1.0f);
+    const float wide = std::clamp((width_.value - kPanel) / (full - kPanel), 0.0f, 1.0f);
     if (sheet_.style.size != width_.value || wide != wide_)
     {
         sheet_.style.size = width_.value;
         // No veil over what is being previewed.
-        sheet_.style.scrim = 0.35f * wide;
+        sheet_.style.scrim = (hub_navigation_ ? 0.93f : 0.35f) * wide;
         wide_ = wide;
         layout();
     }
@@ -2377,7 +2684,7 @@ void SettingsPanel::draw_key_code(ui::Canvas &canvas) const
     const ui::Theme &theme = form_.style.theme;
     ui::Painter paint(canvas.list, canvas.fonts, theme, canvas.glass);
     const float left = card.x + card.w + 36.0f;
-    const std::string heading = logs      ? tr("Scan to download ORION's logs")
+    const std::string heading = logs      ? tr("Scan to download Limitless's logs")
                                 : art     ? tr("Scan to enter your SteamGridDB key")
                                 : network ? tr("Scan to add a network drive")
                                           : tr("Scan to enter RomM's address and pairing code");

@@ -59,6 +59,26 @@ TEST(StreamRing, WrapsAndReportsShortReads)
     EXPECT_EQ(out[13], 7.0f);
 }
 
+TEST(StreamRing, PausesAndDiscardsOnlySamplesFromThePreviousClip)
+{
+    StreamRing ring(8);
+    const float old_clip[] = {1.0f, 1.0f, 2.0f, 2.0f};
+    const float new_clip[] = {3.0f, 4.0f};
+    float out[4]{};
+    EXPECT_EQ(ring.write(old_clip, 2), 2u);
+    ring.set_paused(true);
+    EXPECT_EQ(ring.read(out, 2), 0u);
+    EXPECT_EQ(ring.available(), 2u);
+    ring.discard_buffered();
+    EXPECT_EQ(ring.write(new_clip, 1), 1u);
+    EXPECT_EQ(ring.read(out, 2), 0u);
+    EXPECT_EQ(ring.available(), 1u);
+    ring.set_paused(false);
+    EXPECT_EQ(ring.read(out, 2), 1u);
+    EXPECT_EQ(out[0], 3.0f);
+    EXPECT_EQ(out[1], 4.0f);
+}
+
 TEST(MusicTrack, ReadsLoopCommentsAndLoopsForever)
 {
     MusicTrack track;

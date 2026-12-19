@@ -1,0 +1,204 @@
+diff --git a/shell/ps5/bigpicture.cpp b/shell/ps5/bigpicture.cpp
+index 32fee0c..cc16a23 100644
+--- a/shell/ps5/bigpicture.cpp
++++ b/shell/ps5/bigpicture.cpp
+@@ -12017,6 +12017,17 @@ bool swapCard(const std::string& path, std::string& why)
+ // frame after it is first seen, once the emulator has finished stopping.
+ void returnedToMenuCheck()
+ {
++	const bool returnShortcut = ps5::pad::takeReturnShortcut();
++	if (returnShortcut && game_started)
++	{
++		::settings.input.fastForwardMode = false;
++		ps5::net::gameEnding(true);
++		gui_stop_game();
++		ps5::net::gameEnding(false);
++		if (ps5::smb::CardBackup)
++			startCardBackup(false);
++		return;
++	}
+ 	static int seen = 0;
+ 	if (!game_started || !emuReturnedToBios() || emu.running())
+ 	{
+diff --git a/shell/ps5/build.sh b/shell/ps5/build.sh
+index 621959f..702c564 100755
+--- a/shell/ps5/build.sh
++++ b/shell/ps5/build.sh
+@@ -56,7 +56,7 @@ bash "$src/shell/ps5/tools/build-ffmpeg.sh" ps5 "$build/ffmpeg"
+ if [[ ! -f $build/build.ninja ]]; then
+     cmake -S "$src" -B "$build" -G Ninja \
+         -DCMAKE_TOOLCHAIN_FILE="$src/shell/ps5/ps5-toolchain.cmake" \
+-        -DCMAKE_BUILD_TYPE=Release \
++        -DCMAKE_BUILD_TYPE=Release "-DLIMITLESS_BUNDLED=${LIMITLESS_BUNDLED:-OFF}" \
+         -DUSE_VULKAN=ON -DUSE_OPENGL=OFF -DUSE_OPENMP=OFF \
+         -DUSE_HOST_LIBZIP=OFF -DUSE_HOST_LIBCHDR=OFF -DWITH_SYSTEM_ZSTD=OFF \
+         -DUSE_BREAKPAD=OFF -DUSE_LUA=OFF -DUSE_DISCORD=OFF \
+@@ -69,6 +69,12 @@ app="$out/$title"
+ rm -rf -- "$app"
+ mkdir -p "$app/sce_sys" "$app/sce_module"
+ cp -- "$build/flycast" "$app/eboot.bin"
++if [[ ${LIMITLESS_BUNDLED:-OFF} == ON ]]; then
++    cp -- "$src/LICENSE" "$app/"
++    install -Dm644 "$src/shell/ps5/certs/cacert.pem" "$app/certs/cacert.pem"
++    "$vk/build/host/ps5-native-tool" self --inspect --file "$app/eboot.bin"
++    exit 0
++fi
+ cp -- "$src/shell/ps5/sce_sys/param.json" "$src/shell/ps5/sce_sys/icon0.png" "$app/sce_sys/"
+ # The version on the console's home screen follows ps5_build.h, so each build can be told apart.
+ content_base=$(sed -n 's/^#define PS5_CONTENT_VERSION "\(.*\)"/\1/p' "$src/shell/ps5/ps5_build.h")
+diff --git a/shell/ps5/ps5.cmake b/shell/ps5/ps5.cmake
+index f05dc47..e50cea5 100644
+--- a/shell/ps5/ps5.cmake
++++ b/shell/ps5/ps5.cmake
+@@ -212,3 +212,8 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
+ 
+ # The title's monotonic clock from the processor's counter (shell/ps5/ps5_clock.c).
+ set_source_files_properties(shell/ps5/ps5_clock.c PROPERTIES COMPILE_OPTIONS "-std=gnu11")
++
++option(LIMITLESS_BUNDLED "Build PSFlyCast as a Limitless runtime" OFF)
++if(LIMITLESS_BUNDLED)
++	target_compile_definitions(${PROJECT_NAME} PRIVATE LIMITLESS_BUNDLED=1)
++endif()
+diff --git a/shell/ps5/ps5_covers.cpp b/shell/ps5/ps5_covers.cpp
+index 7bd5325..57e1122 100644
+--- a/shell/ps5/ps5_covers.cpp
++++ b/shell/ps5/ps5_covers.cpp
+@@ -207,6 +207,9 @@ struct Http
+ 		tls::setLog(tlsLog);
+ 		tls::setUserAgent(net::userAgent());
+ 		tls::addCertificateFile(ps5::rootDir + "certs/cacert.pem");
++#ifdef LIMITLESS_BUNDLED
++		tls::addCertificateFile("/app0/psflycast/certs/cacert.pem");
++#endif
+ 		diag::mark("https: the title's own TLS from now on (%s)", why);
+ 	}
+ 
+diff --git a/shell/ps5/ps5_main.cpp b/shell/ps5/ps5_main.cpp
+index 4fde1d7..395dca0 100644
+--- a/shell/ps5/ps5_main.cpp
++++ b/shell/ps5/ps5_main.cpp
+@@ -803,6 +803,32 @@ int main(int argc, char *argv[])
+ 	ps5::diag::installCrashHandler();
+ 	ps5::diag::mark("main: PSFlyCast started (build %d)", PS5_BUILD_NUMBER);
+ 
++#ifdef LIMITLESS_BUNDLED
++	constexpr char request[] = "/app0/psflycast/launch-once.txt";
++	char path[4096];
++	FILE *input = fopen(request, "r");
++	if (!input)
++		return 1;
++	const bool read = fgets(path, sizeof(path), input) != nullptr;
++	fclose(input);
++	const bool consumed = unlink(request) == 0;
++	char *newline = read ? strchr(path, '\n') : nullptr;
++	if (!consumed || !newline || path[0] != '/' || strchr(path, '\r'))
++		return 1;
++	*newline = 0;
++	if (!hasFile(path))
++		return 1;
++	ps5::launchRequest.rom = path;
++	ps5::launchRequest.exitAfterGame = true;
++	ps5::rootDir = hasFile("/data/homebrew/PPSA99247/emu.cfg") ?
++			"/data/homebrew/PPSA99247/" : "/data/psflycast/";
++	mkdir(ps5::rootDir.c_str(), 0777);
++	if (!writableDir(ps5::rootDir))
++		return 1;
++	ps5::elevated = getuid() == 0;
++	ps5::dataJailbroken = ps5::elevated;
++	ps5::usb::preload();
++#else
+ 	// The options decide whether the sandbox is left; they are read from the
+ 	// title's folder, which the sandbox shows as /app0.
+ 	ps5::loadOptions("/app0/");
+@@ -862,6 +888,7 @@ int main(int argc, char *argv[])
+ 		}
+ 	if (ps5::rootDir.empty())
+ 		ps5::rootDir = "/app0/";
++#endif
+ 	ps5::loadOptions(ps5::rootDir);
+ 	ps5::folders::load(ps5::rootDir);
+ 	ps5::diag::showNotifications(ps5::options().notifications);
+@@ -1195,7 +1222,9 @@ int main(int argc, char *argv[])
+ 	}
+ 	// What a new install has for each setting, for the Settings' "changed from default".
+ 	bigpicture::captureSettingDefaults();
++#ifndef LIMITLESS_BUNDLED
+ 	ps5::update::init();
++#endif
+ 	ps5::pipelineWarmInit();
+ 	ps5::cheats::init();
+ 	ps5::games::init();
+@@ -1240,6 +1269,11 @@ extern "C" void catchReturnFromMain(int status)
+ 	ps5::diag::mark("quit (status %d)", status);
+ 	fflush(nullptr);
+ 	ps5::diag::flush();
++#ifdef LIMITLESS_BUNDLED
++	const int restart = sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
++	if (restart >= 0)
++		usleep(5000000);
++#else
+ 	if (ps5::restartOnExit)
+ 	{
+ 		// The title's own executable in place of this one (after an update).
+@@ -1251,6 +1285,7 @@ extern "C" void catchReturnFromMain(int status)
+ 		if (restart >= 0)
+ 			usleep(5000000);
+ 	}
++#endif
+ 	const int result = sceSystemServiceLoadExec("exit", nullptr);
+ 	ps5::diag::mark("close request: %d", result);
+ 	ps5::diag::flush();
+diff --git a/shell/ps5/ps5_pad.cpp b/shell/ps5/ps5_pad.cpp
+index b0ed51a..603771f 100644
+--- a/shell/ps5/ps5_pad.cpp
++++ b/shell/ps5/ps5_pad.cpp
+@@ -72,6 +72,14 @@ extern float purupuruFrequencyHz[MAPLE_PORTS];
+ namespace ps5::pad
+ {
+ 
++static std::atomic<bool> returnToLimitless{false};
++
++bool takeReturnShortcut()
++{
++	return returnToLimitless.exchange(false);
++}
++
++
+ config::Option<int> StickAsDpad("StickAsDpad", StickDpadAuto, "ps5");
+ config::Option<int> LightGunAim("LightGunAim", AimStick, "ps5");
+ config::Option<int> MotionAimDirection("MotionAimDirection", 0, "ps5");
+@@ -373,6 +381,22 @@ public:
+ 		aside.pass(s.buttons);
+ 		sticksGate.pass(stickBits(s));
+ 		u32 buttons = s.buttons;
++#ifdef LIMITLESS_BUNDLED
++		constexpr u32 returnChord = L1 | R1 | L2 | R2 | L3 | R3;
++		if (maple_port() == 0 && (buttons & returnChord) == returnChord)
++		{
++			if ((s.pressed & returnChord) != 0)
++				returnToLimitless.store(true);
++			return;
++		}
++		constexpr u32 menuChord = L1 | Options;
++		if (maple_port() == 0 && (buttons & menuChord) == menuChord)
++		{
++			buttons &= ~menuChord;
++			if ((s.pressed & menuChord) != 0)
++				gui_open_settings();
++		}
++#endif
+ 		// What the mouse and keyboard have of this pad is not the controller's as well.
+ 		PadData raw = rawIn;
+ 		if (maple_port() == 0)
+diff --git a/shell/ps5/ps5_pad.h b/shell/ps5/ps5_pad.h
+index 8fa3878..a41bcbb 100644
+--- a/shell/ps5/ps5_pad.h
++++ b/shell/ps5/ps5_pad.h
+@@ -27,6 +27,7 @@ class InputMapping;
+ 
+ namespace ps5::pad
+ {
++bool takeReturnShortcut();
+ 
+ // libScePad's button bits, as both console-proven PS5 projects read them
+ // (PS5 RetroArch src/input_ps5.cpp, PS5SX2 main-boot.cpp).

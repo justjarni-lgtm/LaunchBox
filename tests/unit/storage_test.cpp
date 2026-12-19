@@ -48,5 +48,34 @@ TEST(Storage, CopiesAFolderWithoutOverwriting)
     std::filesystem::remove_all(root);
 }
 
+TEST(Storage, LocalTransfersPreserveContentsAndRejectLinksAndCollisions)
+{
+    const auto root = std::filesystem::temp_directory_path() / "orion-local-file-transfers";
+    std::filesystem::remove_all(root);
+    const auto source = root / "source/game";
+    const auto target = root / "target";
+    ASSERT_TRUE(std::filesystem::create_directories(source / "empty"));
+    ASSERT_TRUE(std::filesystem::create_directories(target));
+    ASSERT_TRUE(save::write_atomic((source / ".save").string(), "exact bytes").empty());
+    std::filesystem::create_directory_symlink(source, target / "link");
+    EXPECT_FALSE(orion::local_path(root.string(), (target / "link").string()));
+    EXPECT_FALSE(orion::local_path(root.string(), (target / "link/.save").string()));
+    EXPECT_FALSE(orion::local_path(root.string(), (source / "..").string()));
+    EXPECT_FALSE(
+        orion::transfer_local(source.string(), (source / "empty").string(), false).empty());
+    ASSERT_TRUE(orion::transfer_local(source.string(), target.string(), false).empty());
+    EXPECT_TRUE(std::filesystem::is_directory(target / "game/empty"));
+    std::string bytes;
+    EXPECT_TRUE(save::read_file((target / "game/.save").string(), &bytes));
+    EXPECT_EQ(bytes, "exact bytes");
+    EXPECT_FALSE(orion::transfer_local(source.string(), target.string(), true).empty());
+    EXPECT_TRUE(std::filesystem::exists(source));
+    ASSERT_TRUE(orion::erase_local((target / "game").string()).empty());
+    ASSERT_TRUE(orion::transfer_local(source.string(), target.string(), true).empty());
+    EXPECT_FALSE(std::filesystem::exists(source));
+    EXPECT_TRUE(std::filesystem::exists(target / "game/.save"));
+    std::filesystem::remove_all(root);
+}
+
 } // namespace
 } // namespace hui

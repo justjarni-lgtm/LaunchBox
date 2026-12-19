@@ -1,0 +1,20 @@
+diff --git a/src/platform/plat_sdl.c b/src/platform/plat_sdl.c
+index 20c96d3..f61f3c3 100644
+--- a/src/platform/plat_sdl.c
++++ b/src/platform/plat_sdl.c
+@@ -2542,12 +2542,12 @@ void plat_asset_path(char *out, size_t size, const char *relative)
+      * file system is the console's real one, where the title is mounted at
+      * /system_ex/app/<id> (ShadowMountPlus) and stored in /data/homebrew/<id>. */
+ #if defined(STATION_EMBEDDED)
+-#define STATION_ASSETS "/assets/station" /* beside the host's own assets */
++#define STATION_ASSETS "/supermodel/assets/station" /* beside the host's own assets */
+ #else
+ #define STATION_ASSETS "/assets"
+ #endif
+-    static const char *const bases[] = {"/app0" STATION_ASSETS, "/system_ex/app/" SwanStationPS5_TITLE_ID STATION_ASSETS,
+-                                        "/data/homebrew/" SwanStationPS5_TITLE_ID STATION_ASSETS};
++    static const char *const bases[] = {"/app0" STATION_ASSETS, "/system_ex/app/PPSA99062" STATION_ASSETS,
++                                        "/data/homebrew/PPSA99062" STATION_ASSETS};
+     /* the first whose files can be read, checked again whenever the one chosen stops being readable: out of the
+      * sandbox (the unlock), /app0 may still be listed while its files can't be opened (Supermodel-PS5 rc20: no
+      * logo, no splash picture) */

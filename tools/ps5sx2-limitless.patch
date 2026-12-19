@@ -1,0 +1,375 @@
+diff --git a/ps5/coreorbis/link-radv.sh b/ps5/coreorbis/link-radv.sh
+index b7e65f2..23b732f 100644
+--- a/ps5/coreorbis/link-radv.sh
++++ b/ps5/coreorbis/link-radv.sh
+@@ -79,6 +79,7 @@ mkdir -p "$OUT/build/obj" "$OUT/app/sce_sys" "$OUT/app/sce_module" "$OUT/app/ass
+ sh "$NATIVE/tooling/prospero-clang18" \
+   -std=c++20 -O2 -march=znver2 -msse4.1 -mavx2 -mno-vzeroupper -D_M_X86=1 -D__POSIX__=1 \
+   -DOVERRIDE_HOST_PAGE_SIZE=0x4000 -DOVERRIDE_HOST_CACHE_LINE_SIZE=64 \
++  ${LIMITLESS_BUNDLED:+-DLIMITLESS_BUNDLED=1} \
+   -DORBIS_VULKAN=1 -DPS5SX2_ACHIEVEMENTS=1 -DORBIS_BUILD_TAG="\"$TAG\"" -DORBIS_TEST_BUILD="$TEST_BUILD" \
+   -DORBIS_DRIVER_REV="\"$DRIVER_REV\"" -DORBIS_PCSX2_REV="\"$PCSX2_REV\"" \
+   -Wno-macro-redefined -Wno-unused-function -include common/Threading.h \
+diff --git a/ps5/coreorbis/main-boot.cpp b/ps5/coreorbis/main-boot.cpp
+index 5bdf4e3..54bedea 100644
+--- a/ps5/coreorbis/main-boot.cpp
++++ b/ps5/coreorbis/main-boot.cpp
+@@ -1107,6 +1107,9 @@ static std::atomic<uint64_t> s_ingame_pad{0};     // the buttons held (triggers
+ static std::atomic<uint32_t> s_ingame_pressed{0}; // pressed since the menu last looked
+ static bool s_ingame_had_pad = false;             // pad thread: the menu had the controller (the next read starts the mask)
+ constexpr int kIngameHoldMs = 1000;
++#ifdef LIMITLESS_BUNDLED
++constexpr uint32_t kLimitlessExitChord = 0x00000F06u; // L1, R1, L2, R2, L3, R3
++#endif
+ 
+ static bool orbis_ingame_available()
+ {
+@@ -1348,7 +1351,19 @@ static void *orbis_pad_thread(void *)
+             orbis_ui::SetHold(menu && s_web_since >= 0 ? std::min(1.0f, static_cast<float>(now_ms - s_web_since) / web_hold) : 0.0f);
+           }
+           uint32_t web_block = 0;
+-          if (s_web.Update(cfg.web, web_hold, cs, now_ms, web_block))
++          bool open_settings = s_web.Update(cfg.web, web_hold, cs, now_ms, web_block);
++#ifdef LIMITLESS_BUNDLED
++          constexpr uint32_t menu_chord = 0x00000408u; // L1 + Options
++          static bool menu_was_held = false;
++          const bool menu_held = (d.buttons & menu_chord) == menu_chord;
++          if (menu && menu_held)
++          {
++            open_settings |= !menu_was_held;
++            block |= menu_chord;
++          }
++          menu_was_held = menu_held;
++#endif
++          if (open_settings)
+           {
+             if (menu)
+             {
+@@ -1436,11 +1451,23 @@ static void *orbis_pad_thread(void *)
+       {
+         static bool s_prev_click = false, s_click_consumed = false;
+         const bool click = (d.buttons & 0x00100000u) != 0; // the touchpad button
+-        if (click && !s_prev_click && (d.buttons & 0x00000C00u) == 0x00000C00u) // L1 0x400, R1 0x800
++        bool return_pressed = click && !s_prev_click && (d.buttons & 0x00000C00u) == 0x00000C00u;
++#ifdef LIMITLESS_BUNDLED
++        static bool prev_chord = false;
++        const bool chord = (orbis_ingame_buttons(d) & kLimitlessExitChord) == kLimitlessExitChord;
++        return_pressed |= chord && !prev_chord;
++        prev_chord = chord;
++        if (chord)
++        {
++          d.buttons &= ~kLimitlessExitChord;
++          d.l2 = d.r2 = 0;
++        }
++#endif
++        if (return_pressed)
+         {
+           g_orbis_state_request.store(3, std::memory_order_release);
+           s_click_consumed = true;
+-          printf("[pad] L1+R1+touchpad click: back to the menu\n");
++          printf("[pad] Return shortcut: back to the menu\n");
+           fflush(stdout);
+         }
+         if (!click)
+@@ -2543,6 +2570,20 @@ void OrbisBackToMenuCpu()
+ // eboot+0x7ffc003ac", right after "[boot] no game to start: closing"); 112 died of the same signal without a line.
+ // sceSystemServiceLoadExec("exit") ends the app properly (RPCS3-PS5 does it: its klog shows sceApplicationExitSpawn3,
+ // "Kill for LoadExec", "Terminating pid"). It works asynchronously: wait for it, and _exit() only if it never comes.
++#ifdef LIMITLESS_BUNDLED
++static constexpr char kLimitlessRequest[] = "/app0/ps5sx2/launch-once.txt";
++
++static void orbis_return_to_limitless()
++{
++  fflush(stdout);
++  fflush(stderr);
++  const int rc = sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
++  if (rc == 0)
++    for (int i = 0; i < 100; ++i)
++      usleep(100000);
++}
++#endif
++
+ [[noreturn]] void OrbisExitApp(int status)
+ {
+   // 192: the console's keyboard and mouse closed first (see orbis_leave_kbm_closed)
+@@ -2553,6 +2594,9 @@ void OrbisBackToMenuCpu()
+   orbis_log_drain();
+   fflush(stdout);
+   fflush(stderr);
++#ifdef LIMITLESS_BUNDLED
++  orbis_return_to_limitless();
++#endif
+   const int rc = sceSystemServiceLoadExec("exit", nullptr);
+   printf("[boot] exit %d: sceSystemServiceLoadExec(\"exit\") returned 0x%08x; waiting for the system to close the app\n", status,
+     (unsigned)rc);
+@@ -3056,6 +3100,9 @@ static void orbis_leave_kbm_closed()
+ // card or NVRAM to write back). Returns when LoadExec doesn't take.
+ static void orbis_restart_to_menu()
+ {
++#ifdef LIMITLESS_BUNDLED
++  OrbisExitApp(1);
++#endif
+   printf("[menu] the game didn't start: leaving for the shelf\n");
+   fflush(stdout);
+   orbis_leave_note("begin: the game didn't start");
+@@ -3086,10 +3133,12 @@ static void orbis_back_to_menu()
+   fflush(stdout);
+   orbis_leave_note("begin: VM stopped");
+   SPU2::SetOutputPaused(true); // first: no looping sound while the payload's handshake below waits
++#ifndef LIMITLESS_BUNDLED
+   const OrbisLeaveFlags fl = orbis_leave_flags();
+   const long long t_relay = orbis_steady_us();
+   const bool relay = orbis_leave_start_relay(fl); // 2.11: at most 3 s (the picture is frozen anyway), its start overlaps the saves
+   orbis_leave_note_ms(relay ? "relay: up" : "relay: none", t_relay);
++#endif
+   const long long t_saves = orbis_steady_us();
+   FileMcd_EmuClose();
+   cdvdSaveNVRAM();
+@@ -3103,12 +3152,17 @@ static void orbis_back_to_menu()
+   orbis_leave_kbm_closed(); // 192
+   // disc speed restore hook (disc work)
+   cdvdQuiesce(400); // 2.11 (disc lag round): a game from a disc drive: no new drive read from here on (and none half done when the process goes); nothing is sent to the drive and no lock taken
++#ifdef LIMITLESS_BUNDLED
++  orbis_output_default();
++  orbis_return_to_limitless();
++#else
+   orbis_mark_relaunch(); // vk-285-144
+   // 2.11: the shelf opens next, not the tile's disc again (open-shelf.txt; fix180: written by orbis_leave_process, with the title its way starts)
+   // It doesn't come back when it works; allow for one that returns first and ends the process later.
+   const bool waiting = orbis_leave_process(relay, fl);
+   if (!waiting)
+     orbis_take_open_shelf_mark(); // we're still here: the note is not for a later start
++#endif
+   orbis_leave_note("still here: back to the game");
+   printf("[menu] we're still here: back to the game\n");
+   fflush(stdout);
+@@ -3708,6 +3762,9 @@ static const char* orbis_ingame_aspect_chip()
+ static fe::InGameSession orbis_ingame_session()
+ {
+   fe::InGameSession s;
++#ifdef LIMITLESS_BUNDLED
++  s.returns_to_limitless = true;
++#endif
+   s.has_game = !s_ingame_stem.empty();
+   s.game.path = s_ingame_path;
+   s.game.file = s_ingame_path.substr(s_ingame_path.rfind('/') + 1);
+@@ -3875,6 +3932,13 @@ static void orbis_ingame_menu_run()
+       const uint64_t pad = s_ingame_pad.load(std::memory_order_acquire);
+       fe::InGamePad in;
+       in.held = static_cast<uint32_t>(pad);
++#ifdef LIMITLESS_BUNDLED
++      if ((in.held & kLimitlessExitChord) == kLimitlessExitChord)
++      {
++        leave = true;
++        break;
++      }
++#endif
+       in.pressed = s_ingame_pressed.exchange(0, std::memory_order_acq_rel);
+       in.lx = static_cast<uint8_t>(pad >> 32);
+       in.ly = static_cast<uint8_t>(pad >> 40);
+@@ -4465,6 +4529,20 @@ __attribute__((constructor(101))) static void orbis_first_static_constructor()
+ 
+ int main()
+ {
++#ifdef LIMITLESS_BUNDLED
++  char request[4096]{};
++  FILE* input = fopen(kLimitlessRequest, "rb");
++  if (!input)
++    OrbisExitApp(1);
++  const bool read = fgets(request, sizeof(request), input) != nullptr;
++  fclose(input);
++  const bool consumed = unlink(kLimitlessRequest) == 0;
++  std::string requested_game = request;
++  if (!read || !consumed || requested_game.empty() || requested_game.back() != '\n')
++    OrbisExitApp(1);
++  requested_game.pop_back();
++  s_tile_is_game = true;
++#endif
+   g_boot_t0 = orbis_mono_seconds(); // 2.02: the origin of the [boot] t+ lines
+   // Bigapp: no elfldr socket. Log to file (read back over FTP) + notify.
+   // vk-285-33: in logs/ when that folder exists (OrbisPaths.h).
+@@ -4685,12 +4763,15 @@ int main()
+   orbis_boot_phase("cover prefetch done");
+ #endif
+ 
++#ifdef LIMITLESS_BUNDLED
++  s_tile_game_path = requested_game;
++  s_tile_is_game = true;
++#else
+   // Primary: etaHEN/OnionHEN download0 file-broker jailbreak (needs PPSA99203
+   // in the HEN app_jailbreak allowlist). Falls back to the legacy CMD ports.
+   // (Back to this: the Lapy owned-root daemon request of live-15 and 2.02's
+   // orbis_elevate are gone; orbis-shims/ProsperoHenJailbreak.cpp is the 0ca9214 one.)
+   extern bool orbis_hen_jailbreak();
+-  extern bool orbis_probe_jit();
+   extern void orbis_log_hen_config();
+   orbis_log_hen_config();
+   const double t_elev = orbis_mono_seconds();
+@@ -4713,6 +4794,7 @@ int main()
+     orbis_try_jailbreak();
+   orbis_boot_phase("elevation took %.0f ms (etaHEN/OnionHEN request %s)", (orbis_mono_seconds() - t_elev) * 1000.0,
+     hen_ok ? "answered" : "not answered; the ports were tried");
++#endif
+   orbis_boot_log_begin_deferred(); // a no-op now (the pump is held at once again); kept so the function is still used
+ #ifdef ORBIS_VULKAN
+   orbis_log_flag_access("after the jailbreak");
+@@ -4755,6 +4837,7 @@ int main()
+     }
+     fflush(stdout);
+   }
++#ifndef LIMITLESS_BUNDLED
+   // 179: load the PS5SX2 Disc Helper ourselves (PS5SX3-style, 127.0.0.1:9021) so the user need not load it by hand
+   // (OrbisHelperAutoload.cpp; the flag file helper_noautoload skips it, and it never replaces a newer or a busy helper).
+   { extern void OrbisHelperAutoStart(); OrbisHelperAutoStart(); }
+@@ -4777,6 +4860,7 @@ int main()
+   }
+   else
+     printf("[watch] no session watch (%s)\n", g_orbis_test_build ? "flag nosessionwatch" : "a release build; flag sessionwatch sends it");
++#endif
+ #ifdef ORBIS_VULKAN
+   orbis_ensure_data_layout(); // vk-285-115: the release's switch files on a console set up by hand
+ #endif
+@@ -4788,6 +4872,7 @@ int main()
+   orbis_eventf("console: %s", s_console_info.c_str());
+   // geteuid() may keep reporting 1 even with working creds; the JIT page
+   // probe is the ground truth for privilege on this firmware.
++  extern bool orbis_probe_jit();
+   const bool jit_probe_ok = orbis_probe_jit();
+   if (jit_probe_ok)
+     g_jailbreak_ok = 1;
+@@ -4816,6 +4901,7 @@ int main()
+     printf("[boot] recompiler code in %s\n", why);
+     fflush(stdout);
+   }
++#ifndef LIMITLESS_BUNDLED
+   // Orbis dev-loop auto-restart: watch our own eboot; when a new build is
+   // uploaded (size/mtime change, stable across two polls so partial FTP
+   // writes don't trigger), re-exec into it via sceSystemServiceLoadExec.
+@@ -4883,6 +4969,7 @@ int main()
+       }
+     }).detach();
+   }
++#endif
+   ps5::debug::set_line(2, "setting up folders...");
+   EmuFolders::AppRoot = "/data/PCSX2";
+   EmuFolders::DataRoot = "/data/PCSX2";
+@@ -4961,7 +5048,11 @@ int main()
+   }
+   EmuFolders::InputProfiles = "/data/PCSX2";
+   // Orbis: GL renderer loads shaders from <Resources>/shaders/opengl/*.glsl.
++#ifdef LIMITLESS_BUNDLED
++  EmuFolders::Resources = "/app0/ps5sx2/resources";
++#else
+   EmuFolders::Resources = OrbisDir("resources"); // vk-285-33: GameIndex.yaml, shaders/
++#endif
+   printf("[boot] folders: bios %s | memcards %s | savestates %s | patches %s | resources %s | cache %s | logs %s | flags %s\n",
+     EmuFolders::Bios.c_str(), EmuFolders::MemoryCards.c_str(), EmuFolders::Savestates.c_str(), EmuFolders::Patches.c_str(),
+     EmuFolders::Resources.c_str(), EmuFolders::Cache.c_str(), EmuFolders::Logs.c_str(), OrbisDir("flags").c_str());
+@@ -5012,12 +5103,14 @@ int main()
+     size_t db_size = 0;
+     OrbisBuiltinGameDb(&db, &db_size);
+     fe::SetGameDbFallback(db, db_size);
+-    fe::SetGameDbFile(OrbisDir("resources") + "/GameIndex.yaml");
++    fe::SetGameDbFile(EmuFolders::Resources + "/GameIndex.yaml");
+   }
++#ifndef LIMITLESS_BUNDLED
+   OrbisDiscDumpStart();
+   if (!orbis_flag("nowebui"))
+     orbis_web_start(orbis_frontend_paths(false), orbis_build_label().c_str());
+   orbis_boot_phase("settings page started");
++#endif
+   // vk-285-110: the shelf tries the missing covers of games on USB drives (the prefetch above can't see
+   // the drives) in the background, after the covers on disk. Nothing else downloads after the jailbreak.
+   // HTTPS failed there on vk-285-41/42, with etaHEN's jailbreak; with the PS5SX2 Helper's it hasn't been
+@@ -5029,7 +5122,11 @@ int main()
+   // Nothing is copied from here. The file is read, not deleted: it belongs to the tile.
+   // 2.11: a start that follows "back to the menu" (L1 + R1 + touchpad, or a game that failed to start): the shelf opens. Neither the tile's
+   // marker nor the bootdisc flag starts the disc in the drive again then. Taken once, and only when it is fresh.
++#ifdef LIMITLESS_BUNDLED
++  const bool open_shelf = false;
++#else
+   const bool open_shelf = orbis_take_open_shelf_mark(&s_leave_mark, true); // fix180: only a note addressed to this title (a tile press after a leave of the main app starts its game)
++#endif
+   if (open_shelf)
+   {
+     printf("[boot] opened by \"back to the menu\": the shelf opens, the disc in the drive isn't started again%s\n",
+@@ -5056,6 +5153,7 @@ int main()
+   }
+   // bioscheck: where a start without the shelf came from (the BIOS gate below, before the shelf).
+   OrbisBios::StartFrom pre_from = OrbisBios::StartFrom::PlainList;
++#ifndef LIMITLESS_BUNDLED
+   if (s_game_path.empty() && !open_shelf)
+   {
+     std::string drive = tile_drive; // read before the jailbreak (above): after it /app0 does not lead to this app's folder
+@@ -5135,6 +5233,7 @@ int main()
+       }
+     }
+   }
++#endif
+   // 2.12 (swordpdf: "add a game from the shelf to the xmb"): a GAME tile (a copy of this app the helper made for one game of the shelf; its /app0/game-tile.txt, read
+   // before the jailbreak, names the game). Started from the home screen it starts exactly that game, with no shelf: its settings under the game's name as from the
+   // shelf, its serial and discs as from the shelf. A game that is not there (a USB drive that is out or late: /mnt drives get 5 x 0.4 s, the shares were mounted
+@@ -5170,6 +5269,7 @@ int main()
+     }
+     fflush(stdout);
+   }
++#ifndef LIMITLESS_BUNDLED
+   // vk-285-160 (AI-assisted): the disc-auto daemon ELF (ps5/disclaunch/disc_launch.c) found the ISO
+   // for the disc in the drive and wrote its full path here.  Read and delete the file immediately
+   // (it is always transient) so the next normal start uses the shelf.
+@@ -5278,6 +5378,7 @@ int main()
+     }
+     fflush(stdout);
+   }
++#endif
+   // 2.11: a last run that left the console's output at 119.88 Hz (the app's own switch, flag fg120; a crash, the console's menu)
+   // is put back before the shelf draws; flag videoprobe asks the console about its output selectors. A marker file and a flag:
+   // nothing happens, and VideoOut is not touched, without them.
+@@ -5298,6 +5399,10 @@ int main()
+         orbis_exit_quietly(0);
+     }
+   }
++#ifdef LIMITLESS_BUNDLED
++  if (s_game_path.empty())
++    OrbisExitApp(1);
++#endif
+   orbis_boot_phase("shelf starting (its game scan and first frame are timed in its own [frontend] lines)");
+   if (s_game_path.empty() && !orbis_flag("nofrontend") && !orbis_flag("nomenu"))
+     s_game_path = orbis_frontend_run(orbis_frontend_paths(!orbis_flag("nocoverdl")), ORBIS_BUILD_TAG, &frontend_ran);
+diff --git a/ps5/frontend/fe_ingame.h b/ps5/frontend/fe_ingame.h
+index 5021c06..3c47f86 100644
+--- a/ps5/frontend/fe_ingame.h
++++ b/ps5/frontend/fe_ingame.h
+@@ -139,6 +139,7 @@ struct InGameSession
+ 	int qr_size = 0;
+ 	std::vector<std::string> chips; // under the title: "4x", "16:9", "60 FPS"
+ 	double played_s = -1;           // how long this game has run (< 0: not shown)
++	bool returns_to_limitless = false;
+ };
+ 
+ class InGameMenu
+diff --git a/ps5/frontend/fe_ingame.cpp b/ps5/frontend/fe_ingame.cpp
+index 5d04cf4..d500ec4 100644
+--- a/ps5/frontend/fe_ingame.cpp
++++ b/ps5/frontend/fe_ingame.cpp
+@@ -370,7 +370,7 @@ void InGameMenu::BuildActions()
+ 	m_actions.push_back({Action::Header, "PS5SX2"});
+ 	m_actions.push_back({Action::Phone, Tr(Str::IngamePhone)});
+ 	m_actions.push_back({Action::Report, Tr(Str::IngameReport)});
+-	m_actions.push_back({Action::Shelf, Tr(Str::IngameShelf)});
++	m_actions.push_back({Action::Shelf, m_s.returns_to_limitless ? "Exit to Limitless" : Tr(Str::IngameShelf)});
+ 	m_action_row = 0;
+ }
+ 
+@@ -998,7 +998,10 @@ std::string InGameMenu::ActionHelp(const ActionRow& r) const
+ 		case Action::Disc: return Tr(Str::IngameHelpDisc);
+ 		case Action::Phone: return Tr(m_s.web_address.empty() ? Str::IngameHelpPhoneNone : Str::IngameHelpPhone);
+ 		case Action::Report: return Tr(Str::IngameHelpReport);
+-		case Action::Shelf: return Tr(Str::IngameHelpShelf);
++		case Action::Shelf:
++			return m_s.returns_to_limitless
++				? "Closes the game and returns to Limitless. Memory card saves are kept."
++				: Tr(Str::IngameHelpShelf);
+ 		default: return {};
+ 	}
+ }

@@ -25,6 +25,10 @@ namespace hui
 using ZipVisitor = std::function<bool(const std::string &name, std::string_view data)>;
 bool unzip(std::string_view archive, const ZipVisitor &each, std::string *error);
 
+// Reads only the named member and caps its decompressed size.
+bool read_zip_member(const std::string &path, std::string_view member, std::size_t limit,
+                     std::string *out);
+
 // A ZIP holding these files (name, contents), stored as they are: what a
 // browser saves and any unzip opens. Meant for a few megabytes of text.
 //

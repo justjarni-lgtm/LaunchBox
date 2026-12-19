@@ -1,0 +1,884 @@
+diff --git a/src/PS5Main.cpp b/src/PS5Main.cpp
+index 1421dff..591888f 100644
+--- a/src/PS5Main.cpp
++++ b/src/PS5Main.cpp
+@@ -9,12 +9,15 @@
+ // console's pad into PPSSPP's input events, and runs NativeFrame. PPSSPP's own UI
+ // is the frontend - psp5 does not add one.
+ 
++#include <fstream>
+ #include <cstdint>
+ #include <cstdio>
+ #include <cstring>
+ #include <functional>
+ #include <string>
+ #include <vector>
++#include <sys/stat.h>
++#include <strings.h>
+ 
+ #include "ppsspp_config.h"
+ 
+@@ -36,6 +39,7 @@
+ #include "PS5Audio.h"
+ #include "PS5Overlay.h"
+ #include "ui/PS5Cheats.h"
++#include "ui/PS5GameArt.h"
+ #include "PS5Log.h"
+ #include "PS5Paths.h"
+ #include "ui/PS5Prefs.h"
+@@ -50,6 +54,39 @@
+ 
+ namespace {
+ 
++std::string chd_disc_id(const std::string &game) {
++	const auto ext = game.rfind('.');
++	if (ext == std::string::npos || strcasecmp(game.c_str() + ext, ".chd") != 0 ||
++	    game.find_first_of("\r\n") != std::string::npos)
++		return {};
++	struct stat info{};
++	if (::stat(game.c_str(), &info) != 0 || !S_ISREG(info.st_mode))
++		return {};
++	const std::string id = psp5::ReadChdDiscId(game);
++	if (id.size() != 9 || id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ", 0) != 4 ||
++	    id.find_first_not_of("0123456789", 4) != std::string::npos)
++		return {};
++	std::uint64_t key = 1469598103934665603ull;
++	for (const unsigned char byte : game)
++		key = (key ^ byte) * 1099511628211ull;
++	const std::string path = PS5Paths::Cache() + "/disc-" + std::to_string(key) + ".txt";
++	const std::string pending = path + ".tmp";
++	std::ofstream out(pending, std::ios::trunc);
++	out << info.st_size << '\n' << info.st_mtime << '\n' << game << '\n' << id << '\n';
++	out.close();
++	if (out)
++		std::rename(pending.c_str(), path.c_str());
++	else
++		std::remove(pending.c_str());
++	return id;
++}
++
++void report_launch_failure(const std::string &message) {
++	// Close and flush this before the runtime hands the screen back to Limitless.
++	std::ofstream status(std::string(PS5Paths::kRoot) + "/launch-status.txt", std::ios::trunc);
++	status << "PSP5: " << message.substr(0, 450);
++}
++
+ PS5VulkanContext *g_graphics = nullptr;
+ bool g_quit = false;
+ 
+@@ -163,7 +200,7 @@ void SendAxes(int player, const pad &state) {
+ // System_GetPropertyFloat.
+ constexpr int kTelevisionDp = 1280;
+ 
+-// L2 + R2, and the panel's own buttons while it is up. Returns true when the
++// L1 + Options, and the panel's own buttons while it is up. Returns true when the
+ // panel has the pad, in which case the game is shown nothing this frame.
+ //
+ // Edge-triggered off `pressed` rather than `held`, so a button that is still
+@@ -171,7 +208,7 @@ constexpr int kTelevisionDp = 1280;
+ // short, and a list that scrolled under a resting thumb would be worse than one
+ // that needs a press per row.
+ bool PollCheatOverlay(const pad &state) {
+-	constexpr uint32_t kMenuCombo = PAD_L2 | PAD_R2;
++	constexpr uint32_t kMenuCombo = PAD_L1 | PAD_OPTIONS;
+ 	constexpr uint32_t kAchievementsCombo = PAD_R1 | PAD_R3;
+ 	// A combo is a press of either button while the other is already down, so it
+ 	// fires whichever order they arrive in.
+@@ -271,6 +308,14 @@ void ReportUnmappedButtons(uint32_t pressed) {
+ void PollInput() {
+ 	pad &state = g_pad;
+ 	pad_poll(&state);
++	constexpr uint32_t exitCombo = PAD_L1 | PAD_R1 | PAD_L2 | PAD_R2 | PAD_L3 | PAD_R3;
++	uint32_t exitButtons = state.held;
++	if (state.l2 >= 0.8f) exitButtons |= PAD_L2;
++	if (state.r2 >= 0.8f) exitButtons |= PAD_R2;
++	if ((exitButtons & exitCombo) == exitCombo) {
++		g_quit = true;
++		return;
++	}
+ 
+ 	// While the panel is up the pad is its own. Whatever the game was holding is
+ 	// released first, or a direction held as the panel opened would stay down
+@@ -493,7 +538,18 @@ AudioBackend *System_CreateAudioBackend() { return new PS5AudioBackend(); }
+ // Entry
+ // ---------------------------------------------------------------------------
+ 
++static void LaunchTrace(const char *stage) {
++	FILE *log = std::fopen("/data/orion/psp5-launch.log", "a");
++	if (!log)
++		log = std::fopen("/app0/psp5/psp5-launch.log", "a");
++	if (log) {
++		std::fprintf(log, "PSP5: %s\n", stage);
++		std::fclose(log);
++	}
++}
++
+ int main(int argc, char *argv[]) {
++	LaunchTrace("entered main");
+ 	// First, before anything at all: whatever is running as root on this console
+ 	// is asked to let psp5 list folders, and it will only answer a process with
+ 	// one thread (PS5Unlock.h). platform_init starts one to pump stderr into
+@@ -501,19 +557,42 @@ int main(int argc, char *argv[]) {
+ 	// that makes logging work, and why PS5_Unlock writes its own few lines
+ 	// straight to klog.
+ 	const PS5UnlockResult unlocked = PS5_Unlock();
++	LaunchTrace("storage probe returned");
+ 
+ 	// Standard error into klog and the shell's splash dismissed, before anything
+ 	// that might log or fail.
+ 	platform_init("psp5");
++	LaunchTrace("platform initialized");
+ 	say("psp5 - PPSSPP %s on the PlayStation 5", PPSSPP_GIT_VERSION);
+ 
+ 	if (!PS5Paths::Prepare()) {
++		LaunchTrace("memory stick setup failed");
+ 		psp5::Trace("fatal: cannot create the memory stick under %s", PS5Paths::kRoot);
+ 		return 1;
+ 	}
+ 
+ 	psp5::OpenTrace();
+ 	psp5::Trace("unlock: %s", PS5_UnlockDescribe(unlocked));
++	const std::string request = std::string(PS5Paths::kRoot) + "/launch-once.txt";
++	std::string requestedGame;
++	std::string requestedDisc;
++	{
++		std::ifstream input(request);
++		std::getline(input, requestedGame);
++		std::getline(input, requestedDisc);
++	}
++	std::remove(request.c_str());
++	if (requestedGame.empty() || requestedGame.front() != '/' ||
++	    requestedGame.find_first_of("\r\n") != std::string::npos ||
++	    requestedGame.size() >= 4096) {
++		LaunchTrace("launch request missing or invalid");
++		psp5::Trace("Limitless launch request missing or invalid");
++		report_launch_failure("The launch request is missing or invalid.");
++		return 1;
++	} else {
++		LaunchTrace("launch request accepted");
++		psp5::Trace("Limitless launch request accepted");
++	}
+ 	// Before the home screen is built, which reads them.
+ 	psp5::prefs::Load();
+ 	psp5::controls::Load();
+@@ -538,7 +617,11 @@ int main(int argc, char *argv[]) {
+ 	// There is no getcwd and no $HOME on the console, so every base path is handed
+ 	// to PPSSPP explicitly rather than derived.
+ 	const char *args[] = {"psp5"};
++	LaunchTrace("initializing PPSSPP");
++	psp5::Trace("startup: initializing PPSSPP");
+ 	NativeInit(ARRAY_SIZE(args), args, memstick.c_str(), assets.c_str(), cache.c_str());
++	LaunchTrace("PPSSPP initialized");
++	psp5::Trace("startup: PPSSPP initialized");
+ 
+ 	// PPSSPP's own logs into klog, through the stderr capture platform_init set up.
+ 	// Without this a release build keeps them to itself: the first console runs
+@@ -567,7 +650,14 @@ int main(int argc, char *argv[]) {
+ 
+ 	g_graphics = new PS5VulkanContext();
+ 	std::string error;
++	if (!requestedGame.empty() && requestedDisc.empty()) {
++		LaunchTrace("reading the direct-launch disc ID");
++		requestedDisc = chd_disc_id(requestedGame);
++	}
++	LaunchTrace("initializing Vulkan");
++	psp5::Trace("startup: initializing Vulkan");
+ 	if (!g_graphics->InitDevice(&error)) {
++		report_launch_failure(error);
+ 		psp5::Trace("fatal: graphics: %s", error.c_str());
+ 		delete g_graphics;
+ 		g_graphics = nullptr;
+@@ -585,7 +675,9 @@ int main(int argc, char *argv[]) {
+ 	// leaves before the browser it switches back to is ever presented.
+ 	while (!g_quit) {
+ 		psp5::ClearPendingLaunch();
+-		{
++		if (!requestedGame.empty()) {
++			psp5::RequestLaunch(requestedGame, requestedDisc);
++		} else {
+ 			VulkanContext *vk = g_graphics->vulkan();
+ 			psp5::AuroraDevice gpu;
+ 			gpu.instance = (std::uint64_t)vk->GetInstance();
+@@ -610,21 +702,27 @@ int main(int argc, char *argv[]) {
+ 			break;
+ 		}
+ 
++		LaunchTrace("Vulkan device ready; initializing draw context");
++		psp5::Trace("startup: initializing the game draw context");
+ 		if (!g_graphics->InitDraw(&error)) {
++			report_launch_failure(error);
+ 			psp5::Trace("fatal: graphics: %s", error.c_str());
+ 			break;
+ 		}
+ 		if (!NativeInitGraphics(g_graphics)) {
++			report_launch_failure("PPSSPP could not start its graphics renderer.");
+ 			psp5::Trace("fatal: NativeInitGraphics failed");
+-			g_graphics->ShutdownDraw();
+ 			break;
+ 		}
+ 
+ 		psp5::Trace("booting %s", game.c_str());
+-		psp5::SetCheatOverlayGame(psp5::PendingLaunchDiscId());
++		std::string disc_id = psp5::PendingLaunchDiscId();
++		if (disc_id.empty())
++			disc_id = chd_disc_id(game);
++		psp5::SetCheatOverlayGame(disc_id);
+ 		// Which game's cheat switch applies from here on. PPSSPP reads it back
+ 		// through PS5_CheatsEnabled once its own config has been loaded.
+-		psp5::ScopeCheatsToGame(psp5::PendingLaunchDiscId());
++		psp5::ScopeCheatsToGame(disc_id);
+ 		// Resume is PPSSPP's own auto-load, aimed at the newest state for this
+ 		// boot only: timing a load from here would mean guessing when the game
+ 		// is far enough along to take one.
+@@ -636,25 +734,41 @@ int main(int argc, char *argv[]) {
+ 		// psp5 directly instead (see tools/mkpatch.py).
+ 		psp5::SetResumeRequested(psp5::PendingLaunchResumes());
+ 		psp5::ClearGameEnded();
++		LaunchTrace("entering game boot");
+ 		PS5_BootGame(game.c_str());
+ 
+ 		// PS5_NotifyGameEnded fires from the constructor of the browser PPSSPP
+ 		// switches to when a game stops. That switch only takes effect in the
+ 		// next frame's update(), so breaking here means it is never drawn.
++		LaunchTrace("game boot returned");
++		bool firstFrame = true;
+ 		double lastFrame = now_seconds();
+ 		while (!g_quit && !psp5::GameEnded()) {
+ 			const double thisFrame = now_seconds();
+ 			psp5::AchievementsBarUpdate((float)(thisFrame - lastFrame));
+ 			lastFrame = thisFrame;
+ 			PollInput();
++			if (g_quit)
++				break;
+ 			NativeFrame(g_graphics);
+ 			g_graphics->Poll();
++			if (g_graphics->BackbufferFailed()) {
++				report_launch_failure("Vulkan could not restore the display backbuffer.");
++				break;
++			}
++			if (firstFrame) {
++				LaunchTrace("first emulator frame loop completed");
++				firstFrame = false;
++			}
+ 		}
+ 
+ 		NativeShutdownGraphics();
++		if (g_quit || !requestedGame.empty())
++			break;
+ 		g_graphics->ShutdownDraw();
+ 	}
+ 
++	LaunchTrace("shutting down");
+ 	say("shutting down");
+ 	g_graphics->Shutdown();
+ 	delete g_graphics;
+diff --git a/src/PS5Paths.cpp b/src/PS5Paths.cpp
+index 0715aba..8cce1cd 100644
+--- a/src/PS5Paths.cpp
++++ b/src/PS5Paths.cpp
+@@ -16,7 +16,7 @@
+ 
+ namespace PS5Paths {
+ 
+-const char *const kRoot = "/app0";
++const char *const kRoot = "/app0/psp5";
+ 
+ std::string Assets() { return std::string(kRoot) + "/assets"; }
+ std::string Memstick() { return std::string(kRoot) + "/memstick"; }
+diff --git a/src/PS5VulkanContext.cpp b/src/PS5VulkanContext.cpp
+index aa794bd..c1fe1d1 100644
+--- a/src/PS5VulkanContext.cpp
++++ b/src/PS5VulkanContext.cpp
+@@ -88,7 +88,7 @@ bool PS5VulkanContext::InitDevice(std::string *errorMessage) {
+ 	//
+ 	// FIFO because it is the only mode the console offers (klog: "Supported
+ 	// present modes: FIFO"), which is what ConfigPresentModeToVulkan settles on
+-	// too - so InitDraw's own call is a rebuild with the same mode, not a change.
++	// too. InitDraw reuses this swapchain.
+ 	if (!vulkan_->InitSwapchain(VK_PRESENT_MODE_FIFO_KHR)) {
+ 		*errorMessage = vulkan_->InitError();
+ 		Shutdown();
+@@ -98,33 +98,49 @@ bool PS5VulkanContext::InitDevice(std::string *errorMessage) {
+ 	return true;
+ }
+ 
+-bool PS5VulkanContext::InitDraw(std::string *errorMessage) {
+-	bool useMultiThreading = g_Config.bRenderMultiThreading;
+-	if (g_Config.iInflightFrames == 1) {
+-		useMultiThreading = false;
+-	}
+-	draw_ = Draw::T3DCreateVulkanContext(vulkan_, useMultiThreading);
++// Called by the bundled PPSSPP renderer to put its early Vulkan stages in
++// the same persistent log as the frontend, including pre-frame failures.
++extern "C" void PSP5_LogVulkanStartup(const char *stage) {
++	psp5::Trace("graphics: %s", stage);
++}
+ 
+-	// The launcher presented to the swapchain InitDevice made. Replace it now that
+-	// draw_ can say which present mode the configuration wants.
+-	vulkan_->DestroySwapchain();
+-	if (!vulkan_->InitSwapchain(ConfigPresentModeToVulkan(draw_))) {
+-		*errorMessage = vulkan_->InitError();
++bool PS5VulkanContext::InitDraw(std::string *errorMessage) {
++	// Submit on the emulation thread while bringing up the direct-launch
++	// renderer. It avoids starting a second GPU submission worker in LoadExec.
++	// Keep the command buffers and frame generation on the same frame count.
++	PSP5_LogVulkanStartup("creating the Vulkan draw context");
++	vulkan_->UpdateInflightFrames(1);
++	draw_ = Draw::T3DCreateVulkanContext(vulkan_, false);
++	if (!draw_) {
++		*errorMessage = "Failed to create the Vulkan draw context";
+ 		Shutdown();
+ 		return false;
+ 	}
+ 
++	// InitDevice already created the FIFO swapchain used for both the shelf
++	// and gameplay. Keep it when attaching a new draw context.
++	psp5::Trace("graphics: draw context created; using the existing FIFO swapchain");
++
+ 	SetGPUBackend(GPUBackend::VULKAN);
++	psp5::Trace("graphics: creating shader presets");
+ 	if (!draw_->CreatePresets()) {
+ 		*errorMessage = "Failed to create the shader presets";
+ 		Shutdown();
+ 		return false;
+ 	}
+-	draw_->HandleEvent(Draw::Event::GOT_BACKBUFFER, vulkan_->GetBackbufferWidth(),
+-	                   vulkan_->GetBackbufferHeight());
+-
+ 	renderManager_ = (VulkanRenderManager *)draw_->GetNativeObject(Draw::NativeObject::RENDER_MANAGER);
+-	renderManager_->SetInflightFrames(g_Config.iInflightFrames);
++	if (!renderManager_) {
++		*errorMessage = "Vulkan render manager is unavailable";
++		Shutdown();
++		return false;
++	}
++	psp5::Trace("graphics: attaching Vulkan backbuffer with one frame in flight");
++	if (!renderManager_->CreateBackbuffers()) {
++		*errorMessage = "Failed to attach Vulkan backbuffers";
++		Shutdown();
++		return false;
++	}
++	psp5::Trace("graphics: Vulkan backbuffers ready");
+ 
+ 	say("display: %dx%d", vulkan_->GetBackbufferWidth(), vulkan_->GetBackbufferHeight());
+ 
+@@ -137,7 +153,7 @@ bool PS5VulkanContext::InitDraw(std::string *errorMessage) {
+ 	psp5::framegen::Start(vulkan_->GetDevice(), vulkan_->GetCurrentPhysicalDevice(),
+ 	                      (uint32_t)vulkan_->GetBackbufferWidth(),
+ 	                      (uint32_t)vulkan_->GetBackbufferHeight(),
+-	                      (uint32_t)g_Config.iInflightFrames,
++	                      (uint32_t)vulkan_->GetInflightFrames(),
+ 	                      (uint32_t)VK_FORMAT_R8G8B8A8_UNORM);
+ 	return true;
+ }
+@@ -163,10 +179,7 @@ void PS5VulkanContext::ShutdownDraw() {
+ 	}
+ 	ReleaseDraw();
+ 
+-	// The launcher expects what InitDevice built. InitDraw replaced that
+-	// swapchain with one in the present mode the configuration asked for, so put
+-	// a FIFO one back; the launcher reads the handle afresh each time it runs,
+-	// and FIFO is the mode it was written against.
++	// Recreate a FIFO swapchain for the shelf after the game's render thread stops.
+ 	vulkan_->WaitUntilQueueIdle();
+ 	vulkan_->DestroySwapchain();
+ 	if (!vulkan_->InitSwapchain(VK_PRESENT_MODE_FIFO_KHR)) {
+@@ -196,13 +209,19 @@ void PS5VulkanContext::Resize() {
+ 	draw_->HandleEvent(Draw::Event::LOST_BACKBUFFER, vulkan_->GetBackbufferWidth(),
+ 	                   vulkan_->GetBackbufferHeight());
+ 	vulkan_->DestroySwapchain();
+-	vulkan_->InitSwapchain(ConfigPresentModeToVulkan(draw_));
+-	draw_->HandleEvent(Draw::Event::GOT_BACKBUFFER, vulkan_->GetBackbufferWidth(),
+-	                   vulkan_->GetBackbufferHeight());
++	if (!vulkan_->InitSwapchain(ConfigPresentModeToVulkan(draw_))) {
++		backbuffer_failed_ = true;
++		psp5::Trace("graphics: swapchain resize failed: %s", vulkan_->InitError().c_str());
++		return;
++	}
++	if (!renderManager_->CreateBackbuffers()) {
++		backbuffer_failed_ = true;
++		psp5::Trace("graphics: failed to attach resized backbuffers");
++	}
+ }
+ 
+ void PS5VulkanContext::Poll() {
+-	if (vulkan_ && vulkan_->GetSwapchain() && renderManager_->NeedsSwapchainRecreate()) {
++	if (vulkan_ && renderManager_ && vulkan_->GetSwapchain() && renderManager_->NeedsSwapchainRecreate()) {
+ 		Resize();
+ 	}
+ }
+diff --git a/src/platform/platform.c b/src/platform/platform.c
+index 8402586..73a8efc 100644
+--- a/src/platform/platform.c
++++ b/src/platform/platform.c
+@@ -84,6 +84,7 @@ catchReturnFromMain(int status)
+ {
+    say("exit status %d: asking the shell to close the title", status);
+    fflush(NULL);
++   (void)sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
+    (void)sceSystemServiceLoadExec("exit", NULL);
+    for (;;)
+       sceKernelUsleep(100000);
+diff --git a/src/ui/PS5AuroraLauncher.cpp b/src/ui/PS5AuroraLauncher.cpp
+index 967aed3..8a17454 100644
+--- a/src/ui/PS5AuroraLauncher.cpp
++++ b/src/ui/PS5AuroraLauncher.cpp
+@@ -61,8 +61,8 @@ namespace {
+ 
+ // The kit's fonts and sounds, staged beside the title's other assets by
+ // tools/link-title.sh.
+-const char *const kFontDir = "/app0/ui/fonts";
+-const char *const kSoundDir = "/app0/ui/sfx";
++const char *const kFontDir = "/app0/psp5/ui/fonts";
++const char *const kSoundDir = "/app0/psp5/ui/sfx";
+ 
+ // Every sound set installed: one folder per set under /app0/ui/sfx, the kit's
+ // two and psp5's own from tools/make-sounds.py. Listed rather than hard-coded,
+diff --git a/src/ui/PS5GameArt.cpp b/src/ui/PS5GameArt.cpp
+index 3bf72b0..87e6a14 100644
+--- a/src/ui/PS5GameArt.cpp
++++ b/src/ui/PS5GameArt.cpp
+@@ -55,9 +55,10 @@ bool DecodePng(const std::string &bytes, Artwork *out) {
+ 
+ namespace {
+ 
+-bool ReadFromFileSystem(IFileSystem *fs, const std::string &name, std::string *contents) {
++bool ReadFromFileSystem(IFileSystem *fs, const std::string &name, std::string *contents,
++                        std::size_t limit = std::string::npos) {
+ 	const PSPFileInfo info = fs->GetFileInfo(name);
+-	if (!info.exists || info.size == 0) {
++	if (!info.exists || info.size <= 0 || static_cast<std::size_t>(info.size) > limit) {
+ 		return false;
+ 	}
+ 	const int handle = fs->OpenFile(name, FILEACCESS_READ);
+@@ -87,7 +88,7 @@ void TakeTitle(const std::string &sfo, GameArt *out) {
+ 	out->discId = param.GetValueString("DISC_ID");
+ }
+ 
+-bool LoadFromIso(FileLoader *loader, const char *root, GameArt *out) {
++bool LoadFromIso(FileLoader *loader, const char *root, GameArt *out, bool metadata_only = false) {
+ 	std::string error;
+ 	std::shared_ptr<BlockDevice> device(ConstructBlockDevice(loader, &error));
+ 	if (!device) {
+@@ -99,9 +100,11 @@ bool LoadFromIso(FileLoader *loader, const char *root, GameArt *out) {
+ 
+ 	const std::string prefix = root;
+ 	std::string bytes;
+-	if (ReadFromFileSystem(&umd, prefix + "PARAM.SFO", &bytes)) {
++	if (ReadFromFileSystem(&umd, prefix + "PARAM.SFO", &bytes, 64u << 10)) {
+ 		TakeTitle(bytes, out);
+ 	}
++	if (metadata_only)
++		return true;
+ 	if (ReadFromFileSystem(&umd, prefix + "ICON0.PNG", &bytes)) {
+ 		DecodePng(bytes, &out->icon);
+ 	}
+@@ -138,6 +141,14 @@ bool LoadFromPbp(FileLoader *loader, GameArt *out) {
+ 
+ }  // namespace
+ 
++std::string ReadChdDiscId(const std::string &path) {
++	std::unique_ptr<FileLoader> loader(ConstructFileLoader(Path(path)));
++	GameArt metadata;
++	if (loader && loader->Exists())
++		LoadFromIso(loader.get(), "/PSP_GAME/", &metadata, true);
++	return metadata.discId;
++}
++
+ bool LoadGameArt(const std::string &path, GameArt *out) {
+ 	std::unique_ptr<FileLoader> loader(ConstructFileLoader(Path(path)));
+ 	if (!loader || !loader->Exists()) {
+diff --git a/src/ui/PS5GameArt.h b/src/ui/PS5GameArt.h
+index 382a057..ec09fb8 100644
+--- a/src/ui/PS5GameArt.h
++++ b/src/ui/PS5GameArt.h
+@@ -38,6 +38,7 @@ struct GameArt {
+ // Returns false when the file is not a PSP title psp5 can read. A true return
+ // with every field empty means the file is a game but carries no artwork.
+ bool LoadGameArt(const std::string &path, GameArt *out);
++std::string ReadChdDiscId(const std::string &path);
+ 
+ // PNG bytes to RGBA. Used for the artwork inside a game image, and for the
+ // achievement badges psp5 downloads.
+diff --git a/src/ui/PS5Strings.cpp b/src/ui/PS5Strings.cpp
+index fb193a6..cbea0df 100644
+--- a/src/ui/PS5Strings.cpp
++++ b/src/ui/PS5Strings.cpp
+@@ -174,7 +174,7 @@ void LoadOwnStrings(const std::string &languageId) {
+ 		return;  // the keys are already English
+ 	}
+ 
+-	const std::string path = "/app0/assets/lang/psp5/" + languageId + ".ini";
++	const std::string path = "/app0/psp5/assets/lang/psp5/" + languageId + ".ini";
+ 	FILE *fh = fopen(path.c_str(), "rb");
+ 	if (!fh) {
+ 		psp5::Trace("strings: no psp5 translations for %s", languageId.c_str());
+diff --git a/tools/build.sh b/tools/build.sh
+index 7bdf43a..77cd482 100755
+--- a/tools/build.sh
++++ b/tools/build.sh
+@@ -132,6 +132,7 @@ cmake -S "$source_dir" -B "$build_dir" -G Ninja \
+ 	-DCMAKE_TOOLCHAIN_FILE="$root/tooling/ps5-toolchain.cmake" \
+ 	-DCMAKE_BUILD_TYPE=Release \
+ 	-DPSP5_SRC_DIR="$root/src" \
++	-DPSP5_CURL_PREFIX="${PSP5_CURL_PREFIX:-/opt/ps5-payload-sdk/target/user/homebrew}" \
+ 	-DLIBRETRO=OFF -DUNITTEST=OFF -DHEADLESS=OFF -DUSE_CCACHE=OFF \
+ 	-DUSE_DISCORD=OFF -DUSE_MINIUPNPC=OFF \
+ 	-DUSE_SYSTEM_LIBPNG=OFF -DUSE_SYSTEM_ZSTD=OFF -DUSE_SYSTEM_LIBZIP=OFF \
+diff --git a/tools/setup-framegen.sh b/tools/setup-framegen.sh
+old mode 100644
+new mode 100755
+diff --git a/tools/setup-kit.sh b/tools/setup-kit.sh
+old mode 100644
+new mode 100755
+diff --git a/patches/ppsspp/ps5-port.patch b/patches/ppsspp/ps5-port.patch
+index 5990e30..c5168a3 100644
+--- a/patches/ppsspp/ps5-port.patch
++++ b/patches/ppsspp/ps5-port.patch
+@@ -91,10 +91,9 @@ index f45ef3ce5..03c07091b 100644
+  	if (logical_cpu_count <= 0)
+  		logical_cpu_count = 1;
+ diff --git a/Common/GPU/Vulkan/VulkanContext.cpp b/Common/GPU/Vulkan/VulkanContext.cpp
+-index 9b384731e..4c761c842 100644
+ --- a/Common/GPU/Vulkan/VulkanContext.cpp
+ +++ b/Common/GPU/Vulkan/VulkanContext.cpp
+-@@ -566,7 +566,10 @@ VkResult VulkanContext::CreateDevice(int physical_device) {
++@@ -566,7 +566,10 @@
+  	physical_device_ = physical_device;
+  	INFO_LOG(Log::G3D, "Chose physical device %d: %s", physical_device, physicalDeviceProperties_[physical_device].properties.deviceName);
+  
+@@ -106,6 +105,23 @@ index 9b384731e..4c761c842 100644
+  
+  	queue_count = 0;
+  	vkGetPhysicalDeviceQueueFamilyProperties(physical_devices_[physical_device_], &queue_count, nullptr);
++@@ -1550,10 +1553,14 @@
++ }
++ 
++ VkFence VulkanContext::CreateFence(bool presignalled) {
++-	VkFence fence;
+++	VkFence fence = VK_NULL_HANDLE;
++ 	VkFenceCreateInfo fenceInfo{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
++ 	fenceInfo.flags = presignalled ? VK_FENCE_CREATE_SIGNALED_BIT : 0;
++-	vkCreateFence(device_, &fenceInfo, NULL, &fence);
+++	const VkResult result = vkCreateFence(device_, &fenceInfo, nullptr, &fence);
+++	if (result != VK_SUCCESS) {
+++		ERROR_LOG(Log::G3D, "Could not create Vulkan fence (%d)", result);
+++		return VK_NULL_HANDLE;
+++	}
++ 	return fence;
++ }
++ 
+ diff --git a/Common/GPU/Vulkan/VulkanContext.h b/Common/GPU/Vulkan/VulkanContext.h
+ index 617d231de..36269c3b7 100644
+ --- a/Common/GPU/Vulkan/VulkanContext.h
+@@ -334,10 +350,153 @@ index a21cfbc37..db6c3d8e6 100644
+  	VkFramebuffer framebuf[(size_t)RenderPassType::TYPE_COUNT]{};
+  
+ diff --git a/Common/GPU/Vulkan/VulkanRenderManager.cpp b/Common/GPU/Vulkan/VulkanRenderManager.cpp
+-index 10abc5cbe..9ec843512 100644
+ --- a/Common/GPU/Vulkan/VulkanRenderManager.cpp
+ +++ b/Common/GPU/Vulkan/VulkanRenderManager.cpp
+-@@ -1732,6 +1732,16 @@ void VulkanRenderManager::FlushSync() {
++@@ -328,15 +328,40 @@
++ 	queueRunner_.CreateDeviceObjects();
++ }
++ 
+++#if defined(__PROSPERO__)
+++extern "C" void PSP5_LogVulkanStartup(const char *stage);
+++#endif
+++
++ bool VulkanRenderManager::CreateBackbuffers() {
++ 	if (!vulkan_->IsSwapchainInited()) {
++ 		ERROR_LOG(Log::G3D, "No swapchain - can't create backbuffers");
++ 		return false;
++ 	}
++ 
+++#if defined(__PROSPERO__)
+++	PSP5_LogVulkanStartup("allocating the initial command buffer");
+++#endif
+++	for (int i = 0; i < vulkan_->GetInflightFrames(); ++i) {
+++		const auto &frame = frameData_[i];
+++		if (!frame.acquireSemaphore || !frame.fence || !frame.cmdPoolInit || !frame.cmdPoolMain ||
+++		    !frame.initCmd || !frame.mainCmd || !frame.presentCmd) {
+++			ERROR_LOG(Log::G3D, "Vulkan frame resources are incomplete (frame %d)", i);
+++#if defined(__PROSPERO__)
+++			PSP5_LogVulkanStartup("Vulkan frame resource creation did not complete");
+++#endif
+++			return false;
+++		}
+++	}
++ 	VkCommandBuffer cmdInit = GetInitCmd();
+++	if (!cmdInit) {
+++		ERROR_LOG(Log::G3D, "Could not begin the Vulkan backbuffer command buffer");
+++		return false;
+++	}
++ 
++ 	if (vulkan_->HasRealSwapchain()) {
+++#if defined(__PROSPERO__)
+++		PSP5_LogVulkanStartup("attaching swapchain images");
+++#endif
++ 		if (!CreateSwapchainViewsAndDepth(cmdInit, &postInitBarrier_, frameDataShared_)) {
++ 			return false;
++ 		}
++@@ -359,19 +384,24 @@
++ 	}
++ 
++ 	// Start the thread(s).
+++#if defined(__PROSPERO__)
+++	PSP5_LogVulkanStartup("starting renderer workers");
+++#endif
++ 	StartThreads();
++ 	return true;
++ }
++ 
++ bool VulkanRenderManager::CreateSwapchainViewsAndDepth(VkCommandBuffer cmdInit, VulkanBarrierBatch *barriers, FrameDataShared &frameDataShared) {
++ 	VkResult res = vkGetSwapchainImagesKHR(vulkan_->GetDevice(), vulkan_->GetSwapchain(), &frameDataShared.swapchainImageCount_, nullptr);
++-	_dbg_assert_(res == VK_SUCCESS);
+++	if (res != VK_SUCCESS || frameDataShared.swapchainImageCount_ == 0) {
+++		ERROR_LOG(Log::G3D, "No Vulkan swapchain images available (%d)", res);
+++		return false;
+++	}
++ 
++-	VkImage *swapchainImages = new VkImage[frameDataShared.swapchainImageCount_];
++-	res = vkGetSwapchainImagesKHR(vulkan_->GetDevice(), vulkan_->GetSwapchain(), &frameDataShared.swapchainImageCount_, swapchainImages);
+++	std::vector<VkImage> swapchainImages(frameDataShared.swapchainImageCount_);
+++	res = vkGetSwapchainImagesKHR(vulkan_->GetDevice(), vulkan_->GetSwapchain(), &frameDataShared.swapchainImageCount_, swapchainImages.data());
++ 	if (res != VK_SUCCESS) {
++ 		ERROR_LOG(Log::G3D, "vkGetSwapchainImagesKHR failed");
++-		delete[] swapchainImages;
++ 		return false;
++ 	}
++ 
++@@ -380,7 +410,10 @@
++ 		SwapchainImageData sc_buffer{};
++ 		sc_buffer.image = swapchainImages[i];
++ 		res = vkCreateSemaphore(vulkan_->GetDevice(), &semaphoreCreateInfo, nullptr, &sc_buffer.renderingCompleteSemaphore);
++-		_dbg_assert_(res == VK_SUCCESS);
+++		if (res != VK_SUCCESS) {
+++			ERROR_LOG(Log::G3D, "Vulkan swapchain semaphore creation failed (%d)", res);
+++			return false;
+++		}
++ 
++ 		VkImageViewCreateInfo color_image_view = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
++ 		color_image_view.format = vulkan_->GetSwapchainFormat();
++@@ -402,15 +435,29 @@
++ 		// Also, turns out it's illegal to transition un-acquired images, thanks Hans-Kristian. See #11417.
++ 
++ 		res = vkCreateImageView(vulkan_->GetDevice(), &color_image_view, nullptr, &sc_buffer.view);
+++		if (res != VK_SUCCESS) {
+++			vkDestroySemaphore(vulkan_->GetDevice(), sc_buffer.renderingCompleteSemaphore, nullptr);
+++			ERROR_LOG(Log::G3D, "Vulkan swapchain image view creation failed (%d)", res);
+++			return false;
+++		}
++ 		vulkan_->SetDebugName(sc_buffer.view, VK_OBJECT_TYPE_IMAGE_VIEW, "swapchain_view");
++ 		frameDataShared.swapchainImages_.push_back(sc_buffer);
++-		_dbg_assert_(res == VK_SUCCESS);
++ 	}
++-	delete[] swapchainImages;
++ 
++ 	// Must be before InitBackbufferRenderPass.
++-	if (queueRunner_.InitDepthStencilBuffer(cmdInit, barriers)) {
++-		queueRunner_.InitBackbufferFramebuffers(vulkan_->GetBackbufferWidth(), vulkan_->GetBackbufferHeight(), frameDataShared);
+++#if defined(__PROSPERO__)
+++	PSP5_LogVulkanStartup("allocating the depth target");
+++#endif
+++	if (!queueRunner_.InitDepthStencilBuffer(cmdInit, barriers)) {
+++		ERROR_LOG(Log::G3D, "Vulkan backbuffer depth allocation failed");
+++		return false;
+++	}
+++#if defined(__PROSPERO__)
+++	PSP5_LogVulkanStartup("creating swapchain framebuffers");
+++#endif
+++	if (!queueRunner_.InitBackbufferFramebuffers(vulkan_->GetBackbufferWidth(), vulkan_->GetBackbufferHeight(), frameDataShared)) {
+++		ERROR_LOG(Log::G3D, "Vulkan backbuffer framebuffer creation failed");
+++		return false;
++ 	}
++ 	return true;
++ }
++@@ -446,7 +493,6 @@
++ 	// Not sure this is a sensible check - should be ok even if not.
++ 	// _dbg_assert_(steps_.empty());
++ 
++-	_dbg_assert_(renderThread_.joinable());
++ 	if (useRenderThread_ && renderThread_.joinable()) {
++ 		// Tell the render thread to quit when it's done.
++ 		VKRRenderThreadTask *task = new VKRRenderThreadTask(VKRRunType::EXIT);
++@@ -470,7 +516,6 @@
++ 	{
++ 		std::unique_lock<std::mutex> lock(compileQueueMutex_);
++ 		runCompileThread_ = false;  // Compiler and present thread both look at this bool.
++-		_dbg_assert_(compileThread_.joinable());
++ 		compileCond_.notify_one();
++ 	}
++ 	if (compileThread_.joinable()) {
++@@ -735,8 +780,9 @@
++ 	frameTimeData.afterFenceWait = time_now_d();
++ 
++ 	// Can't set this until after the fence.
++-	frameData.profile.enabled = enableProfiling;
++-	frameData.profile.timestampsEnabled = enableProfiling && validBits > 0;
+++	// Query pool allocation is optional; profiling must stay off if it failed.
+++	frameData.profile.enabled = enableProfiling && frameData.profile.queryPool;
+++	frameData.profile.timestampsEnabled = frameData.profile.enabled && validBits > 0;
++ 	frameData.frameId = frameId;
++ 
++ 	uint64_t queryResults[MAX_TIMESTAMP_QUERIES];
++@@ -1732,6 +1778,16 @@
+  	}
+  }
+  
+@@ -1224,3 +1383,120 @@ index faef7e478..5c2ed0f93 100644
+  #define PPSSPP_API_ANY_GL 1
+  #endif
+  
++diff --git a/Common/GPU/Vulkan/VulkanQueueRunner.cpp b/Common/GPU/Vulkan/VulkanQueueRunner.cpp
++--- a/Common/GPU/Vulkan/VulkanQueueRunner.cpp
+++++ b/Common/GPU/Vulkan/VulkanQueueRunner.cpp
++@@ -97,8 +97,9 @@
++ 	for (uint32_t i = 0; i < frameDataShared.swapchainImageCount_; i++) {
++ 		attachments[0] = frameDataShared.swapchainImages_[i].view;
++ 		res = vkCreateFramebuffer(vulkan_->GetDevice(), &fb_info, nullptr, &framebuffers_[i]);
++-		_dbg_assert_(res == VK_SUCCESS);
++ 		if (res != VK_SUCCESS) {
+++			for (uint32_t created = 0; created < i; ++created)
+++				vkDestroyFramebuffer(vulkan_->GetDevice(), framebuffers_[created], nullptr);
++ 			framebuffers_.clear();
++ 			return false;
++ 		}
++@@ -166,8 +167,7 @@
++ 	VkDevice device = vulkan_->GetDevice();
++ 
++ 	res = vkCreateImageView(device, &depth_view_info, NULL, &depth_.view);
++-	vulkan_->SetDebugName(depth_.view, VK_OBJECT_TYPE_IMAGE_VIEW, "depth_stencil_backbuffer");
++-	_dbg_assert_(res == VK_SUCCESS);
++ 	if (res != VK_SUCCESS)
++ 		return false;
+++	vulkan_->SetDebugName(depth_.view, VK_OBJECT_TYPE_IMAGE_VIEW, "depth_stencil_backbuffer");
++ 
++diff --git a/Common/GPU/Vulkan/VulkanFrameData.cpp b/Common/GPU/Vulkan/VulkanFrameData.cpp
++--- a/Common/GPU/Vulkan/VulkanFrameData.cpp
+++++ b/Common/GPU/Vulkan/VulkanFrameData.cpp
++@@ -23,26 +23,33 @@
++ 
++ 	static const VkSemaphoreCreateInfo semaphoreCreateInfo = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
++ 	VkResult res = vkCreateSemaphore(vulkan->GetDevice(), &semaphoreCreateInfo, nullptr, &acquireSemaphore);
++-	_dbg_assert_(res == VK_SUCCESS);
+++	if (res != VK_SUCCESS)
+++		return;
++ 
++ 	VkCommandPoolCreateInfo cmd_pool_info = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
++ 	cmd_pool_info.queueFamilyIndex = vulkan->GetGraphicsQueueFamilyIndex();
++ 	cmd_pool_info.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
++ 	res = vkCreateCommandPool(device, &cmd_pool_info, nullptr, &cmdPoolInit);
++-	_dbg_assert_(res == VK_SUCCESS);
+++	if (res != VK_SUCCESS)
+++		return;
++ 	res = vkCreateCommandPool(device, &cmd_pool_info, nullptr, &cmdPoolMain);
++-	_dbg_assert_(res == VK_SUCCESS);
+++	if (res != VK_SUCCESS)
+++		return;
++ 
++ 	VkCommandBufferAllocateInfo cmd_alloc = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
++ 	cmd_alloc.commandPool = cmdPoolInit;
++ 	cmd_alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
++ 	cmd_alloc.commandBufferCount = 1;
++ 	res = vkAllocateCommandBuffers(device, &cmd_alloc, &initCmd);
++-	_dbg_assert_(res == VK_SUCCESS);
+++	if (res != VK_SUCCESS)
+++		return;
++ 	cmd_alloc.commandPool = cmdPoolMain;
++ 	res = vkAllocateCommandBuffers(device, &cmd_alloc, &mainCmd);
+++	if (res != VK_SUCCESS)
+++		return;
++ 	res = vkAllocateCommandBuffers(device, &cmd_alloc, &presentCmd);
++-	_dbg_assert_(res == VK_SUCCESS);
+++	if (res != VK_SUCCESS)
+++		return;
++ 
++ 	vulkan->SetDebugName(initCmd, VK_OBJECT_TYPE_COMMAND_BUFFER, StringFromFormat("initCmd%d", index).c_str());
++ 	vulkan->SetDebugName(mainCmd, VK_OBJECT_TYPE_COMMAND_BUFFER, StringFromFormat("mainCmd%d", index).c_str());
++@@ -50,6 +57,8 @@
++ 
++ 	// Creating the frame fence with true so they can be instantly waited on the first frame
++ 	fence = vulkan->CreateFence(true);
+++	if (!fence)
+++		return;
++ 	vulkan->SetDebugName(fence, VK_OBJECT_TYPE_FENCE, StringFromFormat("fence%d", index).c_str());
++ 	readyForFence = true;
++ 
++@@ -57,6 +66,10 @@
++ 	query_ci.queryCount = MAX_TIMESTAMP_QUERIES;
++ 	query_ci.queryType = VK_QUERY_TYPE_TIMESTAMP;
++ 	res = vkCreateQueryPool(device, &query_ci, nullptr, &profile.queryPool);
+++	if (res != VK_SUCCESS) {
+++		profile.queryPool = VK_NULL_HANDLE;
+++		profile.enabled = false;
+++	}
++ }
++ 
++ void FrameData::Destroy(VulkanContext *vulkan) {
++@@ -148,14 +161,16 @@
++ 			nullptr,
++ 			VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
++ 		};
++-		vkResetCommandPool(vulkan->GetDevice(), cmdPoolInit, 0);
+++		if (!cmdPoolInit || !initCmd ||
+++		    vkResetCommandPool(vulkan->GetDevice(), cmdPoolInit, 0) != VK_SUCCESS)
+++			return VK_NULL_HANDLE;
++ 		VkResult res = vkBeginCommandBuffer(initCmd, &begin);
++ 		if (res != VK_SUCCESS) {
++ 			return VK_NULL_HANDLE;
++ 		}
++ 
++ 		// Good spot to reset the query pool.
++-		if (profile.enabled) {
+++		if (profile.enabled && profile.queryPool) {
++ 			vkCmdResetQueryPool(initCmd, profile.queryPool, 0, MAX_TIMESTAMP_QUERIES);
++ 			vkCmdWriteTimestamp(initCmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, profile.queryPool, 0);
++ 		}
++diff --git a/Common/GPU/Vulkan/VulkanFrameData.h b/Common/GPU/Vulkan/VulkanFrameData.h
++--- a/Common/GPU/Vulkan/VulkanFrameData.h
+++++ b/Common/GPU/Vulkan/VulkanFrameData.h
++@@ -30,7 +30,7 @@
++ struct QueueProfileContext {
++ 	bool enabled = false;
++ 	bool timestampsEnabled = false;
++-	VkQueryPool queryPool;
+++	VkQueryPool queryPool = VK_NULL_HANDLE;
++ 	std::vector<std::string> timestampDescriptions;
++ 	std::string profileSummary;
++ 	double cpuStartTime;
+diff --git a/src/PS5Overlay.cpp b/src/PS5Overlay.cpp
+index ff6789d..2e51bc8 100644
+--- a/src/PS5Overlay.cpp
++++ b/src/PS5Overlay.cpp
+@@ -130,7 +130,7 @@ void Rebuild() {
+ 			g_rows.push_back({Kind::openSaveState, psp5::UiWord(psp5::UiString::saveState), "", 0,
+ 			                  false, false, true, true});
+ 			g_rows.push_back(
+-			    {Kind::exitGame, psp5::Own("Exit game"), "", 0, false, false, false, true});
++			    {Kind::exitGame, psp5::Own("Exit to Limitless"), "", 0, false, false, false, true});
+ 			break;
+ 		}
+ 		case Page::cheats: {
+diff --git a/src/PS5VulkanContext.h b/src/PS5VulkanContext.h
+index 5074b37..3c2f42b 100644
+--- a/src/PS5VulkanContext.h
++++ b/src/PS5VulkanContext.h
+@@ -39,6 +39,7 @@ public:
+ 	void Shutdown() override;
+ 	void Resize() override;
+ 	void Poll() override;
++	bool BackbufferFailed() const { return backbuffer_failed_; }
+ 
+ 	void *GetAPIContext() override { return vulkan_; }
+ 	Draw::DrawContext *GetDrawContext() override { return draw_; }
+@@ -51,6 +52,7 @@ private:
+ 	// Shutdown, which differ only in what they do with the device afterwards.
+ 	void ReleaseDraw();
+ 
++	bool backbuffer_failed_ = false;
+ 	Draw::DrawContext *draw_ = nullptr;
+ 	VulkanContext *vulkan_ = nullptr;
+ 	VulkanRenderManager *renderManager_ = nullptr;

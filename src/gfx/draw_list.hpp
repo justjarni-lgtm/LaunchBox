@@ -160,7 +160,7 @@ class DrawList
     void star(float cx, float cy, float radius, Color fill, float outline = 0.0f);
     // uv is the texture rectangle (0..1); see gfx::kFullUv and gfx::kCanvasUv.
     void image(std::uint32_t texture, const Rect &r, const Rect &uv, Color tint,
-               float radius = 0.0f);
+               float radius = 0.0f, float blur = 0.0f);
     // The same with a tint that blends from top to bottom: reflections and
     // images that fade out need no cover-up rectangle.
     void image_gradient(std::uint32_t texture, const Rect &r, const Rect &uv, Color top,

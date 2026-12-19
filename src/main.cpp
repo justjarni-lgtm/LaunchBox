@@ -23,6 +23,7 @@
 #include "library/emulators.hpp"
 #include "library/icon.hpp"
 #include "library/library.hpp"
+#include "orion/drives.hpp"
 #include "orion/prefs.hpp"
 #include "orion/romm.hpp"
 #include "orion/key_page.hpp"
@@ -49,6 +50,7 @@
 
 #include <cstddef>
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <unordered_set>
@@ -274,8 +276,8 @@ int main()
     // there from the start, so it can be edited over FTP.
     if (std::string keys; !save::read_file("/data/orion/keys.txt", &keys, 64u << 10))
         save::write_atomic("/data/orion/keys.txt",
-                           "# ORION's keys for other services, one a line. Paste a key after\n"
-                           "# the = and take the # away, then open ORION again.\n"
+                           "# Limitless's keys for other services, one a line. Paste a key after\n"
+                           "# the = and take the # away, then open Limitless again.\n"
                            "# steamgriddb = \n");
 
     // ORION under a new title ID has a save area of its own: the console
@@ -389,17 +391,19 @@ int main()
         }
         return games;
     };
+    const auto native_scan_options = []
     {
         library::ScanOptions scan = library::console_defaults();
-        {
-            // Where the player told ShadowMountPlus to look, so that what it
-            // mounts from there is listed too.
-            std::string config;
-            std::string manual;
-            save::read_file("/data/shadowmount/config.ini", &config, 256u << 10);
-            save::read_file("/data/shadowmount/manual.lst", &manual, 256u << 10);
-            library::follow_shadowmount(&scan, config, manual);
-        }
+        // Follow the same paths as ShadowMountPlus on startup and on refresh.
+        std::string config;
+        std::string manual;
+        save::read_file("/data/shadowmount/config.ini", &config, 256u << 10);
+        save::read_file("/data/shadowmount/manual.lst", &manual, 256u << 10);
+        library::follow_shadowmount(&scan, config, manual);
+        return scan;
+    };
+    {
+        library::ScanOptions scan = native_scan_options();
         std::string param;
         library::Title self;
         const bool known = save::read_file("/app0/sce_sys/param.json", &param) &&
@@ -436,6 +440,19 @@ int main()
         for (library::Title &program :
              library::scan_payloads({titles.state_dir + "/payloads", "/data/payloads"}))
             titles.titles.push_back(std::move(program));
+        for (const auto &utility : library::kBundledUtilities)
+        {
+            struct stat info = {};
+            if (::stat(utility.path, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0)
+                continue;
+            library::Title title;
+            title.id = utility.id;
+            title.name = utility.name;
+            title.path = utility.path;
+            title.homebrew = true;
+            title.category = library::Category::app;
+            titles.titles.push_back(std::move(title));
+        }
         titles.themes_dir = std::string(kAssets) + "/themes";
         titles.offer_setup = true;
         library::prefer_saved_icons(titles, titles.state_dir + "/icons");
@@ -443,6 +460,8 @@ int main()
         library::apply_names(titles, orion::load_prefs(titles.state_dir).title_names);
         library::apply_kinds(titles, orion::load_prefs(titles.state_dir).title_labels);
         library::apply_custom_art(titles, titles.state_dir + "/custom-art");
+        library::load_platform_logos(titles, std::string(kAssets) + "/platform-logos",
+                                     renderer.batch());
         const int icons = library::load_icons(titles, renderer.batch());
         // ORION's own case pictures, then the player's, which replace them by name.
         library::load_case_templates(titles,
@@ -498,6 +517,8 @@ int main()
     // ORION's own songs, and the player's in /data/orion/music (48 kHz .ogg),
     // a folder made here so it is there to copy songs into over FTP.
     save::ensure_directory("/data/orion/music");
+    save::ensure_directory("/data/orion/videos");
+    save::ensure_directory("/data/orion/media");
     // And the folders a player fills over FTP: pictures and music per title.
     save::ensure_directory("/data/orion/custom-art");
     save::ensure_directory("/data/orion/hover-music");
@@ -514,6 +535,10 @@ int main()
     // step the same curve as the other volumes.
     const auto title_scale = [](int volume) { return 2.0f * Settings::gain(volume); };
 
+    audio::StreamRing preview_audio;
+    preview_audio.set_paused(true);
+    mixer.attach_stream(audio::Mixer::kPreviewStream, &preview_audio, false);
+    mixer.set_stream_gain(audio::Mixer::kPreviewStream, 0.7f, 0.0f);
     ps5::AudioOut audio_out;
     audio_out.start(mixer);
     audio::SoundBank sounds;
@@ -525,6 +550,7 @@ int main()
     boot_step("audio");
     app::Shell shell(fonts, catalog, titles, kDataRoot, renderer.glass_texture(),
                      app::orion_registry());
+    shell.set_preview_audio(preview_audio);
     boot_step("screen built");
     const std::string version = read_content_version("/app0/sce_sys/param.json");
     shell.set_version(version);
@@ -620,6 +646,23 @@ int main()
     std::int64_t last_frame_start = sys::monotonic_us();
     std::vector<std::string> icon_queue; // box art wanted on screen, not loaded yet
     bool emulators_joined = false;       // an emulator joined with the registered titles
+    const auto storage_mounts = []
+    {
+        // Unused slots can also have a placeholder directory. The device and
+        // inode identify what the sandbox sees at each slot.
+        std::array<std::pair<dev_t, ino_t>, 10> mounts{};
+        for (std::size_t slot = 0; slot < mounts.size(); ++slot)
+        {
+            const std::string path = slot < 8 ? "/mnt/usb" + std::to_string(slot)
+                                              : "/mnt/ext" + std::to_string(slot - 8);
+            struct stat info = {};
+            if (::stat(path.c_str(), &info) == 0)
+                mounts[slot] = {info.st_dev, info.st_ino};
+        }
+        return mounts;
+    };
+    auto mounts = storage_mounts();
+    std::int64_t next_mount_check = last_frame_start + 2'000'000;
     for (;;)
     {
         const std::int64_t now = sys::monotonic_us();
@@ -637,13 +680,68 @@ int main()
 
         // Before the design's update, which rebuilds on the new generation
         // before it touches an index into the titles.
-        if (shell.take_rescan_request() || std::exchange(emulators_joined, false))
+        bool mounts_changed = false;
+        if (now >= next_mount_check)
         {
+            next_mount_check = now + 2'000'000;
+            const auto observed = storage_mounts();
+            mounts_changed = observed != mounts;
+            mounts = observed;
+        }
+        const bool user_rescan = shell.take_rescan_request();
+        const bool emulator_joined = std::exchange(emulators_joined, false);
+        if (user_rescan || emulator_joined || mounts_changed)
+        {
+            if (user_rescan || mounts_changed)
+            {
+                // Reconcile removable titles before scanning ROMs. Keep
+                // internal and registered titles and any live artwork.
+                std::erase_if(titles.titles,
+                              [&](const library::Title &title)
+                              {
+                                  if (title.is_rom() || title.source == library::Source::installed)
+                                      return false;
+                                  const std::string drive = orion::drive_of(title.path);
+                                  struct stat info = {};
+                                  if (drive.empty() || drive == "/data" ||
+                                      ::stat(title.path.c_str(), &info) == 0)
+                                      return false;
+                                  for (std::uint32_t texture :
+                                       {title.texture, title.sharp_texture, title.wide_texture})
+                                      if (texture != 0)
+                                          renderer.batch().delete_texture(texture);
+                                  return true;
+                              });
+                std::unordered_set<std::string> known{titles.self_id};
+                for (const library::Title &title : titles.titles)
+                    known.insert(title.id);
+                for (library::Title &title : library::scan(native_scan_options()))
+                    if (known.insert(title.id).second)
+                        titles.titles.push_back(std::move(title));
+
+                for (library::Title &file :
+                     library::scan_payloads({titles.state_dir + "/payloads", "/data/payloads"}))
+                    if (known.insert(file.id).second)
+                        titles.titles.push_back(std::move(file));
+
+                // A registered install may have shared the ID of a title
+                // just removed with its drive.
+                std::string registered;
+                if (save::read_file(titles.state_dir + "/registered.tsv", &registered, 4u << 20))
+                    library::merge_registered(titles, registered, titles.state_dir + "/icons",
+                                              titles.self_id);
+                library::prefer_saved_icons(titles, titles.state_dir + "/icons");
+            }
             std::vector<library::Title> before;
             for (const library::Title &title : titles.titles)
             {
-                if (title.is_rom() && title.texture != 0)
+                if (!title.is_rom())
+                    continue;
+                if (title.texture != 0)
                     before.push_back(title);
+                for (std::uint32_t texture : {title.sharp_texture, title.wide_texture})
+                    if (texture != 0)
+                        renderer.batch().delete_texture(texture);
             }
             const int games = scan_emulators(false);
             library::apply_names(titles, orion::load_prefs(titles.state_dir).title_names);
@@ -670,7 +768,7 @@ int main()
             }
             library::load_icons(titles, renderer.batch());
             ++titles.generation;
-            sys::log("[ORION] emulators scanned again: %zu apps, %d games",
+            sys::log("[Limitless] emulators scanned again: %zu apps, %d games",
                      titles.emulator.apps.size(), games);
         }
         // The player renamed titles.
@@ -735,7 +833,7 @@ int main()
                 library::load_icons(titles, renderer.batch());
                 ++titles.generation;
             }
-            sys::log("[ORION] %d downloaded games joined the library", added);
+            sys::log("[Limitless] %d downloaded games joined the library", added);
         }
         if (shell.take_custom_art_change())
         {

@@ -84,7 +84,7 @@ Decoded decode(Kind kind, std::string_view data)
     Decoded result;
     if (data.size() < kHeader + kTrailer || std::memcmp(data.data(), kMagic, 4) != 0)
     {
-        result.error = "not an ORION Media Center save";
+        result.error = "Invalid Limitless save header";
         return result;
     }
     if (get_u16(data, 6) != static_cast<std::uint16_t>(kind))
@@ -109,16 +109,22 @@ Decoded decode(Kind kind, std::string_view data)
     return result;
 }
 
-std::string write_atomic(const std::string &path, std::string_view data)
+std::string write_atomic(const std::string &path, std::string_view data, unsigned permissions)
 {
     const std::string temporary = path + ".tmp";
     // Open to everyone: on a console the app's files belong to its own user,
     // and a player's FTP server (another user) must be able to replace and
     // delete them. fchmod, as the process's umask trims the mode.
-    const int fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    const int fd = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, permissions);
     if (fd < 0)
         return errno_text("open");
-    ::fchmod(fd, 0666);
+    if (::fchmod(fd, permissions) != 0 && permissions != 0666)
+    {
+        const auto error = errno_text("fchmod");
+        ::close(fd);
+        ::unlink(temporary.c_str());
+        return error;
+    }
     std::size_t written = 0;
     while (written < data.size())
     {
@@ -312,7 +318,8 @@ std::vector<std::string> list_files(const std::string &directory)
     return names;
 }
 
-std::vector<DirectoryEntry> list_directory(const std::string &directory, ListingStats *stats)
+std::vector<DirectoryEntry> list_directory(const std::string &directory, ListingStats *stats,
+                                           bool follow_links)
 {
     ListingStats local;
     ListingStats &seen = stats != nullptr ? *stats : local;
@@ -335,7 +342,8 @@ std::vector<DirectoryEntry> list_directory(const std::string &directory, Listing
             struct stat info
             {
             };
-            if (::stat((directory + "/" + entry.name).c_str(), &info) != 0)
+            const auto path = directory + "/" + entry.name;
+            if ((follow_links ? ::stat(path.c_str(), &info) : ::lstat(path.c_str(), &info)) != 0)
             {
                 if (seen.stat_failures++ == 0)
                     seen.stat_error = errno;
@@ -407,22 +415,39 @@ std::vector<DirectoryEntry> list_directory(const std::string &directory, Listing
     return entries;
 }
 
+namespace
+{
+
+bool remove_tree_on_device(const std::string &path, dev_t device, unsigned depth)
+{
+    struct stat info = {};
+    if (::lstat(path.c_str(), &info) != 0)
+        return errno == ENOENT;
+    if (!S_ISDIR(info.st_mode))
+        return ::unlink(path.c_str()) == 0;
+    if (info.st_dev != device || depth >= 64)
+        return false;
+    ListingStats listing;
+    const auto entries = list_directory(path, &listing, false);
+    if (listing.open_error || listing.read_error || listing.stat_failures)
+        return false;
+    bool ok = true;
+    for (const auto &entry : entries)
+        if (!remove_tree_on_device(path + "/" + entry.name, device, depth + 1))
+            ok = false;
+    return ok && ::rmdir(path.c_str()) == 0;
+}
+
+} // namespace
+
 bool remove_tree(const std::string &path)
 {
     if (path.size() < 2 || path.front() != '/' || path.find("..") != std::string::npos)
         return false;
-    for (const DirectoryEntry &entry : list_directory(path))
-    {
-        const std::string child = path + "/" + entry.name;
-        if (entry.directory)
-            remove_tree(child);
-        else
-            ::unlink(child.c_str());
-    }
-    struct stat info
-    {
-    };
-    return ::rmdir(path.c_str()) == 0 || ::stat(path.c_str(), &info) != 0;
+    struct stat info = {};
+    if (::lstat(path.c_str(), &info) != 0)
+        return errno == ENOENT;
+    return S_ISDIR(info.st_mode) && remove_tree_on_device(path, info.st_dev, 0);
 }
 
 } // namespace hui::save

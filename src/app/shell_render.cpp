@@ -85,8 +85,52 @@ void Shell::upload_picture(PictureLoad &load, gfx::Renderer &renderer, bool let_
         *texture = load.textures[std::min(load.clock.frame, load.textures.size() - 1)];
 }
 
+void Shell::upload_video_preview(gfx::Renderer &renderer, bool background)
+{
+    auto &video = background ? background_video_ : video_preview_;
+    auto &texture =
+        background ? context_.background_video_texture : context_.gameplay_preview_texture;
+    auto &aspect = background ? context_.background_video_aspect : context_.gameplay_preview_aspect;
+    if (video.retired != 0)
+        renderer.batch().delete_texture(std::exchange(video.retired, 0));
+    if (video.path.empty())
+    {
+        video.retired = std::exchange(video.texture, 0);
+        texture = 0;
+        return;
+    }
+    VideoFrame frame;
+    if (!video.restart)
+    {
+        const std::lock_guard<std::mutex> lock(video.mutex);
+        while (!video.frames.empty() &&
+               (video.frames.front().timestamp <= video.position || video.presented_end == 0.0f))
+        {
+            frame = std::move(video.frames.front());
+            video.frames.pop_front();
+            if (video.presented_end == 0.0f)
+                break;
+        }
+    }
+    if (!frame.image.rgba.empty())
+    {
+        video.retired = video.texture;
+        video.texture = renderer.batch().create_texture(frame.image.width, frame.image.height,
+                                                        frame.image.rgba.data());
+        video.presented_end = frame.timestamp + frame.delay_ms / 1000.0f;
+        aspect = static_cast<float>(frame.image.width) / frame.image.height;
+    }
+    if ((!background || context_.background_video_once) &&
+        (video.presented_end == 0.0f || video.restart))
+        video.retired = std::exchange(video.texture, 0);
+    texture = video.texture;
+    if (!background)
+        context_.gameplay_preview_shown = video.texture != 0 ? video.path : std::string();
+}
+
 void Shell::upload_backdrop(gfx::Renderer &renderer)
 {
+    upload_video_preview(renderer, true);
     // A game's picture stays up until another replaces it; the player's own
     // goes when its path is emptied.
     upload_picture(backdrop_, renderer, false, &context_.backdrop_texture,
@@ -94,6 +138,21 @@ void Shell::upload_backdrop(gfx::Renderer &renderer)
     context_.backdrop_shown = backdrop_.shown.substr(0, backdrop_.shown.find('\n'));
     upload_picture(wallpaper_, renderer, context_.wallpaper_path.empty(),
                    &context_.wallpaper_texture, &context_.wallpaper_aspect);
+    if (!video_preview_.path.empty())
+    {
+        upload_picture(gameplay_preview_, renderer, true, &gameplay_preview_.texture,
+                       &context_.gameplay_preview_aspect);
+        upload_video_preview(renderer);
+    }
+    else
+    {
+        upload_video_preview(renderer);
+        upload_picture(gameplay_preview_, renderer, context_.gameplay_preview_path.empty(),
+                       &gameplay_preview_.texture, &context_.gameplay_preview_aspect);
+        context_.gameplay_preview_texture = gameplay_preview_.texture;
+        context_.gameplay_preview_shown =
+            gameplay_preview_.shown.substr(0, gameplay_preview_.shown.find('\n'));
+    }
 }
 
 void Shell::compose(gfx::Renderer &renderer)

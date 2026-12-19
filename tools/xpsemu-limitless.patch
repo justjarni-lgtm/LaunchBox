@@ -1,0 +1,349 @@
+diff --git a/ps5/src/main_ps5.c b/ps5/src/main_ps5.c
+index e83e39e1..a3481ead 100644
+--- a/ps5/src/main_ps5.c
++++ b/ps5/src/main_ps5.c
+@@ -28,6 +28,13 @@ int sceKernelQueryMemoryProtection(void *addr, void **start, void **end, uint32_
+ #include "padmap_ps5.h"
+ 
+ #define RX_DIR "/data/xpsemu"
++#ifdef LIMITLESS_BUNDLED
++#define RX_REQUEST "/app0/xpsemu/launch-once.txt"
++#define RX_LAUNCH "/app0/xpsemu/runtime-launch.txt"
++#else
++#define RX_LAUNCH RX_DIR "/launch.txt"
++#endif
++
+ #define RX_LOG RX_DIR "/game.log"
+ 
+ struct ANativeWindow;
+@@ -500,7 +507,11 @@ void rx_log_raw(const char *text, size_t len)
+ /* What the console left unbound: a call there jumps to 0. Names them all at once. */
+ static void report_imports(void)
+ {
++#ifdef LIMITLESS_BUNDLED
++    FILE *f = fopen("/app0/xpsemu/imports.txt", "r");
++#else
+     FILE *f = fopen("/data/homebrew/" XOG_TITLE "/imports.txt", "r");
++#endif
+     if (!f) {
+         nc_log("xog", "imports.txt not found");
+         return;
+@@ -690,7 +701,9 @@ static void back_to_dashboard(const char *why)
+     rx_log_drain();
+     rx_stubs_leave();
+     sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
++#ifndef LIMITLESS_BUNDLED
+     sceSystemServiceLoadExec("/data/homebrew/" XOG_TITLE "/eboot.bin", NULL);
++#endif
+     nc_log("xog", "couldn't restart into the dashboard");
+     rx_log_drain();
+ }
+@@ -726,6 +739,7 @@ static int16_t stick(uint8_t v, bool invert)
+ extern volatile int g_qm_open, g_qm_stick_x, g_qm_stick_y;
+ extern volatile uint32_t g_qm_buttons;
+ extern void xog_qm_request(void);
++extern void xog_request_return(void);
+ extern void xog_qm_start_line(const char *line);
+ 
+ /* patch 253: the touchpad with fast-forward allowed (Settings > Advanced, ff=1; never in a Chihiro run).
+@@ -805,8 +819,12 @@ void rx_restart_game(void)
+     rx_quiesce();
+     rx_log_drain();
+     rx_stubs_leave();
++#ifdef LIMITLESS_BUNDLED
++    sceSystemServiceLoadExec("/app0/xpsemu.bin", NULL);
++#else
+     sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
+     sceSystemServiceLoadExec("/data/homebrew/" XOG_TITLE "/eboot.bin", NULL);
++#endif
+     nc_log("xog", "couldn't restart the game");
+     rx_log_drain();
+ }
+@@ -882,7 +900,7 @@ static void *pad_thread(void *arg)
+         return NULL;
+     }
+     RxPadData d;
+-    bool touch = false, mute = false;
++    bool menu_held = false, mute = false;
+     unsigned mask = 1, turns = 0;
+     xemu_ps5_map_load();
+     /* patch 269: the game's own button mapping, never in a Chihiro run (its games keep their fixed layouts) */
+@@ -916,12 +934,23 @@ static void *pad_thread(void *arg)
+             NcPadState s;
+             memset(&s, 0, sizeof(s));
+             if (p == 0) {
+-                /* the touchpad: the quick menu. Open, the game sees controllers at rest; after it,
+-                 * until everything is let go, so that the press that closed it doesn't reach the game */
+-                if ((b & 0x00100000u) && !touch && !g_qm_open) {
+-                    xog_qm_request();   /* patch 255: no swipes (fast-forward is in the menu's Settings) */
++#ifdef LIMITLESS_BUNDLED
++                const uint32_t return_chord = 0x00000f06u; /* L1 R1 L2 R2 L3 R3 */
++                static bool held_return;
++                const bool pressed_return = (b & return_chord) == return_chord;
++                if (pressed_return && !held_return)
++                    xog_request_return();
++                held_return = pressed_return;
++#endif
++                /* L1 + Options and the touchpad open the quick menu. Keep the game
++                 * pad at rest until the menu opens so the shortcut cannot hit Start. */
++                const uint32_t menu_chord = 0x00000408u;
++                const bool menu_pressed = (b & menu_chord) == menu_chord || (b & 0x00100000u);
++                if (menu_pressed && !menu_held && !g_qm_open) {
++                    mute = true;
++                    xog_qm_request();
+                 }
+-                touch = (b & 0x00100000u) != 0;
++                menu_held = menu_pressed;
+                 if (g_qm_open || mute) {
+                     g_qm_buttons = b;
+                     g_qm_stick_x = (int)d.lx - 128;
+@@ -997,12 +1026,15 @@ static void *pad_thread(void *arg)
+ static bool pick_disc(char *path, size_t n, NcOptions *opt)
+ {
+     /* the dashboard's start: read once and gone, so a crash comes back to the dashboard */
+-    FILE *f = fopen(RX_DIR "/launch.txt", "r");
++    FILE *f = fopen(RX_LAUNCH, "r");
+     if (f) {
+-        unlink(RX_DIR "/launch.txt");
+-    } else if (access(RX_DIR "/nodash", F_OK) == 0) {
++        unlink(RX_LAUNCH);
++    }
++#ifndef LIMITLESS_BUNDLED
++    else if (access(RX_DIR "/nodash", F_OK) == 0) {
+         f = fopen(RX_DIR "/boot.txt", "r");
+     }
++#endif
+     path[0] = 0;
+     if (f) {
+         char line[4096];
+@@ -1206,8 +1238,33 @@ int main(void)
+     }
+     mkdir(RX_DIR, 0777);
+     mkdir(RX_DIR "/hdd", 0777);
++#ifdef LIMITLESS_BUNDLED
++    char requested[512];
++    FILE *request = fopen(RX_REQUEST, "r");
++    if (request) {
++        const bool read = fgets(requested, sizeof(requested), request) != NULL;
++        fclose(request);
++        const bool consumed = unlink(RX_REQUEST) == 0;
++        unlink(RX_LAUNCH);
++        char *newline = read ? strchr(requested, '\n') : NULL;
++        if (consumed && newline && requested[0] == '/') {
++            *newline = 0;
++            extern bool xog_limitless_prepare(const char *path, const char *output);
++            if (!xog_limitless_prepare(requested, RX_LAUNCH)) {
++                unlink(RX_LAUNCH);
++            }
++        }
++    }
++    if (access(RX_LAUNCH, R_OK) != 0) {
++        int sceSystemServiceLoadExec(const char *path, char *const argv[]);
++        sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
++        return 1;
++    }
++    const bool dashboard = false;
++#else
+     /* the dashboard's run has its own log: it mustn't push the game's out */
+-    const bool dashboard = access(RX_DIR "/launch.txt", F_OK) != 0 && access(RX_DIR "/nodash", F_OK) != 0;
++    const bool dashboard = access(RX_LAUNCH, F_OK) != 0 && access(RX_DIR "/nodash", F_OK) != 0;
++#endif
+     {
+         FILE *st = fopen(RX_DIR "/start-trace.txt", "a");
+         if (st) {
+@@ -1255,7 +1312,7 @@ int main(void)
+     {   /* a test's debug switches: no file, nothing. A Chihiro start (a "chihiro=" start line) reads
+          * /data/xpsemu/chihiro/debug.txt instead, so its tools never slow Xbox games (patch 195) */
+         bool chihiro = false;
+-        FILE *start = fopen(RX_DIR "/launch.txt", "r");
++        FILE *start = fopen(RX_LAUNCH, "r");
+         char line[256];
+         while (start && fgets(line, sizeof(line), start)) {
+             if (!strncmp(line, "chihiro=", 8)) {
+diff --git a/ps5/ui/dashboard.cc b/ps5/ui/dashboard.cc
+index fdba6dd0..c16375a3 100644
+--- a/ps5/ui/dashboard.cc
++++ b/ps5/ui/dashboard.cc
+@@ -602,6 +602,12 @@ static XemuTexture GameCover(const DashboardScene::Game &game)
+ 
+ //
+ // As the core chooses a game's region: PAL only if it isn't also for America or Japan.
++#ifdef LIMITLESS_BUNDLED
++#define XOG_MODS_DIRECTORY "/app0/xpsemu/mods"
++#else
++#define XOG_MODS_DIRECTORY "/app0/mods"
++#endif
++
+ // A game's frame rate mod (hakuX's, in /app0/mods/<title>.<version>/<kind>/mod.txt), "" none. Patch 244: one
+ // frame rate patch a game: the mod made for this disc's version; else another version's mod of the title when
+ // every byte it changes is what it expects on this disc (checked here, and again by the core); only with no mod
+@@ -624,7 +630,7 @@ static std::string FpsModFor(const DashboardScene::Game &game, bool want_120)
+     snprintf(dir, sizeof(dir), "%08X.%u", xiso.title_id, xiso.version);
+     struct stat st;
+     for (const char *kind : kinds) {
+-        const std::string f = std::string("/app0/mods/") + dir + "/" + kind + "/mod.txt";
++        const std::string f = std::string(XOG_MODS_DIRECTORY "/") + dir + "/" + kind + "/mod.txt";
+         if (stat(f.c_str(), &st) == 0) {
+             return answer = f;
+         }
+@@ -633,7 +639,7 @@ static std::string FpsModFor(const DashboardScene::Game &game, bool want_120)
+     snprintf(prefix, sizeof(prefix), "%08X.", xiso.title_id);
+     std::vector<std::string> others;
+     std::error_code ec;
+-    for (const auto &e : std::filesystem::directory_iterator("/app0/mods", ec)) {
++    for (const auto &e : std::filesystem::directory_iterator(XOG_MODS_DIRECTORY, ec)) {
+         const std::string n = e.path().filename().string();
+         if (xiso.title_id && n.size() > 9 && !strncasecmp(n.c_str(), prefix, 9)) {
+             others.push_back(e.path().string());
+@@ -670,7 +676,7 @@ static std::string ModVersionsText(uint32_t title_id)
+     char prefix[16];
+     snprintf(prefix, sizeof(prefix), "%08X.", title_id);
+     std::error_code ec;
+-    for (const auto &e : std::filesystem::directory_iterator("/app0/mods", ec)) {
++    for (const auto &e : std::filesystem::directory_iterator(XOG_MODS_DIRECTORY, ec)) {
+         const std::string n = e.path().filename().string();
+         if (title_id && n.size() > 9 && !strncasecmp(n.c_str(), prefix, 9)) {
+             versions.push_back((unsigned)strtoul(n.c_str() + 9, nullptr, 10));
+@@ -2278,7 +2284,7 @@ void DashboardScene::Launch(const Game &game, bool quiet)
+     LaunchNow(game, quiet);
+ }
+ 
+-void DashboardScene::LaunchNow(const Game &game, bool quiet)
++std::string DashboardScene::BuildLaunchLines(const Game &game, bool resume)
+ {
+     // Everything the game's run needs goes in one file; the title restarts into it, and nothing
+     // of this page is left running beside the game.
+@@ -2322,8 +2328,7 @@ void DashboardScene::LaunchNow(const Game &game, bool quiet)
+     snprintf(video, sizeof(video), "video=%x", 0x80000u | (pal60 ? 0x400000u : 0u) | (picked_16_9 ? 0x10000u : 0u));
+     std::string lines = game.path + "\n";
+     lines += "key=" + KeyOf(game) + "\n";
+-    if (m_start_continue) {
+-        m_start_continue = false;
++    if (resume) {
+         lines += "loadstate=/data/xpsemu/states/" + KeyOf(game) + "/continue.state\n";
+     }
+     lines += "name=" + game.name + "\n";
+@@ -2481,6 +2486,33 @@ void DashboardScene::LaunchNow(const Game &game, bool quiet)
+     lines += std::string(video) + "\n";
+     lines += TrainerStartLines(KeyOf(game), game.title_id ? game.title_id : xiso.title_id);     // patch 246
+     lines += pokes;
++    return lines;
++}
++
++#ifdef LIMITLESS_BUNDLED
++extern "C" bool xog_limitless_prepare(const char *path, const char *output)
++{
++    xemu_settings_load();
++    GameArt &art = Art(path);
++    art.stem = std::filesystem::path(path).stem().string();
++    XisoReadInfo(path, &art.info);
++    if (art.info.full_disc) {
++        return false;
++    }
++    DashboardScene scene;
++    const DashboardScene::Game game{CleanName(art.stem), path, art.info.title_id, false};
++    const std::string lines = scene.BuildLaunchLines(game, false);
++    std::ofstream file(output, std::ios::binary);
++    file << lines;
++    file.close();
++    return !file.fail();
++}
++#endif
++
++void DashboardScene::LaunchNow(const Game &game, bool quiet)
++{
++    const std::string lines = BuildLaunchLines(game, m_start_continue);
++    m_start_continue = false;
+     m_start_recent = game.path;     // the row reorders once the page has faded (StartTick)
+     xemu_settings_save();
+     std::ofstream("/data/xpsemu/play-start.txt") << KeyOf(game) << " " << (long long)time(NULL) << "\n";
+diff --git a/ps5/ui/dashboard.hh b/ps5/ui/dashboard.hh
+index c4c28ebe..23dabd66 100644
+--- a/ps5/ui/dashboard.hh
++++ b/ps5/ui/dashboard.hh
+@@ -33,6 +33,8 @@ public:
+         bool full_disc; // A redump image, which needs converting to XISO
+     };
+ 
++    std::string BuildLaunchLines(const Game &game, bool resume);
++
+     void Show() override;
+     void Hide() override;
+     bool IsAnimating() override;
+diff --git a/ps5/ui/fg_xog.cc b/ps5/ui/fg_xog.cc
+index ff28d607..c06f1100 100644
+--- a/ps5/ui/fg_xog.cc
++++ b/ps5/ui/fg_xog.cc
+@@ -11,7 +11,12 @@ static fg_context *g_ctx;
+ extern "C" bool xog_fg_create(VkDevice dev, VkPhysicalDevice phys, uint32_t w, uint32_t h, uint32_t slots)
+ {
+     char error[256] = "";
+-    FILE *f = fopen("/app0/framegen/network.fgw", "rb");
++#ifdef LIMITLESS_BUNDLED
++    const char *network = "/app0/xpsemu/framegen/network.fgw";
++#else
++    const char *network = "/app0/framegen/network.fgw";
++#endif
++    FILE *f = fopen(network, "rb");
+     if (!f) {
+         nc_log("xog-fg", "no network file: frame generation off");
+         return false;
+diff --git a/ps5/ui/quick_menu.cc b/ps5/ui/quick_menu.cc
+index ef7b87ba..c1ff918c 100644
+--- a/ps5/ui/quick_menu.cc
++++ b/ps5/ui/quick_menu.cc
+@@ -62,6 +62,14 @@ void nc_present_fps_counter(bool on);
+ void rx_audio_volume(int tens);
+ void rx_back_to_dashboard(const char *why);
+ void rx_restart_game(void);
++#ifdef LIMITLESS_BUNDLED
++#define XOG_RESTART_TEMP "/app0/xpsemu/runtime-launch.tmp"
++#define XOG_RESTART_FILE "/app0/xpsemu/runtime-launch.txt"
++#else
++#define XOG_RESTART_TEMP "/data/xpsemu/launch.tmp"
++#define XOG_RESTART_FILE "/data/xpsemu/launch.txt"
++#endif
++
+ void hle_back_rtdump_next(void);
+ void hle_draw_psframe_next(void);
+ int rx_game_is_pal(void);
+@@ -1312,7 +1320,7 @@ void Choose(double now)
+                     nc_log("xog-qm", "restart: the quick start (no SEGABOOT)");
+                 }
+             }
+-            const std::string tmp = "/data/xpsemu/launch.tmp", file = "/data/xpsemu/launch.txt";
++            const std::string tmp = XOG_RESTART_TEMP, file = XOG_RESTART_FILE;
+             {
+                 std::ofstream f(tmp);
+                 f << all;
+@@ -1854,7 +1862,7 @@ void xog_qm_write_relaunch(void)
+             all.replace(a, 12, "aspect=16:9\n");
+         }
+     }
+-    const std::string tmp = "/data/xpsemu/launch.tmp", file = "/data/xpsemu/launch.txt";
++    const std::string tmp = XOG_RESTART_TEMP, file = XOG_RESTART_FILE;
+     {
+         std::ofstream f(tmp);
+         f << all;
+@@ -1949,8 +1957,21 @@ void xog_qm_ff_changed(void)
+ }
+ 
+ // The picture's thread, each refresh while open, before the frame is drawn.
++static int return_to_limitless_requested;
++
++extern "C" void xog_request_return(void)
++{
++    __atomic_store_n(&return_to_limitless_requested, 1, __ATOMIC_RELEASE);
++    g_qm_overlay = 1; // wake the render-thread handler even when the menu is closed
++}
++
+ void xog_qm_frame(void)
+ {
++    if (__atomic_exchange_n(&return_to_limitless_requested, 0, __ATOMIC_ACQ_REL))
++    {
++        rx_back_to_dashboard(NULL);
++        return;
++    }
+     const double now = Now();
+     const bool ff_dirty = __atomic_exchange_n(&g_qm_ff_dirty, 0, __ATOMIC_ACQ_REL) != 0;
+     if (g.opening) {

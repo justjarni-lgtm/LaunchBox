@@ -149,6 +149,15 @@ class Parser
 
     bool value(Value *out, int depth)
     {
+        out->start_ = at_;
+        if (!value_body(out, depth))
+            return false;
+        out->end_ = at_;
+        return true;
+    }
+
+    bool value_body(Value *out, int depth)
+    {
         if (depth > kMaxDepth)
             return fail("nesting too deep");
         if (at_ >= text_.size())

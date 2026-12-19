@@ -10,6 +10,121 @@ bug reports: the [ORION Discord](https://discord.gg/SS7N7ukzQv).
 
 ![ORION's library in Grid view](docs/screenshots/grid.jpg)
 
+### Platform library controls
+
+Every platform uses the same library. Use the controller shortcuts in the footer.
+Cross launches a selected game and Square opens supported game settings.
+L1 cycles storage filters and R1 reverses the alphabetical sort. On a native
+PS4 or PS5 game, R2 opens **Cheats & Patches**. Use Left and Right to switch
+between the two lists, and Cross to toggle an entry or queue its collection
+download. When the game is closed, toggles save its CheatRunner autoload
+profile. The queue shows progress and the PS5 displays a notification when
+a collection finishes successfully. Circle returns to the selected game.
+CheatRunner must be running on the console. Press **L2** in the platform
+libraries, Media, or Homebrew to open the selected item's delete confirmation.
+Choose Delete and hold Cross to confirm. Installed apps use the console's
+uninstall service. For local games, the dialog shows the file or verified
+dedicated game folder it will erase.
+
+Gameplay clips play automatically when ORION finds a local file for the game.
+From the game list, press Right to focus an available preview. Press Cross to play or pause,
+Left or Right to seek five seconds, Square for fullscreen, and Circle to return.
+Local MP4 previews play with audio and fill the preview panel.
+ORION loops a separate, silent background video behind the interface. To use
+your own, choose **Use as background video** on an MP4 in the File Manager,
+or place the file at `/data/orion/background.mp4` and reopen ORION.
+Uppercase `.MP4` and the `/data/orion/videos` folder are also accepted. Use
+8-bit H.264 at up to 1920×1080. If a file cannot be decoded, Limitless shows
+a message and falls back to another background. Reduced Motion uses a still
+background. **Settings → Theme Options** controls colours, effects and the
+**Background video** switch.
+
+PSP5 reads disc IDs directly from ISO, CSO and PBP metadata. If a CHD does
+not expose its metadata to Limitless, append the disc ID shown in PSP5 in
+square brackets, for example `Game [ULUS12345].chd`. Extracted PS3 game
+sizes count all regular files in the game directory.
+
+For PS5SX3 folder games, create the game's tile with **Add to Home Screen**
+in PS5SX3, then rescan in ORION. ORION uses the existing tile when its title ID,
+PS3 serial and game path match. Keep the PS5SX3 installation that the tile
+references. Games without a matched tile still offer **Open Emulator**.
+
+The **Recomp Games** tab reads `/data/orion/recomp-games.txt`. Put one installed
+title ID on each line. Lines starting with `#` are comments. Reopen the tab to
+reload the list. The **TorBox Downloader** tile launches installed title `PPSA97630`.
+The **Media** shortcut opens installed streaming apps. Install additional
+media apps through the PS5 Media home. **Homebrew** reads `/data/orion/homebrew-apps.txt`. Enter one app title ID per
+line and reopen the tab to refresh it. ELF payloads appear in **Payloads**. In Media and Homebrew, use **Cross** to launch,
+**Square** for app info, and **Circle** to go back. The footer shows these
+controls and never takes focus. Use the **Settings** shortcut or **R3** to
+open Settings. From Home, press **Options** to open Manage Games.
+
+From **Payloads**, press **Right** to browse the alphabetical catalog and
+**Left** to return to installed payloads. The lower panel shows information
+about the selected entry and transfer activity. **L1** changes the startup
+queue for eligible installed entries.
+
+**Settings → Display** controls which platform tiles appear. Visible tiles
+resize to fill their row. Open **RetroArch** to reach its alphabetical
+platform libraries, or open **Manage Games → TorBox Downloader** for TorBox.
+Retro libraries use installed RetroArch cores. Press **Square** on a retro
+game to set filtering, integer scaling, VSync, or mute for that title. Switch
+and Switch 2 use EglantinePS5. PS5-ECAM reports a shared 3DS software family with no separate 2DS
+catalog, so Limitless does not copy all 3DS titles into the 2DS tile.
+
+Payload catalog images match each entry's `icon_key` against the Payload Manager
+mirror's icon catalog. The bundled snapshot covers the matching icons available
+at packaging time, including the mirror's JPEG and SVG art converted to PNG.
+Retro system art comes from Libretro's RetroArch Assets Systematic theme.
+
+Put the startup clip at `/data/LIMITLESS/first boot.mp4` and the launch and return
+clip at `/data/LIMITLESS/bootafter.mp4`. Existing clips in `/data/orion` also
+work. Both use H.264 MP4. The clips play once.
+You can also select an MP4 in **Manage Games → File Manager** and assign it
+as the startup clip or as the launch and return clip.
+Cross or Circle skips the startup clip, and Circle cancels a pending launch. Select **Theme Options
+→ Background picture** to choose a custom still or animated image.
+
+
+**Payloads** shows installed ELF files, the Payload Manager catalog and active
+transfers. Cross runs the selected local file. Square imports from USB, L2
+opens deletion, R2 toggles favourites, and R3 updates a local file from USB.
+
+Triangle opens the [Payload Manager catalog](https://github.com/itsPLK/ps5-payloads-mirror).
+The bundled catalog can be refreshed online. Limitless checks the advertised
+SHA-256 and ELF header before saving a download. Press **L1** on a verified
+catalog download to queue it once for the next app launch. Press L1 again to
+remove it from that queue. Replacing a queued file invalidates its saved
+checksum, so the replacement must be queued again.
+
+**Xbox 360** uses **Trinity 360** (`PPSA83600`). Existing Xbox 360 folders
+configured for PS5X360 are scanned with Trinity 360 when Trinity 360 is
+installed. Selecting a game opens Trinity 360's library until its direct
+launch interface can be verified.
+
+**EglantinePS5** per-game performance overrides use its own
+`config/eglantineps5.json`. Include the game's 16-digit title ID in square
+brackets in its filename if it is not already the complete filename stem.
+**PS5-ECAM** Wii U and 3DS profiles use the title ID in the emulator's
+`library.json` and save to `ps5cemu.json`. Scan the game in PS5-ECAM once
+before editing Wii U or compressed 3DS settings. Raw 3DS cartridge and
+content images can also supply the program ID directly from their headers.
+If that header still reports encryption, Limitless shows the reason before
+launch. Both integrations update only the selected
+game's supported fields and keep the other game's settings.
+
+**Settings (R3) → System → Launcher Lock Mode** disables ORION's hold-to-exit
+shortcut and requests return-to-ORION after supported launches. Hold L1 and
+R1 together while confirming that setting to turn it off. If controller access
+is unavailable, set `launcher_lock` to `false` in `/data/orion/library.json`
+before starting ORION. The PS button and console safety controls remain
+available. Existing autoboot still uses the configured jailbreak loader.
+
+For games missing artwork, save a PNG, JPG, JPEG or WebP beside the ROM using
+the same filename stem, or retry online matching from **Manage Games →
+Download artwork**. Online coverage varies by game and source.
+
+
 ## Features
 
 **One library for everything**
@@ -362,6 +477,30 @@ over the network with an empty password: give your user one, or make a user
 just for sharing (Settings, Accounts, Other users) and add it in the folder's
 Sharing permissions. ORION tries the drive before it keeps it, and says what
 went wrong. The PC can be named by its name or by its IP address.
+
+### Managing local files and installing packages
+
+Open **Manage Games → File Manager** and select internal storage, extended
+storage, or a mounted USB drive. **Cross** opens a folder or the
+selected file's actions. **Square** opens a folder's actions. Use **Select for
+copy** or **Select for move**, go to the destination, then choose **Paste here**
+or **Move here**. The file manager also supports creating folders, renaming
+entries and confirming permanent deletion. Select **Extract archive** on a
+ZIP, 7z, RAR, TAR, or supported compressed TAR to unpack into a new folder.
+Extraction rejects links, unsafe paths, and existing destinations.
+The select-and-paste workflow follows the
+[PS5 Web File Manager](https://github.com/owendswang/ps5-web-file-manager).
+
+Use **Manage Games → Install local PKG** to browse package files only. Select
+a single-file PS4 or PS5 `.pkg` and choose **Install package**. ORION
+streams it directly from its drive to the console's installer. Keep the drive
+connected and the existing ORION installer service available throughout the
+transfer. **L3 Activity** shows installation progress and queued packages.
+Choose **Install with etaHEN** to send the local PKG to etaHEN's Direct PKG
+Installer instead. Enable the service on port 9090 in etaHEN first. Limitless
+serves the selected package over loopback, supplies its package name and content
+ID, and reports the installer status.
+
 
 ### Installing PS5 games from a network drive
 

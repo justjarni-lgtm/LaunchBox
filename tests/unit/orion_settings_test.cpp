@@ -34,6 +34,44 @@ class OrionSettings : public hui::testing::ComponentFixture
     hui::orion::LibraryPrefs prefs_;
 };
 
+TEST_F(OrionSettings, HubSettingsOnlyExposeTheRequestedSections)
+{
+    using Section = SettingsPanel::Section;
+    SettingsPanel panel;
+    panel.set_hub_navigation(true);
+    panel.open(look_, prefs_, feedback_);
+    for (const auto section : {Section::emulators, Section::art, Section::appearance,
+                               Section::system})
+    {
+        EXPECT_EQ(panel.section(), section);
+        send_to(panel, press(Action::page_next));
+    }
+    EXPECT_EQ(panel.section(), Section::system);
+}
+
+TEST_F(OrionSettings, EmulatorReleaseShortcutAcceptsStaggeredShoulderPresses)
+{
+    hui::library::Emulator emulator;
+    hui::library::EmulatorApp app;
+    app.key = "ps5sx2";
+    app.name = "PS5SX2";
+    emulator.apps.push_back(app);
+    SettingsPanel panel;
+    panel.set_emulator(emulator);
+    panel.open_emulator(app.key, look_, prefs_, feedback_);
+
+    auto left = press(Action::page_prev);
+    left.held = hui::action_bit(Action::page_prev);
+    EXPECT_EQ(send_to(panel, left), SettingsPanel::Change::none);
+    EXPECT_EQ(panel.emulator_page(), app.key);
+
+    auto both = press(Action::page_next);
+    both.held = left.held | hui::action_bit(Action::page_next);
+    EXPECT_EQ(send_to(panel, both), SettingsPanel::Change::check_emulator_update);
+    EXPECT_EQ(send_to(panel, idle()), SettingsPanel::Change::none);
+    EXPECT_EQ(panel.emulator_page(), app.key);
+}
+
 // Add a game folder opens a browser: the places, then folders, Circle up one
 // level, and Use this folder hands the folder back with the emulator it is for.
 TEST_F(OrionSettings, TheFolderBrowserPicksAGameFolder)
@@ -50,6 +88,7 @@ TEST_F(OrionSettings, TheFolderBrowserPicksAGameFolder)
     porpoise.key = "porpoise";
     porpoise.name = "Porpoise";
     porpoise.title_id = "PPSA90130";
+    porpoise.starts_games = true;
     emulator.apps.push_back(porpoise);
 
     SettingsPanel panel;
@@ -83,6 +122,16 @@ TEST_F(OrionSettings, TheFolderBrowserPicksAGameFolder)
     auto c = canvas();
     panel.draw(c);
     expect_drawn("the emulator page after the browser");
+
+    prefs_.rom_folders.push_back({panel.browse_result(), "", panel.emulator_page()});
+    panel.refresh(look_, prefs_);
+    send_to(panel, nav(Direction::down));
+    send_to(panel, press(Action::confirm));
+    send_to(panel, nav(Direction::down));
+    EXPECT_EQ(send_to(panel, press(Action::confirm)), SettingsPanel::Change::move_rom_folder);
+    const auto *selected = panel.selected_rom_folder(prefs_);
+    ASSERT_NE(selected, nullptr);
+    EXPECT_EQ(selected->path, (root / "alpha").string());
     fs::remove_all(root);
 }
 
@@ -215,13 +264,16 @@ TEST_F(OrionSettings, ABackgroundPictureIsChosenAndTakenAway)
         {
             EXPECT_EQ(send_to(panel, press(Action::confirm)),
                       SettingsPanel::Change::clear_background);
-            // Effect over your picture, just above: right picks the next one.
-            send_to(panel, nav(Direction::up));
-            EXPECT_EQ(prefs_.picture_effect, "none");
-            EXPECT_EQ(send_to(panel, nav(Direction::right)), SettingsPanel::Change::prefs);
-            EXPECT_EQ(prefs_.picture_effect, "snow");
             send_to(panel, nav(Direction::up));
         }
+        // Speed, intensity, visibility and the two blur sliders follow the effect.
+        for (int i = 0; i < 5; ++i)
+            send_to(panel, nav(Direction::up));
+        prefs_.picture_effect = "none";
+        panel.refresh(look_, prefs_);
+        EXPECT_EQ(send_to(panel, nav(Direction::right)), SettingsPanel::Change::prefs);
+        EXPECT_EQ(prefs_.picture_effect, "snow");
+        send_to(panel, nav(Direction::up));
         EXPECT_EQ(send_to(panel, press(Action::confirm)), SettingsPanel::Change::choose_background);
     }
 }

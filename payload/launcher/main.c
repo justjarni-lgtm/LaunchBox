@@ -155,13 +155,19 @@ static int ends_with(const char *text, const char *end)
 // PS5SX2's launch note: it deletes the note once read, after a jailbreak
 // that can take ten seconds, so the note is put back only when it closes.
 static const char *const kPs5sx2Note = "/data/PCSX2/logs/disc-launch.txt";
+static const char *const kXpsNote = "/data/xpsemu/launch.txt";
+
+static int one_shot_note(const char *path)
+{
+    return strcmp(path, kPs5sx2Note) == 0 || strcmp(path, kXpsNote) == 0;
+}
 
 // Only args.txt, test-run.txt, orion-continue.cfg (RetroArch's settings for
 // a Continue) and config/frontend.cfg (which earlier builds changed) of a
-// title under /data/homebrew, and PS5SX2's launch note.
+// title under /data/homebrew and the two one-shot launch notes.
 static int changeable(const char *path)
 {
-    if (strcmp(path, kPs5sx2Note) == 0)
+    if (one_shot_note(path))
         return 1;
     return strncmp(path, "/data/homebrew/", 15) == 0 && strstr(path, "..") == NULL &&
            strlen(path) <= 400 &&
@@ -210,6 +216,11 @@ static int install(installed_t *file)
         strstr(file->staged, "..") != NULL)
     {
         say("not installing %s: not a file ORION changes", file->path);
+        return 0;
+    }
+    if (strcmp(file->path, kXpsNote) == 0 && mkdir("/data/xpsemu", 0777) != 0 && errno != EEXIST)
+    {
+        say("cannot prepare XPSemu's data folder");
         return 0;
     }
     file->size = read_up_to(file->staged, file->bytes, sizeof(file->bytes));
@@ -881,6 +892,21 @@ static int staged_for(const char *title, const char *stage)
     return strcmp(value, title) == 0;
 }
 
+static int read_content_version(const char *root, char *version, size_t capacity)
+{
+    static char param[64 * 1024];
+    char path[1024];
+    const int length = snprintf(path, sizeof(path), "%s/sce_sys/param.json", root);
+    if (length < 0 || (size_t)length >= sizeof(path))
+        return 0;
+    const long size = read_up_to(path, param, sizeof(param) - 1);
+    if (size <= 0 || (size_t)size == sizeof(param) - 1)
+        return 0;
+    param[size] = '\0';
+    json_text(param, "contentVersion", version, capacity);
+    return *version != '\0' && strlen(version) < capacity - 1;
+}
+
 // Only ORION's own staging folder, onto the title's own folder, and only
 // what was staged for that title.
 static int update_allowed(const char *title, const char *stage, const char *target)
@@ -1071,15 +1097,24 @@ int main(void)
     for (int i = 0; i < arguments; ++i)
         say("  argument %d: %s", i + 1, job.argv[i]);
     for (int i = 0; i < file_count; ++i)
+    {
+        if (strcmp(files[i].path, kXpsNote) == 0 &&
+            (strcmp(job.title, "PPSA97358") != 0 ||
+             strcmp(files[i].staged, "/data/orion/xpsemu-launch.txt") != 0))
+        {
+            say("XPSemu's launch note must accompany its release title");
+            return 1;
+        }
         say("  %s is for this start only", files[i].path);
+    }
 
     // ORION closes itself after sending this payload; wait until no app is
     // in front before asking for the next one.
     int waited = 0;
     int app = sceSystemServiceGetAppIdOfRunningBigApp();
-    for (; app > 0 && waited < WAIT_FOR_EXIT_MS; waited += 200)
+    for (; app > 0 && waited < WAIT_FOR_EXIT_MS; waited += 50)
     {
-        usleep(200 * 1000);
+        usleep(50 * 1000);
         app = sceSystemServiceGetAppIdOfRunningBigApp();
     }
     if (app > 0)
@@ -1108,10 +1143,54 @@ int main(void)
     // An update of ORION itself: its files replaced, then it opens again.
     if (update_stage != NULL)
     {
-        char error[256] = "could not be applied";
-        int ok = update_allowed(job.title, update_stage, update_target);
+        char error[256] = "";
+        const char *update_title = job.title;
+        if (strcmp(job.title, "PPSA99062") == 0 &&
+            strncmp(update_stage, UPDATE_ROOT "emulators/", strlen(UPDATE_ROOT "emulators/")) == 0)
+        {
+            if (strcmp(update_target, "/data/homebrew/PPSA99203") == 0)
+                update_title = "PPSA99203";
+            else if (strcmp(update_target, "/data/homebrew/PPSA98510") == 0)
+                update_title = "PPSA98510";
+        }
+        int ok = update_allowed(update_title, update_stage, update_target);
+        if (ok && strncmp(update_stage, UPDATE_ROOT "runtimes/", strlen(UPDATE_ROOT "runtimes/")) == 0)
+        {
+            static const char *const names[] = {
+#define LIMITLESS_RUNTIME(emulator, stem) #stem,
+#include "../../src/orion/runtime_updates.inc"
+#undef LIMITLESS_RUNTIME
+            };
+            char list_path[1024], list[64];
+            snprintf(list_path, sizeof(list_path), "%s/files.txt", update_stage);
+            const long count = read_up_to(list_path, list, sizeof(list) - 1);
+            ok = 0;
+            for (size_t i = 0; count > 0 && i < sizeof(names) / sizeof(names[0]); ++i)
+            {
+                char expected[160], binary[64];
+                snprintf(expected, sizeof(expected), UPDATE_ROOT "runtimes/%s/stage", names[i]);
+                const int length = snprintf(binary, sizeof(binary), "%s.bin\n", names[i]);
+                if (strcmp(update_stage, expected) == 0 &&
+                    strcmp(update_target, "/data/homebrew/PPSA99062") == 0 &&
+                    strcmp(job.title, "PPSA99062") == 0 && count == length &&
+                    memcmp(list, binary, (size_t)count) == 0)
+                    ok = 1;
+            }
+            if (ok)
+            {
+                char staged_version[32] = "", installed_version[32] = "";
+                ok = read_content_version(update_stage, staged_version, sizeof(staged_version)) &&
+                     read_content_version(update_target, installed_version, sizeof(installed_version)) &&
+                     strcmp(staged_version, installed_version) == 0;
+                if (!ok)
+                    snprintf(error, sizeof(error), "runtime package version does not match Limitless");
+            }
+        }
         if (!ok)
-            snprintf(error, sizeof(error), "the request names folders it may not change");
+        {
+            if (!error[0])
+                snprintf(error, sizeof(error), "the request names folders it may not change");
+        }
         else if (mkdir(update_target, 0777) != 0 && errno != EEXIST)
         {
             // A title ID ORION has not been installed under yet: its folder.
@@ -1119,9 +1198,15 @@ int main(void)
             snprintf(error, sizeof(error), "could not make %s (errno %d)", update_target, errno);
         }
         else
-            ok = apply_update(job.title, update_stage, update_target, error, sizeof(error));
+        {
+            snprintf(error, sizeof(error), "could not be applied");
+            ok = apply_update(update_title, update_stage, update_target, error, sizeof(error));
+        }
         say("update: %s%s", ok ? "done" : "failed: ", ok ? "" : error);
-        notify(ok ? "ORION is updated; it opens again now" : "ORION could not be updated");
+        if (strcmp(update_title, job.title) != 0)
+            notify(ok ? "Emulator updated. Returning to Limitless." : "Emulator update failed.");
+        else
+            notify(ok ? "Limitless is updated; it opens again now" : "Limitless could not be updated");
         write_update_result(update_stage, update_target, ok, error);
     }
     for (int i = 0; i < file_count; ++i)
@@ -1144,7 +1229,6 @@ int main(void)
             return 1;
         }
     }
-    usleep(500 * 1000); // let the system finish tearing the last one down
     sceUserServiceInitialize(NULL);
     // -1: no answer yet (the title may still come up); below that, refused.
     // A refusal is not always the end: PS5SX2 has come up three seconds
@@ -1195,9 +1279,8 @@ int main(void)
     int restored = file_count == 0;
     int note_out = 0;
     for (int i = 0; i < file_count; ++i)
-        note_out |= strcmp(files[i].path, kPs5sx2Note) == 0;
-    const int watching =
-        (return_to != NULL || record_id != NULL || note_out) && title_app > 0;
+        note_out |= one_shot_note(files[i].path);
+    const int watching = (return_to != NULL || record_id != NULL || note_out) && title_app > 0;
     while (!restored || watching)
     {
         usleep(POLL_MS * 1000);
@@ -1206,7 +1289,7 @@ int main(void)
         {
             for (int i = 0; i < file_count; ++i)
             {
-                if (strcmp(files[i].path, kPs5sx2Note) != 0)
+                if (!one_shot_note(files[i].path))
                     restore(&files[i]);
             }
             restored = 1;

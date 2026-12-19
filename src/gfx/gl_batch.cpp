@@ -172,7 +172,24 @@ void main()
     }
     else if (shape == 3)
     {
-        color = texture(u_texture, v_uv) * fill;
+        vec4 sample_color = texture(u_texture, v_uv);
+        if (v_params.y > 0.0)
+        {
+            vec2 step_uv = v_params.y * abs(v_extra.zw - v_extra.xy) /
+                           max(v_half * 2.0, vec2(1.0));
+            vec2 lower = min(v_extra.xy, v_extra.zw);
+            vec2 upper = max(v_extra.xy, v_extra.zw);
+            sample_color *= 0.24;
+            sample_color += texture(u_texture, clamp(v_uv + vec2(step_uv.x, 0.0), lower, upper)) * 0.12;
+            sample_color += texture(u_texture, clamp(v_uv - vec2(step_uv.x, 0.0), lower, upper)) * 0.12;
+            sample_color += texture(u_texture, clamp(v_uv + vec2(0.0, step_uv.y), lower, upper)) * 0.12;
+            sample_color += texture(u_texture, clamp(v_uv - vec2(0.0, step_uv.y), lower, upper)) * 0.12;
+            sample_color += texture(u_texture, clamp(v_uv + step_uv, lower, upper)) * 0.07;
+            sample_color += texture(u_texture, clamp(v_uv - step_uv, lower, upper)) * 0.07;
+            sample_color += texture(u_texture, clamp(v_uv + vec2(step_uv.x, -step_uv.y), lower, upper)) * 0.07;
+            sample_color += texture(u_texture, clamp(v_uv + vec2(-step_uv.x, step_uv.y), lower, upper)) * 0.07;
+        }
+        color = sample_color * fill;
         if (v_params.x > 0.0)
         {
             float radius = min(v_params.x, min(v_half.x, v_half.y));

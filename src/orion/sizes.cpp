@@ -6,6 +6,10 @@
 
 #include "core/save_file.hpp"
 
+#include <algorithm>
+#include <cctype>
+#include <sys/stat.h>
+
 namespace hui::orion
 {
 
@@ -47,6 +51,60 @@ std::unordered_map<std::string, std::uint64_t> read_sizes(const std::string &sta
     if (state_dir.empty() || !save::read_file(state_dir + "/sizes.txt", &text, 1u << 20))
         return {};
     return parse_sizes(text);
+}
+
+std::string ps3_game_directory(std::string_view executable)
+{
+    constexpr std::string_view suffix = "/USRDIR/EBOOT.BIN";
+    if (!executable.starts_with('/') || executable.size() <= suffix.size() ||
+        !std::equal(suffix.rbegin(), suffix.rend(), executable.rbegin(),
+                    [](char expected, unsigned char actual)
+                    { return expected == std::toupper(actual); }))
+        return {};
+    const auto folder = executable.substr(0, executable.size() - suffix.size());
+    if (folder.ends_with("/PS3_GAME"))
+    {
+        const auto parent = std::string(folder.substr(0, folder.size() - 9));
+        struct stat marker = {};
+        if (!parent.empty() && ::lstat((parent + "/PS3_DISC.SFB").c_str(), &marker) == 0 &&
+            S_ISREG(marker.st_mode))
+            return parent;
+    }
+    return std::string(folder);
+}
+
+namespace
+{
+void measure(const std::string &path, int depth, std::uint64_t &total)
+{
+    if (depth > 64)
+        return;
+    const auto entries = save::list_directory(path, nullptr, false);
+    for (const auto &entry : entries)
+    {
+        const auto item = path + "/" + entry.name;
+        struct stat info = {};
+        if (::lstat(item.c_str(), &info) != 0)
+            continue;
+        if (S_ISDIR(info.st_mode))
+            measure(item, depth + 1, total);
+        if (S_ISREG(info.st_mode))
+        {
+            if (info.st_size < 0 || static_cast<std::uint64_t>(info.st_size) > UINT64_MAX - total)
+                continue;
+            total += static_cast<std::uint64_t>(info.st_size);
+        }
+    }
+}
+} // namespace
+
+std::uint64_t game_directory_bytes(const std::string &directory)
+{
+    struct stat root = {};
+    std::uint64_t total = 0;
+    if (!directory.empty() && ::stat(directory.c_str(), &root) == 0 && S_ISDIR(root.st_mode))
+        measure(directory, 0, total);
+    return total;
 }
 
 } // namespace hui::orion

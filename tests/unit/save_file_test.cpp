@@ -186,6 +186,8 @@ TEST(SaveFile, RemovesATreeButNothingOutsideIt)
     hui::save::write_atomic((root / "stage/eboot.bin").string(), "eboot");
     hui::save::write_atomic((root / "stage/assets/audio/song.ogg").string(), "ogg");
     hui::save::write_atomic((root / "keep/log.txt").string(), "log");
+    std::filesystem::create_directory_symlink(root / "keep", root / "stage/linked-directory");
+    std::filesystem::create_symlink(root / "missing", root / "stage/dangling-link");
     EXPECT_TRUE(hui::save::remove_tree((root / "stage").string()));
     EXPECT_FALSE(std::filesystem::exists(root / "stage"));
     EXPECT_TRUE(std::filesystem::exists(root / "keep/log.txt"));

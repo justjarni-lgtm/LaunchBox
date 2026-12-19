@@ -13,6 +13,35 @@
 namespace hui::ui
 {
 
+// A newly focused control starts slightly raised and eases back into place.
+inline float focus_zoom_scale(float age, float amount, bool reduced_motion)
+{
+    return reduced_motion ? 1.0f : 1.0f + amount * (1.0f - tween::cubic_out(age / 0.24f));
+}
+
+struct FocusZoom
+{
+    void update(int index, float dt)
+    {
+        if (index != index_)
+        {
+            index_ = index;
+            age_ = 0.0f;
+        }
+        else
+            age_ = std::min(age_ + dt, 0.24f);
+    }
+
+    float scale(float amount, bool reduced_motion) const
+    {
+        return focus_zoom_scale(age_, amount, reduced_motion);
+    }
+
+  private:
+    int index_ = -1;
+    float age_ = 0.24f;
+};
+
 // A rectangle that glides to wherever the focus is: the moving highlight
 // behind a list row, the ring around a card. Snap it when a screen opens,
 // then set target every frame.

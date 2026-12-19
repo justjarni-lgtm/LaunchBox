@@ -7,8 +7,13 @@
 // core takes. Starfall Racer has RetroArch box art, Moon Garden an ES-DE
 // cover, Comet Post none.
 
+#include "core/save_file.hpp"
+#include "core/sha256.hpp"
+#include "core/zip.hpp"
 #include "library/emulators.hpp"
 #include "library/library.hpp"
+
+#include <sys/stat.h>
 
 #include <gtest/gtest.h>
 
@@ -30,6 +35,24 @@ library::Title retroarch()
     const std::vector<library::Title> titles = library::scan(options);
     EXPECT_EQ(titles.size(), 1u);
     return titles.empty() ? library::Title() : titles.front();
+}
+
+TEST(Emulators, ResolvesBundledGamesBySystemWithinASharedTitle)
+{
+    library::Emulator emulator;
+    emulator.apps.resize(2);
+    emulator.apps[0].key = "ps5x360";
+    emulator.apps[0].title_id = "PPSA99062";
+    emulator.apps[0].systems = {"Microsoft - Xbox 360"};
+    emulator.apps[1].key = "psp5";
+    emulator.apps[1].title_id = "PPSA99062";
+    emulator.apps[1].systems = {"Sony - PlayStation Portable"};
+    library::Title game;
+    game.launcher = "PPSA99062";
+    game.system = "Sony - PlayStation Portable";
+    EXPECT_EQ(emulator.app_of(game), &emulator.apps[1]);
+    game.system = "Microsoft - Xbox 360";
+    EXPECT_EQ(emulator.app_of(game), &emulator.apps[0]);
 }
 
 TEST(Emulators, ListsEachRealFolderOnce)
@@ -93,6 +116,101 @@ TEST(Emulators, TurnsContentFoldersIntoSystemsAndGames)
     EXPECT_EQ(starfall->rom, "/app0/content/Nintendo - Game Boy Advance/Starfall Racer (USA).gba");
     // The same file always gets the same ID.
     EXPECT_EQ(starfall->id, library::rom_id(starfall->rom));
+}
+
+TEST(Emulators, RetroLaunchPrefersBundledRuntimeAndFallsBackToCompatibleCore)
+{
+    std::vector<library::Title> roms;
+    auto emulator = library::scan_retroarch(retroarch(), &roms);
+    const auto game = std::find_if(roms.begin(), roms.end(), [](const auto &rom)
+                                   { return rom.system == "Nintendo - Game Boy Advance"; });
+    ASSERT_NE(game, roms.end());
+    library::EmulatorApp standalone;
+    standalone.key = "gbax";
+    standalone.title_id = "PPSA12345";
+    standalone.root = "/data/homebrew/PPSA12345";
+    standalone.systems = {game->system};
+    emulator.apps.push_back(std::move(standalone));
+
+    const auto core = library::retro_player(emulator, *game, "vba_libretro.so");
+    ASSERT_NE(core.app, nullptr);
+    EXPECT_EQ(core.app->key, "retroarch");
+    EXPECT_EQ(core.core, "vba_libretro.so");
+    EXPECT_EQ(core.rom, game->rom);
+
+    emulator.apps.back().root = "/app0/gbax";
+    emulator.apps.back().starts_games = true;
+    const auto native = library::retro_player(emulator, *game, "vba_libretro.so");
+    ASSERT_NE(native.app, nullptr);
+    EXPECT_EQ(native.app->key, "gbax");
+    EXPECT_EQ(native.rom, game->path);
+}
+
+TEST(Emulators, RetroLaunchRecognizesAllBundledPorts)
+{
+    struct Port
+    {
+        const char *key, *file, *system, *rom;
+    };
+    const Port ports[] = {
+        {"genesisplusgx", "genplusgx", "Sega - Mega Drive - Genesis", "Demo.md"},
+        {"snes9x", "snes9x", "Nintendo - Super Nintendo Entertainment System", "Demo.sfc"},
+        {"beetlepce", "beetlepce", "NEC - PC Engine - TurboGrafx 16", "Demo.pce"},
+        {"fbneo", "fbneo", "SNK - Neo Geo Pocket", "ngp_2048.zip"},
+        {"psgopher", "psgopher", "Nintendo - Nintendo 64", "Demo.z64"},
+        {"ymirstation", "ymirstation", "Sega - Saturn", "Demo.chd"},
+        {"arcadeps5", "arcade", "MAME", "pacman.zip"},
+        {"stella", "stella", "Atari - 2600", "Demo.a26"},
+        {"gbax", "gbax", "Nintendo - Game Boy Advance", "Demo.gba"},
+        {"gbcx", "gbcx", "Nintendo - Game Boy Color", "Demo.gbc"},
+        {"ruffle", "ruffle", "Adobe - Flash", "Demo.swf"},
+        {"capymobile", "capymobile", "Java ME", "Demo.jar"},
+        {"furry5zx", "furry5zx", "Sinclair - ZX Spectrum", "Demo.tap"},
+        {"supermodel", "supermodel", "Sega - Model 3", "daytona2.zip"},
+        {"fceuxs5", "fceuxs5", "Nintendo - Nintendo Entertainment System", "Demo.nes"},
+    };
+    library::Emulator emulator;
+    for (const auto &[key, file, system, leaf] : ports)
+    {
+        library::EmulatorApp app;
+        app.key = key;
+        app.title_id = "PPSA99062";
+        app.root = std::string("/app0/") + file;
+        app.systems = {system};
+        app.starts_games = true;
+        emulator.apps.push_back(std::move(app));
+    }
+    for (const auto &[key, file, system, leaf] : ports)
+    {
+        SCOPED_TRACE(key);
+        library::EmulatorApp app;
+        app.key = key;
+        app.root = std::string("/app0/") + file;
+        EXPECT_EQ(library::retro_runtime(&app), nullptr);
+        app.starts_games = true;
+        const auto *runtime = library::retro_runtime(&app);
+        ASSERT_NE(runtime, nullptr);
+        EXPECT_EQ(runtime, app.root + ".bin");
+        const std::string rom = std::string("/mnt/usb0/ROMs/") + leaf;
+        const auto id = library::rom_id(rom);
+        library::Title game;
+        game.path = rom;
+        game.rom = rom;
+        game.launcher = "PPSA99062";
+        game.system = system;
+        const auto selected = library::retro_player(emulator, game, {});
+        ASSERT_NE(selected.app, nullptr);
+        EXPECT_EQ(selected.key, key);
+        EXPECT_EQ(selected.rom, rom);
+        EXPECT_EQ(library::retro_launch_request(app, rom), rom + "\n" + id + "\n");
+        EXPECT_TRUE(library::retro_launch_request(app, "relative.zip").empty());
+        EXPECT_TRUE(library::retro_launch_request(app, "/roms/Demo\ninjected.zip").empty());
+        EXPECT_TRUE(library::retro_launch_request(app, std::string("/roms/A\0B", 9)).empty());
+        EXPECT_TRUE(library::retro_launch_request(app, "/" + std::string(4094, 'x')).empty());
+        EXPECT_FALSE(library::retro_launch_request(app, "/" + std::string(4093, 'x')).empty());
+        app.root = std::string("/data/homebrew/") + file;
+        EXPECT_EQ(library::retro_runtime(&app), nullptr);
+    }
 }
 
 // content/gba beside content/Nintendo - Game Boy Advance: one system, both
@@ -351,6 +469,9 @@ TEST(Emulators, TellsRetroArchsLauncherWhichGame)
                                       "/app0/orion-continue.cfg"),
               "# ORION 1-2: this start only\n-L\n/app0/cores/mgba_libretro.so\n"
               "--appendconfig\n/app0/orion-continue.cfg\n/mnt/usb0/gba/a.gba\n");
+    EXPECT_EQ(library::retroarch_args("mgba_libretro.so", "/mnt/usb0/gba/a.gba", "1-2", "", true),
+              "# ORION 1-2: this start only\n-L\n/app0/cores/mgba_libretro.so\n"
+              "--no-patch\n/mnt/usb0/gba/a.gba\n");
 }
 
 // A network drive's files are games only where a core of their system takes
@@ -576,16 +697,89 @@ TEST(Emulators, ReadsThePlayersOwnRomFolders)
     // The same folder again adds nothing; a single system's folder by its
     // short name works too, and a system can be named outright.
     EXPECT_EQ(library::scan_rom_folder(emulator, (drive / "roms").string(), "", &roms), 0);
+    library::Emulator without_retroarch;
+    std::vector<library::Title> discovered;
+    EXPECT_EQ(library::scan_game_folder(without_retroarch,
+                                       {(drive / "roms/nds").string(), "", ""}, &discovered), 1);
+    ASSERT_EQ(discovered.size(), 1u);
+    EXPECT_EQ(discovered.front().name, "Paper Moon");
+    EXPECT_TRUE(discovered.front().launcher.empty());
+    touch(drive / "handhelds/Forest.gb");
+    touch(drive / "handhelds/Ocean.gbc");
+    touch(drive / "handhelds/Sky.gba");
+    EXPECT_EQ(library::scan_game_folder(without_retroarch,
+                                       {(drive / "handhelds").string(), "", ""}, &discovered), 3);
+    EXPECT_EQ(discovered.size(), 4u);
     touch(drive / "more/Starfall 2 (USA).gba");
     EXPECT_EQ(library::scan_rom_folder(emulator, (drive / "more").string(),
                                        "Nintendo - Game Boy Advance", &roms),
               1);
+    touch(drive / "more/Europe/Collection/Starfall 3.gba");
+    touch(drive / "more/nds/Other System.nds");
+    EXPECT_EQ(library::scan_rom_folder(emulator, (drive / "more").string(),
+                                       "Nintendo - Game Boy Advance", &roms),
+              1);
+    EXPECT_EQ(roms.back().name, "Starfall 3");
     EXPECT_EQ(library::system_of_folder("GBA", emulator), "Nintendo - Game Boy Advance");
     EXPECT_EQ(library::system_of_folder("nds", emulator), "Nintendo - Nintendo DS");
     EXPECT_EQ(library::system_of_folder("Nintendo - Nintendo DS", emulator),
               "Nintendo - Nintendo DS");
     EXPECT_EQ(library::system_of_folder("photos", emulator), "");
     std::filesystem::remove_all(drive);
+}
+
+TEST(Emulators, BundledRetroScannersFindNestedGameFormats)
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::path(::testing::TempDir()) / "limitless-retro-formats";
+    fs::remove_all(root);
+    struct Format
+    {
+        const char *app;
+        const char *asset_root;
+        const char *extension;
+        const char *system;
+    };
+    const Format formats[] = {
+        {"supermodel", "supermodel", "zip", "Sega - Model 3"},
+        {"fceuxs5", "fceuxs5", "nes", "Nintendo - Nintendo Entertainment System"},
+        {"capymobile", "capymobile", "jar", "Java ME"},
+        {"furry5zx", "furry5zx", "tap", "Sinclair - ZX Spectrum"},
+        {"ruffle", "ruffle", "swf", "Adobe - Flash"},
+        {"gbcx", "gbcx", "gb", "Nintendo - Game Boy"},
+        {"gbcx", "gbcx", "gbc", "Nintendo - Game Boy Color"},
+        {"gbax", "gbax", "gba", "Nintendo - Game Boy Advance"},
+        {"stella", "stella", "a26", "Atari - 2600"},
+        {"ymirstation", "ymirstation", "chd", "Sega - Saturn"},
+        {"psgopher", "psgopher", "z64", "Nintendo - Nintendo 64"},
+        {"beetlepce", "beetlepce", "pce", "NEC - PC Engine - TurboGrafx 16"},
+        {"snes9x", "snes9x", "sfc", "Nintendo - Super Nintendo Entertainment System"},
+        {"genesisplusgx", "genplusgx", "md", "Sega - Mega Drive - Genesis"},
+    };
+    for (const auto &format : formats)
+    {
+        SCOPED_TRACE(format.system);
+        const auto folder = root / format.extension;
+        const auto file = folder / "Region/Collection" / (std::string("Sample.") + format.extension);
+        fs::create_directories(file.parent_path());
+        std::ofstream(file) << "fixture";
+        library::Emulator emulator;
+        auto &app = emulator.apps.emplace_back();
+        app.key = format.app;
+        app.root = std::string("/app0/") + format.asset_root;
+        app.title_id = "PPSA99062";
+        app.starts_games = true;
+        app.systems = {format.system};
+        std::vector<library::Title> games;
+        const library::GameFolder selection{folder.string(), format.system, format.app};
+        EXPECT_EQ(library::scan_game_folder(emulator, selection, &games), 1);
+        ASSERT_EQ(games.size(), 1u);
+        EXPECT_EQ(games.front().path, file.string());
+        EXPECT_EQ(games.front().system, format.system);
+        EXPECT_EQ(app.games, 1);
+        EXPECT_EQ(library::scan_game_folder(emulator, selection, &games), 0);
+    }
+    fs::remove_all(root);
 }
 
 TEST(Emulators, NamesThumbnailsAsRetroArchDoes)
@@ -685,6 +879,39 @@ void write_file(const std::filesystem::path &path, const std::string &bytes)
     std::ofstream(path, std::ios::binary) << bytes;
 }
 
+TEST(Emulators, CatalogScannersRecognizeArcadeNeoGeoAndPocketArchives)
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::path(::testing::TempDir()) / "limitless-retro-catalogs";
+    fs::remove_all(root);
+    write_file(root / "arcade/assets/mame-metadata.tsv", "pacman\tPac-Man\r\n");
+    write_file(root / "fbneo/neo-geo.txt", "mslug\r\n");
+    write_file(root / "fbneo/neo-geo-pocket.txt", "ngp_sonicpk\r\n");
+    write_file(root / "mame-roms/PACMAN.zip", "fixture");
+    write_file(root / "mame-roms/unknown.zip", "fixture");
+    write_file(root / "neogeo-roms/mslug.zip", "fixture");
+    write_file(root / "neogeo-roms/sonicpk.7z", "fixture");
+    library::Emulator emulator;
+    for (const auto &[key, folder] : {std::pair{"arcadeps5", "arcade"}, {"fbneo", "fbneo"}})
+    {
+        auto &app = emulator.apps.emplace_back();
+        app.key = key;
+        app.root = (root / folder).string();
+        app.starts_games = true;
+    }
+    std::vector<library::Title> games;
+    EXPECT_EQ(library::scan_game_folder(emulator, {(root / "mame-roms").string(), "", "arcadeps5"}, &games), 1);
+    EXPECT_EQ(library::scan_game_folder(emulator, {(root / "neogeo-roms").string(), "", "fbneo"}, &games), 2);
+    ASSERT_EQ(games.size(), 3u);
+    EXPECT_EQ(games[0].name, "Pac-Man");
+    EXPECT_EQ(games[1].system, "FBNeo - Arcade Games");
+    EXPECT_EQ(games[2].system, "SNK - Neo Geo Pocket");
+    for (const auto &game : games)
+        EXPECT_FALSE(library::players_for(emulator, game).empty()) << game.path;
+    fs::remove_all(root);
+}
+
+
 void put_big32(std::string &bytes, std::size_t at, std::uint32_t value)
 {
     for (int i = 0; i < 4; ++i)
@@ -696,6 +923,37 @@ void put_little(std::string &bytes, std::size_t at, std::uint32_t value, int siz
     for (int i = 0; i < size; ++i)
         bytes[at + i] = static_cast<char>((value >> (8 * i)) & 0xff);
 }
+
+TEST(Emulators, EglantineReadsVerifiedNupBaseTitleBeforeLaunch)
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::path(::testing::TempDir()) / "limitless-nup-test";
+    const auto path = root / "Untitled.nup";
+    std::string toc(0x30 + 2 * 0x40, '\0');
+    toc.replace(0, 4, "TOC\x01");
+    put_little(toc, 4, 2, 4);
+    toc[0x30 + 0x18] = 1;
+    put_little(toc, 0x70, 0x56789000, 4);
+    put_little(toc, 0x74, 0x04001234, 4);
+    std::string super(0x80, '\0');
+    super.replace(0, 4, "NUP\x01");
+    put_little(super, 4, 0x80, 2);
+    put_little(super, 8, 0x80, 4);
+    put_little(super, 16, toc.size(), 4);
+    put_little(super, 56, super.size() + toc.size(), 4);
+    put_little(super, 64, super.size() + toc.size(), 4);
+    put_little(super, 72, 2, 4);
+    const auto digest = sha256_hex(toc);
+    for (std::size_t i = 0; i < 32; ++i)
+        super[24 + i] = static_cast<char>(std::stoi(digest.substr(i * 2, 2), nullptr, 16));
+    write_file(path, super + toc);
+    EXPECT_EQ(library::eglantine_title_id(path.string()), "0400123456789000");
+    toc[0x70] ^= 1;
+    write_file(path, super + toc);
+    EXPECT_TRUE(library::eglantine_title_id(path.string()).empty());
+    fs::remove_all(root);
+}
+
 
 // The start of an Xbox 360 executable: its XEX2 header with two optional
 // headers, the second the execution info (at 0x40) holding the title ID.
@@ -736,6 +994,29 @@ std::string xbox_disc(std::uint32_t title_id)
     return disc;
 }
 
+TEST(Emulators, ReadsOriginalXboxTitleFromIsoBootCertificate)
+{
+    const auto path = std::filesystem::temp_directory_path() / "hui-original-xbox-test.iso";
+    constexpr int exe = 34 * 2048;
+    std::string disc = xbox_disc(1);
+    disc.resize(exe + 0x200);
+    disc.replace(33 * 2048 + 32 + 14, 11, "DEFAULT.XBE");
+    put_little(disc, 33 * 2048 + 32 + 8, 0x200, 4);
+    disc.replace(exe, 4, "XBEH");
+    put_little(disc, exe + 0x104, 0x10000, 4);
+    put_little(disc, exe + 0x108, 0x200, 4);
+    put_little(disc, exe + 0x118, 0x10180, 4);
+    put_little(disc, exe + 0x180, 0x80, 4);
+    put_little(disc, exe + 0x188, 0x4D530001, 4);
+    write_file(path, disc);
+    EXPECT_EQ(library::xbox_title_id(path.string()), "4D530001");
+    EXPECT_TRUE(library::xbox360_title_id(path.string()).empty());
+    put_little(disc, exe + 0x118, 0x10004, 4);
+    write_file(path, disc);
+    EXPECT_TRUE(library::xbox_title_id(path.string()).empty());
+    std::filesystem::remove(path);
+}
+
 TEST(Emulators, FindsPorpoiseAndPs5sx2AndTheirGames)
 {
     namespace fs = std::filesystem;
@@ -768,7 +1049,7 @@ TEST(Emulators, FindsPorpoiseAndPs5sx2AndTheirGames)
     std::vector<library::Title> roms;
     const library::Emulator emulator =
         library::scan_emulators(titles, {{(root / "drive/PS2").string(), "", "ps5sx2"}}, &roms);
-    ASSERT_EQ(emulator.apps.size(), 2u);
+    ASSERT_EQ(emulator.apps.size(), 3u);
     const library::EmulatorApp *dolphin = emulator.app("porpoise");
     const library::EmulatorApp *sx2 = emulator.app("ps5sx2");
     ASSERT_NE(dolphin, nullptr);
@@ -967,9 +1248,15 @@ TEST(Emulators, ListsPSwanStationAndProsperoEdenGames)
     EXPECT_EQ(roms[2].name, "Moon Garden");
     EXPECT_EQ(roms[2].system, "Nintendo - Switch");
     const std::vector<library::Player> players = library::players_for(emulator, roms[2]);
-    ASSERT_EQ(players.size(), 2u);
-    EXPECT_EQ(players[0].key, "eden");
-    EXPECT_EQ(players[1].key, "ecam");
+    EXPECT_TRUE(players.empty());
+    auto with_eglantine = emulator;
+    library::EmulatorApp eglantine;
+    eglantine.key = "eglantineps5";
+    eglantine.name = "EglantinePS5";
+    with_eglantine.apps.push_back(eglantine);
+    const auto exclusive = library::players_for(with_eglantine, roms[2]);
+    ASSERT_EQ(exclusive.size(), 1u);
+    EXPECT_EQ(exclusive[0].key, "eglantineps5");
     // A Switch folder is no PS1 folder.
     EXPECT_EQ(
         library::scan_game_folder(emulator, {switch_games.string(), "", "psswanstation"}, &roms),
@@ -977,9 +1264,641 @@ TEST(Emulators, ListsPSwanStationAndProsperoEdenGames)
     fs::remove_all(root);
 }
 
+TEST(Emulators, ReadsPlayStationDiscSerialFromRawCueTrack)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "limitless-ps1-disc-serial";
+    const auto games = root / "games";
+    constexpr std::size_t sector = 2048;
+    std::string iso(19 * sector, '\0');
+    iso.replace(16 * sector, 7, std::string("\x01" "CD001" "\x01", 7));
+    const auto entry = [&](std::size_t at, int block, int size, std::string_view name)
+    {
+        iso[at] = static_cast<char>(33 + name.size());
+        put_little(iso, at + 2, block, 4);
+        put_little(iso, at + 10, size, 4);
+        iso[at + 32] = static_cast<char>(name.size());
+        iso.replace(at + 33, name.size(), name);
+    };
+    const std::string system = "BOOT = cdrom:\\SLUS_123.45;1\r\n";
+    entry(16 * sector + 156, 17, sector, std::string_view("\0", 1));
+    entry(17 * sector, 18, system.size(), "SYSTEM.CNF;1");
+    iso.replace(18 * sector, system.size(), system);
+    std::string raw(21 * 2352, '\0');
+    for (std::size_t block = 0; block < 19; ++block)
+        raw.replace((block + 2) * 2352 + 24, sector, iso, block * sector, sector);
+    write_file(games / "Racing Game.bin", raw);
+    write_file(games / "Racing Game.cue",
+               "FILE \"Racing Game.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:02\n");
+    write_file(games / "Series.m3u", "\xef\xbb\xbf#EXTM3U\r\nRacing Game.cue\r\n");
+    library::Library scanned;
+    scanned.titles.push_back(app_title("PPSA98510", "SwanStationPS5", root.string()));
+    ASSERT_GT(library::add_emulator_games(scanned, {{games.string(), "", "swanstationps5"}}, ""), 0);
+    const auto title = std::find_if(scanned.titles.begin(), scanned.titles.end(),
+                                    [](const library::Title &candidate)
+                                    { return candidate.is_rom() && candidate.path.ends_with("Series.m3u"); });
+    ASSERT_NE(title, scanned.titles.end());
+    EXPECT_EQ(title->serial, "SLUS12345");
+    EXPECT_TRUE(title->id.starts_with("rom-"));
+    fs::remove_all(root);
+}
+
+TEST(Emulators, UsesSwanStationChdSerialOnlyWhileItsCacheMatchesTheImage)
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::path(::testing::TempDir()) / "limitless-swan-chd-serial";
+    fs::remove_all(root);
+    const auto folder = root / "games";
+    const auto image = folder / "Harbor.chd";
+    write_file(image, "synthetic CHD");
+    struct stat info = {};
+    ASSERT_EQ(::stat(image.c_str(), &info), 0);
+    write_file(root / "cache/serials.tsv",
+               image.string() + "\t" + std::to_string(info.st_size) + "\t" +
+                   std::to_string(info.st_mtime) + "\tSLUS-12345\n");
+    library::Library scanned;
+    scanned.titles.push_back(app_title("PPSA98510", "SwanStationPS5", root.string()));
+    const std::vector<library::GameFolder> folders{{folder.string(), "", "swanstationps5"}};
+    ASSERT_EQ(library::add_emulator_games(scanned, folders, ""), 1);
+    EXPECT_EQ(scanned.titles.back().serial, "SLUS12345");
+    write_file(image, "replacement image");
+    ASSERT_EQ(library::add_emulator_games(scanned, folders, ""), 1);
+    EXPECT_TRUE(scanned.titles.back().serial.empty());
+    fs::remove_all(root);
+}
+
+TEST(Emulators, DetectsSuppliedReleaseIdsAfterTheirTilesAreRenamed)
+{
+    struct Release
+    {
+        const char *id;
+        const char *key;
+        bool starts_games;
+    };
+    constexpr Release releases[] = {
+        {"PPSA83600", "trinity360", false},   {"PPSA99131", "psp5", false},
+        {"PPSA99203", "ps5sx2", true},        {"PPSA98510", "swanstationps5", true},
+        {"PPSA99303", "ps5sx3", false},       {"PPSA99764", "porpoise", true},
+        {"PPSA99921", "genesisplusgx", true}, {"PPSA98645", "megastation", true},
+        {"PPSA97358", "xpsemu", true},        {"PPSA98515", "eglantineps5", true},
+        {"PPSA99360", "ecam", true},          {"PPSA99765", "porpoise2", false},
+        {"PPSA99361", "ecam2", false},        {"PPSA99247", "psflycast", true},
+    };
+    std::vector<library::Title> titles;
+    for (const Release &release : releases)
+    {
+        library::Title title = app_title(release.id, "Renamed tile", "/missing");
+        EXPECT_EQ(library::emulator_key(title), release.key);
+        title.source = library::Source::installed;
+        EXPECT_EQ(library::emulator_key(title), release.key);
+        titles.push_back(std::move(title));
+    }
+    std::vector<library::Title> games;
+    const library::Emulator found = library::scan_emulators(titles, {}, &games);
+    ASSERT_EQ(found.apps.size(), std::size(releases) + 1);
+    for (const Release &release : releases)
+    {
+        const auto *app = found.app(release.key);
+        ASSERT_NE(app, nullptr);
+        EXPECT_EQ(app->title_id, release.id);
+        EXPECT_EQ(app->starts_games, release.starts_games) << release.id;
+    }
+}
+
+TEST(Emulators, ScansSwanStationPlaylistsAndEglantineGameFolders)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "orion-new-emulators";
+    fs::remove_all(root);
+    write_file(root / "ps1/Quiet Bay.m3u",
+               "#EXTM3U\nQuiet Bay (Disc 1).chd\nQuiet Bay (Disc 2).chd\n");
+    write_file(root / "ps1/Quiet Bay (Disc 1).chd", "first disc");
+    write_file(root / "ps1/Quiet Bay (Disc 2).chd", "second disc");
+    write_file(root / "switch/Harbor.nsp", "game");
+    write_file(root / "switch/Harbor [UPD].nsp", "update");
+    write_file(root / "switch/Peak [0400123456789000].nup", "switch 2 game");
+    write_file(root / "switch2/Valley.nup", "game");
+    const std::vector<library::Title> titles = {
+        app_title("PPSA98510", "Renamed PS1 emulator", (root / "swan").string()),
+        app_title("PPSA98515", "Renamed Switch emulator", (root / "eglantine").string()),
+    };
+    const std::vector<library::GameFolder> folders = {
+        {(root / "ps1").string(), "", "swanstationps5"},
+        {(root / "switch").string(), "", "eglantineps5"},
+        {(root / "switch2").string(), "Nintendo - Switch 2", "eglantineps5"},
+    };
+    std::vector<library::Title> games;
+    const auto emulator = library::scan_emulators(titles, folders, &games);
+    ASSERT_EQ(games.size(), 4u);
+    EXPECT_EQ(games[0].rom, (root / "ps1/Quiet Bay.m3u").string());
+    EXPECT_EQ(games[1].system, "Nintendo - Switch");
+    EXPECT_EQ(games[2].system, "Nintendo - Switch 2");
+    EXPECT_EQ(games[3].system, "Nintendo - Switch 2");
+    for (const auto &game : games)
+    {
+        const auto players = library::players_for(emulator, game);
+        ASSERT_EQ(players.size(), 1u);
+        EXPECT_EQ(players[0].app->title_id, game.launcher);
+        EXPECT_EQ(players[0].rom, game.path);
+    }
+    fs::remove_all(root);
+}
+
+TEST(Emulators, MatchesInstalledPs5sx3TilesByFolderAndSerial)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "orion-ps5sx3-tiles";
+    const auto app_root = root / "PPSA99303";
+    const auto emulator_data = app_root / "rpcs3";
+    const auto tile_root = root / "PPSA99342";
+    hui::library::Library library;
+    hui::library::EmulatorApp app;
+    app.key = "ps5sx3";
+    app.title_id = "PPSA99303";
+    app.root = app_root.string();
+    library.emulator.apps.push_back(app);
+
+    hui::library::Title tile;
+    tile.id = "PPSA99342";
+    tile.homebrew = true;
+    tile.path = tile_root.string();
+    library.titles.push_back(tile);
+    write_file(tile_root / "sce_sys/param.json",
+               R"({"titleId":"PPSA99342","contentId":"UP9000-PPSA99342_00-PS5SX3GAMETILE02"})");
+    write_file(tile_root / "rpcs3-root.txt", emulator_data.string() + "\r\n");
+    write_file(tile_root / "ps5sx3-game-tile.txt",
+               "ps5sx3-game-tile 1\r\ntile=PPSA99342\r\n"
+               "path=@root/games/Sample Disc\r\nkind=Game folder\r\ntitle_id=BLES00042\r\n");
+
+    hui::library::Title game;
+    game.id = "rom-exact";
+    game.system = "Sony - PlayStation 3";
+    game.serial = "BLES00042";
+    game.launcher = app.title_id;
+    game.path = (emulator_data / "games/Sample Disc/PS3_GAME/USRDIR/EBOOT.BIN").string();
+    library.titles.push_back(game);
+    game.id = "rom-other-serial";
+    game.serial = "BLES12345";
+    library.titles.push_back(game);
+    game.id = "rom-other-folder";
+    game.serial = "BLES00042";
+    game.path = (emulator_data / "games/Duplicate/PS3_GAME/USRDIR/EBOOT.BIN").string();
+    library.titles.push_back(game);
+
+    const auto matches = hui::library::ps5sx3_game_tiles(library);
+    ASSERT_EQ(matches.size(), 1u);
+    EXPECT_EQ(matches.at("rom-exact"), tile.id);
+    write_file(tile_root / "rpcs3-root.txt", "/data/homebrew/wrong-install/rpcs3\n");
+    EXPECT_TRUE(hui::library::ps5sx3_game_tiles(library).empty());
+}
+
+TEST(Emulators, Reads3dsProgramIdAndEncryptionFlagFromRawImages)
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::path(::testing::TempDir()) / "limitless-3ds-image-header";
+    fs::remove_all(root);
+    std::string ncch(0x200, '\0');
+    ncch.replace(0x100, 4, "NCCH");
+    put_little(ncch, 0x118, 0x0012ab00, 4);
+    put_little(ncch, 0x11c, 0x00040000, 4);
+    ncch[0x18f] = 4;
+    const auto decrypted = root / "decrypted.cxi";
+    write_file(decrypted, ncch);
+    const auto plain = library::inspect_3ds_image(decrypted.string());
+    EXPECT_EQ(plain.program_id, "000400000012ab00");
+    EXPECT_FALSE(plain.encrypted);
+
+    std::string ncsd(0x400, '\0');
+    ncsd.replace(0x100, 4, "NCSD");
+    put_little(ncsd, 0x120, 2, 4);
+    ncch[0x18f] = 0;
+    ncsd += ncch;
+    const auto encrypted = root / "encrypted.3ds";
+    write_file(encrypted, ncsd);
+    const auto wrapped = library::inspect_3ds_image(encrypted.string());
+    EXPECT_EQ(wrapped.program_id, plain.program_id);
+    EXPECT_TRUE(wrapped.encrypted);
+    ncsd.resize(0x400);
+    write_file(encrypted, ncsd);
+    EXPECT_TRUE(library::inspect_3ds_image(encrypted.string()).program_id.empty());
+    fs::remove_all(root);
+}
+
+TEST(Emulators, FolderScanningIsAvailableForTheBundledRuntimes)
+{
+    for (const std::string_view runtime :
+         {"retroarch", "psp5", "swanstationps5", "ps5sx2", "ps5sx3", "ps5x360",
+          "porpoise", "porpoise2", "ecam", "ecam2", "vita3k", "supermodel", "fceuxs5",
+          "capymobile", "furry5zx", "ruffle", "arcadeps5", "gbcx", "gbax", "stella",
+          "ymirstation", "psgopher", "fbneo", "beetlepce", "snes9x"})
+        EXPECT_TRUE(library::supports_emulator_scan(runtime)) << runtime;
+    EXPECT_FALSE(library::supports_emulator_scan("unknown-app"));
+}
+
+TEST(Emulators, DiscoversInstalledVitaTitlesWithoutAdvertisingPlayback)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "limitless-vita-library";
+    fs::remove_all(root);
+    const fs::path app = root / "ux0/app";
+    const fs::path game = app / "PCSA00001";
+
+    std::string sfo(56, '\0');
+    sfo.replace(0, 4, std::string("\0PSF", 4));
+    put_little(sfo, 8, 36, 4);
+    put_little(sfo, 12, 46, 4);
+    put_little(sfo, 16, 1, 4);
+    put_little(sfo, 20, 0x02040000, 4);
+    put_little(sfo, 24, 10, 4);
+    sfo.replace(36, 8, "TITLE_ID");
+    sfo.replace(46, 9, "PCSA00001");
+    write_file(game / "sce_sys/param.sfo", sfo);
+    write_file(game / "sce_sys/icon0.png", "artwork");
+    write_file(game / "eboot.bin", "vita executable");
+    write_file(app / "PCSA00002/sce_sys/param.sfo", sfo);
+    write_file(app / "PCSA00002/eboot.bin", "wrong serial");
+    write_file(app / "PCSA00003/eboot.bin", "no metadata");
+
+    const library::GameFolder folder{root.string() + "/", "", "vita3k"};
+    std::vector<library::Title> found;
+    const auto emulator = library::scan_emulators({}, {folder}, &found);
+    const auto *vita = emulator.app("vita3k");
+    ASSERT_NE(vita, nullptr);
+    EXPECT_EQ(vita->games, 1);
+    EXPECT_FALSE(vita->starts_games);
+    std::vector<library::Title> direct;
+    auto rescanned = emulator;
+    const library::GameFolder direct_folder{app.string(), "", "vita3k"};
+    EXPECT_EQ(library::scan_game_folder(rescanned, direct_folder, &direct), 1);
+    EXPECT_EQ(library::scan_game_folder(rescanned, folder, &direct), 0);
+    direct.clear();
+    const library::GameFolder ux0_folder{(root / "ux0").string(), "", "vita3k"};
+    EXPECT_EQ(library::scan_game_folder(rescanned, ux0_folder, &direct), 1);
+    EXPECT_EQ(library::scan_game_folder(rescanned, direct_folder, &direct), 0);
+    ASSERT_EQ(found.size(), 1u);
+    EXPECT_EQ(found[0].system, "Sony - PlayStation Vita");
+    EXPECT_EQ(found[0].serial, "PCSA00001");
+    EXPECT_EQ(found[0].path, (game / "eboot.bin").string());
+    EXPECT_EQ(found[0].content_folder, game.string());
+    EXPECT_EQ(found[0].icon, (game / "sce_sys/icon0.png").string());
+    EXPECT_TRUE(library::players_for(emulator, found[0]).empty());
+    const auto packages = root / "roms/psvita";
+    write_file(packages / "duplicate.vpk", zip_files({{"sce_sys/param.sfo", sfo}}));
+    sfo.replace(46, 9, "PCSA00004");
+    write_file(packages / "nested/Vita Homebrew.VPK", zip_files({{"eboot.bin", "vita executable"},
+                                                               {"sce_sys/param.sfo", sfo}}));
+    write_file(packages / "invalid.vpk", "not a VPK");
+    const library::GameFolder vpk_folder{packages.parent_path().string(), "", ""};
+    found.clear();
+    const auto rescanned_packages = library::scan_emulators({}, {folder, vpk_folder}, &found);
+    ASSERT_EQ(found.size(), 2u);
+    EXPECT_EQ(rescanned_packages.app("vita3k")->games, 2);
+    EXPECT_EQ(found.back().serial, "PCSA00004");
+    EXPECT_EQ(found.back().name, "Vita Homebrew");
+    EXPECT_EQ(found.back().path, (packages / "nested/Vita Homebrew.VPK").string());
+    EXPECT_TRUE(found.back().content_folder.empty());
+    fs::remove_all(root);
+}
+
+TEST(Emulators, DiscoversPs3AndTrinityWithoutAddingUnverifiedPlayers)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "orion-ps3-trinity-library";
+    fs::remove_all(root);
+    std::string sfo(56, '\0');
+    sfo.replace(0, 4, std::string("\0PSF", 4));
+    put_little(sfo, 8, 36, 4);
+    put_little(sfo, 12, 46, 4);
+    put_little(sfo, 16, 1, 4);
+    put_little(sfo, 20, 0x02040000, 4);
+    put_little(sfo, 24, 10, 4);
+    sfo.replace(36, 8, "TITLE_ID");
+    sfo.replace(46, 9, "BLUS12345");
+    write_file(root / "ps3/Harbor/PS3_GAME/PARAM.SFO", sfo);
+    write_file(root / "ps3/Harbor/PS3_GAME/USRDIR/EBOOT.BIN", "disc data");
+    write_file(root / "ps3/Harbor/PS3_GAME/ICON0.PNG", "artwork");
+    write_file(root / "trinity/Valley/default.xex", "XEX2");
+    write_file(root / "trinity/Invalid/default.xex", "not an XEX");
+    write_file(root / "trinity/Unknown.iso", "unverified image");
+    write_file(root / "trinity/Orbital/Orbital.iso", xbox_disc(0x4d5307e6u));
+    const std::vector<library::Title> titles = {
+        app_title("PPSA99303", "PS5SX3", (root / "ps3-app").string()),
+        app_title("PPSA83600", "Trinity 360", (root / "trinity-app").string()),
+    };
+    std::vector<library::Title> games;
+    const auto emulator = library::scan_emulators(
+        titles,
+        {{(root / "ps3").string(), "", "ps5sx3"}, {(root / "trinity").string(), "", "trinity360"}},
+        &games);
+    ASSERT_EQ(games.size(), 3u);
+    EXPECT_TRUE(std::any_of(
+        games.begin(), games.end(), [](const library::Title &title)
+        { return title.launcher == "PPSA83600" && title.path.ends_with("/Orbital/Orbital.iso"); }));
+    for (const auto &game : games)
+        EXPECT_TRUE(library::players_for(emulator, game).empty());
+    EXPECT_TRUE(std::any_of(games.begin(), games.end(),
+                            [&](const library::Title &title)
+                            {
+                                return title.serial == "BLUS12345" &&
+                                       title.icon.ends_with("/ICON0.PNG") &&
+                                       title.content_folder == (root / "ps3/Harbor").string();
+                            }));
+    fs::remove_all(root);
+}
+
+TEST(Emulators, ReadsPs2IsoSerialAndExecutableChecksumWithoutBooting)
+{
+    namespace fs = std::filesystem;
+    const auto file = fs::path(::testing::TempDir()) / "orion-ps2-disc-identity.iso";
+    constexpr std::size_t sector = 2048;
+    std::string image(21 * sector, '\0');
+    image.replace(16 * sector, 7,
+                  std::string("\x01"
+                              "CD001"
+                              "\x01",
+                              7));
+    const auto entry =
+        [&](std::size_t at, unsigned extent, std::size_t bytes, std::string_view name, bool dir)
+    {
+        image[at] = static_cast<char>(33 + name.size());
+        put_little(image, at + 2, extent, 4);
+        put_little(image, at + 10, bytes, 4);
+        image[at + 25] = dir ? 2 : 0;
+        image[at + 32] = static_cast<char>(name.size());
+        image.replace(at + 33, name.size(), name);
+    };
+    entry(16 * sector + 156, 18, sector, ".", true);
+    const std::string config = "BOOT2 = cdrom0:\\SLUS_203.12;1\r\n";
+    entry(18 * sector, 19, config.size(), "SYSTEM.CNF;1", false);
+    entry(18 * sector + 33 + std::string_view("SYSTEM.CNF;1").size(), 20, 8, "SLUS_203.12;1",
+          false);
+    image.replace(19 * sector, config.size(), config);
+    image.replace(20 * sector, 8,
+                  std::string("\x7f"
+                              "ELF"
+                              "\x01\x02\x03\x04",
+                              8));
+    write_file(file, image);
+    const auto result = library::ps2_iso_identity(file.string());
+    EXPECT_EQ(result.serial, "SLUS-20312");
+    EXPECT_EQ(result.crc, "424F477E");
+    auto raw_file = file;
+    raw_file.replace_extension(".bin");
+    for (const std::size_t payload : {16u, 24u})
+    {
+        std::string raw(21 * 2352, '\0');
+        for (std::size_t i = 0; i < 21; ++i)
+            raw.replace(i * 2352 + payload, sector, image, i * sector, sector);
+        write_file(raw_file, raw);
+        EXPECT_EQ(library::ps2_iso_identity(raw_file.string()).serial, result.serial);
+        EXPECT_EQ(library::ps2_iso_identity(raw_file.string()).crc, result.crc);
+    }
+    fs::remove(raw_file);
+    fs::remove(file);
+}
+
+TEST(Emulators, Ps3DirectLaunchRequiresAnInstalledCompatibleRpcs3Core)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "orion-rpcs3-direct";
+    fs::remove_all(root);
+    library::Emulator emulator;
+    library::EmulatorApp retroarch;
+    retroarch.key = "retroarch";
+    retroarch.root = root.string();
+    retroarch.starts_games = true;
+    emulator.apps.push_back(retroarch);
+    emulator.cores.push_back({"rpcs3_libretro.so",
+                              "Sony - PlayStation 3 (RPCS3)",
+                              {"Sony - PlayStation 3"},
+                              {"bin", "sfo"}});
+    library::Title game;
+    game.system = "Sony - PlayStation 3";
+    game.source = library::Source::image;
+    game.path = "/ps3/Harbor/PS3_GAME/USRDIR/EBOOT.BIN";
+    EXPECT_TRUE(library::players_for(emulator, game).empty());
+    write_file(root / "cores/rpcs3_libretro.so", "fixture");
+    const auto players = library::players_for(emulator, game);
+    ASSERT_EQ(players.size(), 1u);
+    EXPECT_EQ(players[0].core, "rpcs3_libretro.so");
+    EXPECT_EQ(players[0].rom, game.path);
+    library::EmulatorApp standalone;
+    standalone.key = "ps5sx3";
+    standalone.title_id = "PPSA99303";
+    emulator.apps.push_back(standalone);
+    game.launcher = standalone.title_id;
+    EXPECT_TRUE(library::players_for(emulator, game).empty());
+    game.launcher.clear();
+    game.path = "/ps3/unverified.zip";
+    EXPECT_TRUE(library::players_for(emulator, game).empty());
+    fs::remove_all(root);
+}
+
+TEST(Emulators, PspDirectPlayRequiresInstalledPpsspp)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "orion-ppsspp-direct";
+    fs::remove_all(root);
+    library::Emulator emulator;
+    library::EmulatorApp retroarch;
+    retroarch.key = "retroarch";
+    retroarch.root = root.string();
+    retroarch.starts_games = true;
+    emulator.apps.push_back(retroarch);
+    emulator.cores.push_back({"ppsspp_libretro.so", "PPSSPP", {}, {"iso"}});
+    library::Title game;
+    game.system = "Sony - PlayStation Portable";
+    game.source = library::Source::image;
+    game.path = "/data/psp/test.iso";
+    EXPECT_TRUE(library::players_for(emulator, game).empty());
+    write_file(root / "cores/ppsspp_libretro.so", "fixture");
+    const auto players = library::players_for(emulator, game);
+    ASSERT_EQ(players.size(), 1u);
+    EXPECT_EQ(players.front().rom, game.path);
+    library::EmulatorApp standalone;
+    standalone.key = "psp5";
+    standalone.title_id = "PPSA99131";
+    emulator.apps.push_back(standalone);
+    game.launcher = standalone.title_id;
+    EXPECT_TRUE(library::players_for(emulator, game).empty());
+    game.launcher.clear();
+    game.path = "/data/psp/test.chd";
+    EXPECT_TRUE(library::players_for(emulator, game).empty());
+    fs::remove_all(root);
+}
+
+TEST(Emulators, Psp5SettingsPreserveCheatsAndUnknownConfiguration)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "orion-psp-options";
+    const fs::path config = root / "config/psp5.txt";
+    write_file(config, "framegen=0\r\ncheats=ULUS12345\nunknown=keep\n");
+    auto options = library::psp5_options(root.string());
+    EXPECT_FALSE(options[0].has_value());
+    ASSERT_EQ(options[3], false);
+    options[3] = true;
+    ASSERT_TRUE(library::write_psp5_options(root.string(), options));
+    EXPECT_EQ(library::psp5_options(root.string())[3], true);
+    std::string text;
+    ASSERT_TRUE(hui::save::read_file(config.string(), &text));
+    EXPECT_EQ(text, "framegen=1\r\ncheats=ULUS12345\nunknown=keep\n");
+    fs::remove_all(root);
+}
+
+TEST(Emulators, KeepsPsp5CheatsScopedToTheGameDiscId)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::path(::testing::TempDir()) / "orion-psp-cheats";
+    const fs::path game = root / "game.pbp";
+    std::string pbp(40 + 54, '\0');
+    pbp.replace(0, 4, std::string("\0PBP", 4));
+    put_little(pbp, 8, 40, 4);
+    put_little(pbp, 12, static_cast<std::uint32_t>(pbp.size()), 4);
+    pbp.replace(40, 4, std::string("\0PSF", 4));
+    put_little(pbp, 48, 36, 4);
+    put_little(pbp, 52, 44, 4);
+    put_little(pbp, 56, 1, 4);
+    put_little(pbp, 60, 0x02040000, 4);
+    put_little(pbp, 64, 10, 4);
+    pbp.replace(76, 7, "DISC_ID");
+    pbp.replace(84, 9, "ULUS12345");
+    write_file(game, pbp);
+    const std::string initial = "soundset=off\ncheats=ULUS54321\n";
+    write_file(root / "config/psp5.txt", initial);
+    EXPECT_TRUE(library::psp5_cheat_disc_id(game.string(), root.string()).empty());
+    write_file(root / "memstick/PSP/Cheats/ULUS12345.ini",
+               "_S ULUS-12345\n_C0 Test code\n_L 0x00000000 0x00000000\n");
+    EXPECT_EQ(library::psp5_cheat_disc_id(game.string(), root.string()), "ULUS12345");
+    constexpr std::size_t sector = 2048;
+    std::string iso(20 * sector, '\0');
+    iso.replace(16 * sector, 7,
+                std::string("\x01"
+                            "CD001"
+                            "\x01",
+                            7));
+    const auto entry = [&](std::size_t at, std::uint32_t block, std::uint32_t size,
+                           std::string_view name, bool directory)
+    {
+        iso[at] = static_cast<char>(33 + name.size());
+        put_little(iso, at + 2, block, 4);
+        put_little(iso, at + 10, size, 4);
+        iso[at + 25] = directory ? 2 : 0;
+        iso[at + 32] = static_cast<char>(name.size());
+        iso.replace(at + 33, name.size(), name);
+    };
+    entry(16 * sector + 156, 17, sector, std::string_view("\0", 1), true);
+    entry(17 * sector, 18, sector, "PSP_GAME", true);
+    entry(18 * sector, 19, 54, "PARAM.SFO;1", false);
+    iso.replace(19 * sector, 54, pbp.substr(40));
+    const auto image = root / "game.iso";
+    write_file(image, iso);
+    EXPECT_EQ(library::psp5_cheat_disc_id(image.string(), root.string()), "ULUS12345");
+    const auto umd = root / "umd-data.iso";
+    const auto original = iso;
+    iso.replace(17 * sector, sector, std::string(sector, '\0'));
+    entry(17 * sector, 19, 11, "UMD_DATA.BIN;1", false);
+    iso.replace(19 * sector, 11, "ULUS-12345|");
+    write_file(umd, iso);
+    EXPECT_EQ(library::psp5_disc_id(umd.string()), "ULUS12345");
+    // A readable but invalid PARAM.SFO must not mask the UMD serial.
+    iso.resize(21 * sector);
+    entry(17 * sector + 33 + std::string_view("UMD_DATA.BIN;1").size(), 18, sector, "PSP_GAME",
+          true);
+    entry(18 * sector, 20, 54, "PARAM.SFO;1", false);
+    write_file(umd, iso);
+    EXPECT_EQ(library::psp5_disc_id(umd.string()), "ULUS12345");
+    iso = original;
+    // CISO v1 with stored directory blocks and a raw-deflated PARAM.SFO block.
+    std::string cso(24 + 21 * 4, '\0');
+    cso.replace(0, 4, "CISO");
+    put_little(cso, 4, 24, 4);
+    put_little(cso, 8, static_cast<std::uint32_t>(iso.size()), 4);
+    put_little(cso, 16, sector, 4);
+    cso[20] = 1;
+    for (std::size_t i = 0; i < 19; ++i)
+    {
+        put_little(cso, 24 + i * 4, 0x80000000u | static_cast<std::uint32_t>(cso.size()), 4);
+        cso.append(iso, i * sector, sector);
+    }
+    put_little(cso, 24 + 19 * 4, static_cast<std::uint32_t>(cso.size()), 4);
+    constexpr char packed[] =
+        "\x63\x08\x08\x76\x63\x00\x02\x15\x20\xd6\x01\x62\x46\x10\x87\x81\x85\x89\x8b\x01\x01\x5c"
+        "\x3c\x83\x9d\xe3\x3d\x5d\x18\x42\x7d\x42\x83\x0d\x8d\x8c\x4d\x4c\x19\x46\xc1\x28\x18\x05"
+        "\xa3\x60\x14\x8c\x82\x51\x30\x94\x01\x00";
+    cso.append(packed, sizeof(packed) - 1);
+    put_little(cso, 24 + 20 * 4, static_cast<std::uint32_t>(cso.size()), 4);
+    const auto compressed = root / "game.cso";
+    write_file(compressed, cso);
+    EXPECT_EQ(library::psp5_disc_id(compressed.string()), "ULUS12345");
+    EXPECT_EQ(library::psp5_disc_id((root / "Game [ulus-12345].chd").string()), "ULUS12345");
+    EXPECT_TRUE(library::psp5_disc_id((root / "Game [ULUS12345][ULUS12346].chd").string()).empty());
+    EXPECT_FALSE(library::psp5_cheats_enabled(root.string(), "ULUS12345"));
+    ASSERT_TRUE(library::set_psp5_cheats(root.string(), "ULUS12345", true));
+    EXPECT_TRUE(library::psp5_cheats_enabled(root.string(), "ULUS12345"));
+    ASSERT_TRUE(library::set_psp5_cheats(root.string(), "ULUS12345", false));
+    std::string config;
+    ASSERT_TRUE(save::read_file((root / "config/psp5.txt").string(), &config));
+    EXPECT_EQ(config, initial);
+    fs::remove_all(root);
+}
+
+TEST(Emulators, DetectsXPSemuByReleaseIdAndScansItsGameFolder)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "hui-xpsemu";
+    fs::remove_all(root);
+    const fs::path games = root / "games";
+    write_file(games / "Quiet Bay.iso", "iso");
+    write_file(games / "Night Relay.1.iso", "split");
+    write_file(games / "Night Relay.2.iso", "split");
+    write_file(games / "README.txt", "no");
+    const std::vector<library::Title> titles = {
+        app_title("PPSA97358", "Renamed emulator", (root / "app").string()),
+    };
+    const library::GameFolder folder{games.string(), "Microsoft - Xbox", "xpsemu"};
+    std::vector<library::Title> found;
+    const library::Emulator emulator = library::scan_emulators(titles, {folder, folder}, &found);
+    const library::EmulatorApp *app = emulator.app("xpsemu");
+    ASSERT_NE(app, nullptr);
+    EXPECT_TRUE(app->starts_games);
+    ASSERT_EQ(found.size(), 1u);
+    EXPECT_EQ(found[0].name, "Quiet Bay");
+    EXPECT_EQ(found[0].system, "Microsoft - Xbox");
+    EXPECT_EQ(found[0].launcher, "PPSA97358");
+    EXPECT_EQ(found[0].rom, (games / "Quiet Bay.iso").string());
+    fs::remove_all(root);
+}
+
 // PS5X360's Xbox 360 games: a folder per extracted game (default.xex, named
 // for the folder, its cover.jpg) and disc images (a picture of the same name
 // beside one). It is handed the game as its first argument.
+TEST(Emulators, Xbox360ScanCollapsesCopiedImagesAndKeepsDistinctDiscs)
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::path(::testing::TempDir()) / "hui-x360-copies";
+    fs::remove_all(root);
+    const auto game = xbox_disc(0x4d5307e6u);
+    write_file(root / "first/Original Disc.iso", game);
+    write_file(root / "second/Game Copy.iso", game);
+    auto other_disc = game;
+    other_disc.back() ^= 1;
+    write_file(root / "second/Other Disc.iso", other_disc);
+    const auto title = app_title("PPSA50011", "PS5X360", (root / "app").string());
+    const std::vector<library::GameFolder> folders = {
+        {(root / "first").string(), "", "ps5x360"},
+        {(root / "second").string(), "", "ps5x360"},
+    };
+    std::vector<library::Title> games;
+    const auto emulator = library::scan_emulators({title}, folders, &games);
+    const auto *app = emulator.app("ps5x360");
+    ASSERT_NE(app, nullptr);
+    EXPECT_EQ(app->games, 2);
+    ASSERT_EQ(games.size(), 2u);
+    EXPECT_EQ(games[0].name, "Original Disc");
+    EXPECT_EQ(games[1].name, "Other Disc");
+    fs::remove_all(root);
+}
+
 TEST(Emulators, ListsPS5X360Games)
 {
     namespace fs = std::filesystem;
@@ -990,6 +1909,7 @@ TEST(Emulators, ListsPS5X360Games)
     write_file(roms / "Harbor Lights/default.xex", xex(0x454107d9u));
     write_file(roms / "Harbor Lights/cover.jpg", "jpg");
     write_file(roms / "Iron Valley/game.iso", "iso");
+    write_file(roms / "Archive/Region/Shelf/Deep Library.iso", "iso");
     // An XGD2 disc: its game partition starts 0xFD90000 bytes in (a sparse
     // file, so the test writes a few kilobytes, not 265 MB).
     {
@@ -1001,6 +1921,8 @@ TEST(Emulators, ListsPS5X360Games)
         out.seekp(0xFD90000);
         out << partition;
     }
+    fs::create_directories(root / "scan-alias");
+    fs::create_hard_link(roms / "Iron Valley/game.iso", root / "scan-alias/duplicate.iso");
     write_file(roms / "Night Relay (USA).png", "png");
     write_file(roms / "Empty Folder/readme.txt", "no");
     write_file(roms / "README.txt", "no");
@@ -1011,26 +1933,34 @@ TEST(Emulators, ListsPS5X360Games)
     EXPECT_EQ(library::emulator_key(titles[0]), "ps5x360");
 
     std::vector<library::Title> found;
-    library::Emulator emulator = library::scan_emulators(titles, {}, &found);
+    library::Emulator emulator = library::scan_emulators(titles, {{(root / "scan-alias").string(), "", "ps5x360"}}, &found);
     const library::EmulatorApp *x360 = emulator.app("ps5x360");
     ASSERT_NE(x360, nullptr);
     EXPECT_TRUE(x360->starts_games);
-    EXPECT_EQ(x360->games, 3);
-    ASSERT_EQ(found.size(), 3u);
-    EXPECT_EQ(found[0].name, "Harbor Lights");
-    EXPECT_EQ(found[0].system, "Microsoft - Xbox 360");
-    EXPECT_EQ(found[0].rom, "/app0/assets/roms/Harbor Lights/default.xex");
-    EXPECT_EQ(found[0].icon, (roms / "Harbor Lights/cover.jpg").string());
-    // The title IDs XboxUnity knows their covers by, from default.xex, read
-    // only when a cover is wanted.
-    EXPECT_EQ(found[0].serial, "");
-    EXPECT_EQ(library::cover_id(found[0]), "454107D9");
-    // The top folder's games, then those in its folders.
-    EXPECT_EQ(found[1].name, "Night Relay");
-    EXPECT_EQ(found[1].icon, (roms / "Night Relay (USA).png").string());
-    EXPECT_EQ(library::cover_id(found[1]), "4D5307E6");
-    EXPECT_EQ(found[2].name, "Iron Valley");
-    EXPECT_EQ(library::cover_id(found[2]), ""); // not a disc it can read
+    EXPECT_EQ(x360->games, 4);
+    ASSERT_EQ(found.size(), 4u);
+    const auto find_game = [&](const char *name)
+    {
+        return std::find_if(found.begin(), found.end(),
+                            [name](const auto &title) { return title.name == name; });
+    };
+    const auto harbor = find_game("Harbor Lights");
+    const auto night = find_game("Night Relay");
+    const auto iron = find_game("Iron Valley");
+    const auto deep = find_game("Deep Library");
+    ASSERT_NE(harbor, found.end());
+    ASSERT_NE(night, found.end());
+    ASSERT_NE(iron, found.end());
+    ASSERT_NE(deep, found.end());
+    EXPECT_EQ(harbor->system, "Microsoft - Xbox 360");
+    EXPECT_EQ(harbor->rom, "/app0/assets/roms/Harbor Lights/default.xex");
+    EXPECT_EQ(harbor->icon, (roms / "Harbor Lights/cover.jpg").string());
+    EXPECT_EQ(harbor->serial, "");
+    EXPECT_EQ(library::cover_id(*harbor), "454107D9");
+    EXPECT_EQ(night->icon, (roms / "Night Relay (USA).png").string());
+    EXPECT_EQ(library::cover_id(*night), "4D5307E6");
+    EXPECT_EQ(library::cover_id(*iron), "");
+    EXPECT_EQ(deep->rom, "/app0/assets/roms/Archive/Region/Shelf/Deep Library.iso");
     // Box art is kept by the game's folder where every file is called alike.
     EXPECT_EQ(library::art_stem("/app0/assets/roms/Harbor Lights/default.xex"), "Harbor Lights");
     EXPECT_EQ(library::art_stem("/mnt/usb0/xbox360/Iron Valley/game.iso"), "Iron Valley");
@@ -1038,9 +1968,9 @@ TEST(Emulators, ListsPS5X360Games)
     EXPECT_EQ(library::art_stem("/mnt/usb0/xbox360/Night Relay (USA).iso"), "Night Relay (USA)");
     EXPECT_EQ(library::art_stem("/mnt/usb0/roms/snes/game.sfc"),
               "game"); // other systems keep theirs
-    EXPECT_EQ(found[2].launcher, "PPSA50011");
+    EXPECT_EQ(iron->launcher, "PPSA50011");
 
-    const std::vector<library::Player> players = library::players_for(emulator, found[0]);
+    const std::vector<library::Player> players = library::players_for(emulator, *harbor);
     ASSERT_EQ(players.size(), 1u);
     EXPECT_EQ(players[0].key, "ps5x360");
     // The game first: PS5X360 took a title ID there for the game to boot.

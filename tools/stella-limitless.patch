@@ -1,0 +1,224 @@
+diff --git a/ps5/coreorbis/main-boot.cpp b/ps5/coreorbis/main-boot.cpp
+index e3c0ec6..c3dd400 100644
+--- a/ps5/coreorbis/main-boot.cpp
++++ b/ps5/coreorbis/main-boot.cpp
+@@ -51,7 +51,7 @@
+ 
+ namespace
+ {
+-void WritePid()
++[[maybe_unused]] void WritePid()
+ {
+ 	const std::string path = OrbisRoot() + "/pid.txt";
+ 	if (FILE* f = fopen(path.c_str(), "w"))
+@@ -155,7 +155,7 @@ bool PlayGame(const std::string& rom, bool from_command_line)
+ 	OrbisLogClose();
+ 	fflush(stdout);
+ 	fflush(stderr);
+-	const int rc = sceSystemServiceLoadExec("exit", nullptr);
++	const int rc = sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
+ 	if (rc == 0)
+ 		for (int i = 0; i < 100; i++)
+ 			usleep(100 * 1000);
+@@ -171,7 +171,7 @@ struct Args
+ 
+ // Once a day the helper looks for a newer release on GitHub (ProsperoUpdate.h); when there is one, it says so in a
+ // notification (Settings, SYSTEM, Updates installs it). <root>/update-check.txt holds the time of the last look.
+-void AutoCheckUpdates()
++[[maybe_unused]] void AutoCheckUpdates()
+ {
+ 	const std::string stamp = OrbisRoot() + "/update-check.txt";
+ 	long long last = 0;
+@@ -207,7 +207,7 @@ __attribute__((noinline)) int ThrowForSelfTest(int v)
+ 	return v;
+ }
+ 
+-void ExceptionSelfTest()
++[[maybe_unused]] void ExceptionSelfTest()
+ {
+ 	if (!OrbisLogEnabled())
+ 		return;
+@@ -261,7 +261,7 @@ void ExceptionSelfTest()
+ #ifndef __PROSPERO__
+ // The host tests (STELLAPS5_HOST_CRASH_TEST=1): a fault with rbp holding no frame, as -O3 code leaves it, so the crash
+ // report is checked where a frame-pointer walk would fault (ProsperoCrash.cpp)
+-[[noreturn]] __attribute__((noinline)) void CrashForTest()
++[[noreturn]] __attribute__((noinline)) [[maybe_unused]] void CrashForTest()
+ {
+ 	STELLAPS5_STAGE(Boot, "crash test");
+ 	__asm__ volatile("movabsq $0x00007f00deadbee8, %rbp\n\tmovq (%rbp), %rax");
+@@ -269,7 +269,7 @@ void ExceptionSelfTest()
+ }
+ #endif
+ 
+-int Run(int argc, char** argv)
++int Run(int, char**)
+ {
+ 	setvbuf(stdout, nullptr, _IOLBF, 0);
+ 	crashlog::Install();
+@@ -277,36 +277,33 @@ int Run(int argc, char** argv)
+ 	OrbisLog("[boot] Stella PS5 %s, Stella %s (built %s %s), pid %d", STELLAPS5_VERSION, STELLAPS5_CORE_VERSION, __DATE__,
+ 		__TIME__, int(getpid()));
+ 
+-	// Covers first, as PS5SX2 (orbis_frontend_prefetch_covers, 30 s, before its jailbreak): HTTPS works here,
+-	// and after the jailbreak it failed on the console (fe_prefetch.h).
+-	const fe::PrefetchResult prefetch = fe::PrefetchCovers(30.0);
+-
+-	// out of the sandbox, like PS5SX2: before it the app sees no /data and no USB drives
+-	STELLAPS5_STAGE(Boot, "jailbreak");
+-	std::string how;
+-	const bool freed = jailbreak::RequestForSelf(how);
+-	OrbisLog("[boot] jailbreak: %s", freed ? how.c_str() : "nobody answered");
++	constexpr char request[] = "/app0/stella/launch-once.txt";
++	char rom[4096]{}, id[32]{};
++	FILE* input = fopen(request, "r");
++	if (!input)
++		return 1;
++	const bool received = fgets(rom, sizeof(rom), input) && fgets(id, sizeof(id), input);
++	fclose(input);
++	if (unlink(request) != 0 || !received || rom[0] != '/')
++		return 1;
++	char* line_end = strchr(rom, '\n');
++	if (!line_end || strchr(rom, '\r'))
++		return 1;
++	*line_end = 0;
++	const std::string game_id(id);
++	if (!OrbisIsFile(rom) || game_id.size() != 17 || game_id.compare(0, 4, "rom-") != 0 ||
++		game_id.back() != '\n' || game_id.substr(4, 12).find_first_not_of("0123456789abcdef") != std::string::npos)
++		return 1;
+ 	const bool have_data = OrbisPathsInit();
+-	OrbisLogOpen(); // also writes the lines above
+-#ifndef __PROSPERO__
+-	if (const char* e = getenv("STELLAPS5_HOST_CRASH_TEST"); e && *e == '1')
+-		CrashForTest();
+-#endif
+-	ExceptionSelfTest();
+-	fe::SavePrefetched(prefetch);
+-	fe::RememberPrefetch(prefetch);
+-	// the shelf downloads nothing after the jailbreak (PS5SX2's download_usb_only); without one (the host
+-	// tests, no helper) it still does
+-	fe::SetShelfDownloads(!freed);
+-	if (!have_data)
+-		OrbisLog("[boot] can't create %s: no access to /data", OrbisRoot().c_str());
+-	else
++	OrbisLogOpen();
++	fe::SetShelfDownloads(false);
++	fe::Config().Load();
++	const std::string profiles = OrbisRoot() + "/game-settings";
++	if (have_data && OrbisMkdirs(profiles))
+ 	{
+-		WritePid();
+-		AutoCheckUpdates();
+-		fe::LogAppPlace();
++		fe::UseGameProfile(profiles + "/" + game_id.substr(0, 16) + ".ini");
++		fe::Config().Load();
+ 	}
+-	fe::Config().Load();
+ 
+ 	if (have_data)
+ 	{
+@@ -362,22 +359,7 @@ int Run(int argc, char** argv)
+ 		return 1;
+ 	}
+ 
+-	// an update installed from Settings before this start: is this the new version?
+-	fe::CheckAfterUpdate();
+-
+-	const bool from_command_line = argc > 1 && argv[1] && OrbisIsFile(argv[1]);
+-	std::string rom = from_command_line ? argv[1] : "";
+-	for (;;)
+-	{
+-		if (rom.empty())
+-			rom = fe::Shelf();
+-		if (rom.empty())
+-			break; // OPTIONS on the shelf
+-		const bool again = PlayGame(rom, from_command_line);
+-		rom.clear();
+-		if (!again)
+-			break;
+-	}
++	PlayGame(rom, true);
+ 
+ 	OrbisLog("[boot] leaving");
+ 	fe::ShelfShutdown();
+diff --git a/ps5/frontend/fe_emu.cpp b/ps5/frontend/fe_emu.cpp
+index 53f8d7e..6895ee5 100644
+--- a/ps5/frontend/fe_emu.cpp
++++ b/ps5/frontend/fe_emu.cpp
+@@ -1639,17 +1639,30 @@ FrameResult RunFrame()
+ 
+ 	// -- hot keys (player 1)
+ 	ps5input::Poll();
+-	const uint32_t raw = ps5input::Pad(0).raw_buttons;
++	const auto& controller = ps5input::Pad(0);
++	const uint32_t raw = controller.raw_buttons;
++	uint32_t exit_buttons = raw;
++	if (controller.l2 >= 200) exit_buttons |= SCE_PAD_BUTTON_L2;
++	if (controller.r2 >= 200) exit_buttons |= SCE_PAD_BUTTON_R2;
++	constexpr uint32_t return_chord = SCE_PAD_BUTTON_L1 | SCE_PAD_BUTTON_R1 |
++	                                SCE_PAD_BUTTON_L2 | SCE_PAD_BUTTON_R2 |
++	                                SCE_PAD_BUTTON_L3 | SCE_PAD_BUTTON_R3;
++	if ((exit_buttons & return_chord) == return_chord)
++		return FrameResult::Stopped;
++
+ 	if (g.wait_release)
+ 	{
+-		g.wait_release = (raw & (SCE_PAD_BUTTON_L3 | SCE_PAD_BUTTON_R3 | SCE_PAD_BUTTON_CROSS | SCE_PAD_BUTTON_CIRCLE)) != 0;
++		g.wait_release = (raw & (SCE_PAD_BUTTON_L3 | SCE_PAD_BUTTON_R3 | SCE_PAD_BUTTON_CROSS |
++		                         SCE_PAD_BUTTON_CIRCLE | SCE_PAD_BUTTON_L1 | SCE_PAD_BUTTON_OPTIONS)) != 0;
+ 		g.prev_p1 = raw;
+ 		g.prev_flips = raw;
+ 	}
+ 	const uint32_t pressed = raw & ~g.prev_p1;
+ 	g.prev_p1 = raw;
+-	const uint32_t menu_combo = SCE_PAD_BUTTON_L3 | SCE_PAD_BUTTON_R3;
+-	if ((raw & menu_combo) == menu_combo && (pressed & menu_combo))
++	constexpr uint32_t menu_combo = SCE_PAD_BUTTON_L3 | SCE_PAD_BUTTON_R3;
++	constexpr uint32_t limitless_menu = SCE_PAD_BUTTON_L1 | SCE_PAD_BUTTON_OPTIONS;
++	if (((raw & limitless_menu) == limitless_menu && (pressed & limitless_menu)) ||
++	    ((raw & menu_combo) == menu_combo && (pressed & menu_combo)))
+ 		return FrameResult::OpenMenu;
+ 
+ 	const bool l2 = (raw & SCE_PAD_BUTTON_L2) != 0;
+diff --git a/ps5/frontend/fe_settings.cpp b/ps5/frontend/fe_settings.cpp
+index 60ad3b0..5dabb69 100644
+--- a/ps5/frontend/fe_settings.cpp
++++ b/ps5/frontend/fe_settings.cpp
+@@ -17,9 +17,11 @@ namespace fe
+ {
+ namespace
+ {
++std::string profile;
++
+ std::string IniPath()
+ {
+-	return OrbisRoot() + "/stella-ps5.ini";
++	return profile.empty() ? OrbisRoot() + "/stella-ps5.ini" : profile;
+ }
+ 
+ int Clamp(int v, int lo, int hi)
+@@ -50,6 +52,11 @@ void Settings::DefaultButtons(int sys)
+ 		buttons[sys][i] = i < l.count ? l.buttons[i].default_ps5 : emu::kPs5ButtonCount - 1;
+ }
+ 
++void UseGameProfile(const std::string& path)
++{
++	profile = path;
++}
++
+ Settings& Config()
+ {
+ 	static Settings s;
+diff --git a/ps5/frontend/fe_settings.h b/ps5/frontend/fe_settings.h
+index 4a7190c..2c515a5 100644
+--- a/ps5/frontend/fe_settings.h
++++ b/ps5/frontend/fe_settings.h
+@@ -11,6 +11,8 @@ constexpr int kSystemCount = 4;
+ // The most console buttons a system has (emu::Buttons).
+ constexpr int kMaxButtons = 10;
+ 
++void UseGameProfile(const std::string& path);
++
+ struct Settings
+ {
+ 	// video

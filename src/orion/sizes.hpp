@@ -25,4 +25,8 @@ std::unordered_map<std::string, std::uint64_t> parse_sizes(std::string_view text
 // <state_dir>/sizes.txt, or nothing before the helper first wrote it.
 std::unordered_map<std::string, std::uint64_t> read_sizes(const std::string &state_dir);
 
+// An extracted PS3 game's directory and the byte count of its regular files.
+std::string ps3_game_directory(std::string_view executable);
+std::uint64_t game_directory_bytes(const std::string &directory);
+
 } // namespace hui::orion

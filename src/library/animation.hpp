@@ -6,10 +6,17 @@
 
 #include "library/icon.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
+
+namespace hui::audio
+{
+class StreamRing;
+}
 
 namespace hui::library
 {
@@ -77,6 +84,25 @@ class AnimationDecoder
     // can") were made to be seen that way. False at the end or on a broken
     // frame.
     bool next(Image *frame, int *delay_ms);
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+// Gameplay previews from a player's local MP4. On platforms without the
+// video dependencies open() fails and the library can show its usual artwork.
+class VideoPreviewDecoder
+{
+  public:
+    VideoPreviewDecoder();
+    ~VideoPreviewDecoder();
+    VideoPreviewDecoder(const VideoPreviewDecoder &) = delete;
+    VideoPreviewDecoder &operator=(const VideoPreviewDecoder &) = delete;
+    bool open(const std::string &path, const std::atomic<bool> &cancel, float start = 0.0f,
+              audio::StreamRing *audio = nullptr, bool presentation = false);
+    bool next(Image *frame, int *delay_ms, float *timestamp);
+    float duration() const;
 
   private:
     struct State;

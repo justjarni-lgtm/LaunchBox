@@ -191,7 +191,7 @@ bool parse_romm_saves(std::string_view text, bool state, std::vector<RommSave> *
 
 std::string romm_saves_text(const std::vector<RommSave> &saves)
 {
-    std::string text = "# ORION's copy of the player's saves on RomM: id, game, state, size, "
+    std::string text = "# Limitless's copy of the player's saves on RomM: id, game, state, size, "
                        "updated, emulator, slot, file\n";
     for (const RommSave &save : saves)
         text += std::to_string(save.id) + "\t" + std::to_string(save.rom_id) + "\t" +
@@ -323,7 +323,7 @@ std::string parse_romm_pairing(std::string_view text)
 
 std::string romm_catalogue_text(const std::vector<RommGame> &games)
 {
-    std::string text = "# ORION's copy of the RomM server's games: id, system id, system folder, "
+    std::string text = "# Limitless's copy of the RomM server's games: id, system id, system folder, "
                        "size, several files, name, file, cover\n";
     for (const RommGame &game : games)
         text += std::to_string(game.id) + "\t" + std::to_string(game.platform_id) + "\t" +

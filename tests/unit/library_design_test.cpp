@@ -8,8 +8,11 @@
 #include "library/favourites.hpp"
 #include "library/emulators.hpp"
 #include "orion/prefs.hpp"
+#include "orion/emulator_game_settings.hpp"
 
+#include <chrono>
 #include <cstdio>
+#include <thread>
 #include <filesystem>
 
 #include <string>
@@ -23,8 +26,13 @@ using hui::audio::Cue;
 class LibraryDesign : public hui::testing::ConceptFixture
 {
   protected:
+    std::unique_ptr<hui::app::Concept> make_management_library()
+    {
+        return hui::concepts::make_library_grid_fixture(context_);
+    }
+
     // The invented library of tests/fixtures/library: seven titles, one row.
-    std::unique_ptr<hui::app::Concept> with_fixture()
+    std::unique_ptr<hui::app::Concept> with_fixture(bool management = true, float elapsed = 1.1f)
     {
         const std::string base = std::string(HUI_SOURCE_DIR) + "/tests/fixtures/library";
         hui::library::ScanOptions options;
@@ -32,9 +40,502 @@ class LibraryDesign : public hui::testing::ConceptFixture
         options.icon_cache = base + "/icon-cache";
         library_.titles = hui::library::scan(options);
         library_.scanned = true;
-        return hui::concepts::make_library(context_);
+        if (management)
+            return make_management_library();
+        auto design = hui::concepts::make_library(context_);
+        send(*design, idle(), elapsed);
+        return design;
     }
 };
+
+TEST_F(LibraryDesign, HubSearchOpensDetailsBeforePlay)
+{
+    auto design = with_fixture(false);
+    send(*design, press(hui::Action::north));
+    EXPECT_TRUE(played(Cue::modal_open));
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::modal_close));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::modal_open));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::modal_close));
+}
+
+TEST_F(LibraryDesign, HomeOptionsOpenSettingsAndRescanTheLibrary)
+{
+    auto design = with_fixture(false);
+    send(*design, press(hui::Action::menu));
+    EXPECT_TRUE(played(Cue::modal_open));
+    expect_drawable(*design);
+    send(*design, nav(Direction::right));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(context_.rescan_requested);
+}
+
+TEST_F(LibraryDesign, HoldingCrossMovesAPlatformBetweenHomeAndRetro)
+{
+    const auto root = std::filesystem::path(::testing::TempDir()) / "limitless-platform-reorder";
+    std::filesystem::remove_all(root);
+    ASSERT_TRUE(hui::save::ensure_directory(root.string()));
+    library_.state_dir = root.string();
+    auto design = with_fixture(false);
+    auto cross = press(hui::Action::confirm);
+    cross.held = hui::action_bit(hui::Action::confirm);
+    send(*design, cross, 0.0f);
+    auto held = idle();
+    held.held = cross.held;
+    for (int frame = 0; frame < 125; ++frame)
+        send(*design, held, 0.0f);
+    send(*design, idle(), 0.0f);
+    send(*design, press(hui::Action::page_next), 0.0f);
+    send(*design, press(hui::Action::confirm), 0.0f);
+    const auto prefs = hui::orion::load_prefs(root.string());
+    const auto retro = std::find(prefs.platform_order.begin(), prefs.platform_order.end(), "retroarch");
+    const auto ps5 = std::find(prefs.platform_order.begin(), prefs.platform_order.end(), "ps5");
+    ASSERT_NE(retro, prefs.platform_order.end());
+    ASSERT_NE(ps5, prefs.platform_order.end());
+    EXPECT_GT(ps5 - prefs.platform_order.begin(), retro - prefs.platform_order.begin());
+    std::filesystem::remove_all(root);
+}
+
+TEST_F(LibraryDesign, RestoresTheFilteredPs5LibraryAfterRestart)
+{
+    const std::string dir = ::testing::TempDir() + "orion-native-return-selection";
+    ASSERT_TRUE(hui::save::ensure_directory(dir));
+    library_.state_dir = dir;
+    const std::string marker = dir + "/return-selection.txt";
+    ASSERT_TRUE(hui::save::write_atomic(marker, "PPSA90101\n0 0 1\nStarfall").empty());
+    const std::string return_clip = dir + "/boot.mp4";
+    ASSERT_TRUE(hui::save::write_atomic(return_clip, "fixture").empty());
+    auto design = with_fixture(false, 0.5f);
+    EXPECT_FALSE(std::filesystem::exists(marker));
+    EXPECT_EQ(context_.background_video_path, return_clip);
+    EXPECT_FLOAT_EQ(context_.background_video_speed, 2.0f);
+    context_.background_video_finished = true;
+    send(*design, idle());
+    std::remove(return_clip.c_str());
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::modal_open));
+    expect_drawable(*design);
+}
+
+TEST_F(LibraryDesign, ReturnWithoutAClipIsInteractiveOnTheFirstFrame)
+{
+    namespace fs = std::filesystem;
+    const auto dir = fs::path(::testing::TempDir()) / "limitless-return-without-video";
+    fs::remove_all(dir);
+    ASSERT_TRUE(hui::save::ensure_directory(dir.string()));
+    library_.state_dir = dir.string();
+    auto initial = with_fixture(false);
+    initial.reset();
+    ASSERT_EQ(hui::save::write_atomic((dir / "return-selection.txt").string(),
+                                      "PPSA90101\n0 0 1\nStarfall"), "");
+    auto returned = hui::concepts::make_library(context_);
+    ASSERT_FALSE(context_.background_video_once);
+    send(*returned, press(hui::Action::confirm), 0.0f);
+    EXPECT_TRUE(played(Cue::modal_open));
+    fs::remove_all(dir);
+}
+
+TEST_F(LibraryDesign, PlatformTabExpandsAndCollapsesThePs5Library)
+{
+    auto design = with_fixture(false);
+    send(*design, press(hui::Action::confirm), 0.0f);
+    send(*design, idle());
+    EXPECT_TRUE(played(Cue::select));
+    send(*design, nav(Direction::left)); // No off-screen tab focus.
+    for (int i = 0; i < 5; ++i)
+        send(*design, nav(Direction::down)); // Stop at the end of the list.
+
+    send(*design, press(hui::Action::west));
+    EXPECT_TRUE(played(Cue::modal_open));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::back));
+    send(*design, press(hui::Action::back));
+    send(*design, press(hui::Action::west));
+    EXPECT_FALSE(played(Cue::modal_open));
+    send(*design, press(hui::Action::confirm), 0.0f);
+    send(*design, idle());
+    send(*design, press(hui::Action::west));
+    EXPECT_TRUE(played(Cue::modal_open));
+}
+
+TEST_F(LibraryDesign, RetroArchOpensGameBoyLibraryAndReturnsThroughTheSubmenu)
+{
+    hui::library::Title game;
+    game.id = "rom-000000000f00";
+    game.name = "Pocket";
+    game.system = "Nintendo - Game Boy";
+    game.path = game.rom = "/data/games/Pocket.gb";
+    game.source = hui::library::Source::image;
+    library_.titles.push_back(game);
+    library_.scanned = true;
+    auto design = hui::concepts::make_library(context_);
+    send(*design, idle(), 1.1f);
+    send(*design, nav(Direction::down));
+    send(*design, nav(Direction::down));
+    for (int i = 0; i < 3; ++i)
+        send(*design, nav(Direction::right));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::select));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::confirm), 0.0f);
+    send(*design, idle());
+    send(*design, press(hui::Action::west));
+    EXPECT_TRUE(played(Cue::modal_open));
+    send(*design, press(hui::Action::back));
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::select));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::confirm), 0.0f);
+    send(*design, idle());
+    send(*design, press(hui::Action::west));
+    EXPECT_TRUE(played(Cue::modal_open));
+}
+
+TEST_F(LibraryDesign, HomeShortcutsOpenMediaAndHomebrewLibraries)
+{
+    const auto path = std::filesystem::path(::testing::TempDir()) / "orion-homebrew-list";
+    std::filesystem::create_directories(path);
+    library_.state_dir = path.string();
+    ASSERT_TRUE(hui::save::write_atomic((path / "homebrew-apps.txt").string(),
+                                        "# A curated collection\r\n  ppsa90103  \r\n")
+                    .empty());
+    auto design = with_fixture(false);
+    for (const int shortcut : {1, 3})
+    {
+        for (int row = 0; row < 3; ++row)
+            send(*design, nav(Direction::down));
+        for (int i = 0; i < shortcut; ++i)
+            send(*design, nav(Direction::right));
+        send(*design, press(hui::Action::confirm));
+        EXPECT_TRUE(played(Cue::select));
+        expect_drawable(*design);
+        send(*design, nav(Direction::right));
+        send(*design, press(hui::Action::jump_prev));
+        EXPECT_TRUE(played(Cue::modal_open));
+        send(*design, press(hui::Action::back));
+        send(*design, press(hui::Action::west));
+        EXPECT_TRUE(played(Cue::modal_open));
+        send(*design, press(hui::Action::back));
+        // Both fixtures have a launchable title on these shelves.
+        send(*design, press(hui::Action::confirm), 0.0f);
+        EXPECT_TRUE(played(Cue::select));
+        send(*design, press(hui::Action::back)); // cancel the launch animation
+        send(*design, press(hui::Action::back)); // return to Home
+        send(*design, nav(Direction::down));
+        send(*design, nav(Direction::down));
+        for (int i = 0; i < shortcut; ++i)
+            send(*design, nav(Direction::left));
+        send(*design, nav(Direction::up));
+        send(*design, nav(Direction::up));
+    }
+}
+
+TEST_F(LibraryDesign, L2DeletesOnlyTheVerifiedExtractedGameFolder)
+{
+    const auto root = std::filesystem::path(::testing::TempDir()) / "orion-direct-folder-delete";
+    std::filesystem::remove_all(root);
+    const auto game = root / "games/Selected";
+    ASSERT_TRUE(std::filesystem::create_directories(game));
+    ASSERT_TRUE(std::filesystem::create_directories(root / "games/Other"));
+    ASSERT_TRUE(std::filesystem::create_directories(root / "orion"));
+    const std::string file = (game / "default.xex").string();
+    const auto other = root / "games/Other/default.xex";
+    ASSERT_TRUE(hui::save::write_atomic(file, "XEX2").empty());
+    ASSERT_TRUE(hui::save::write_atomic((game / "game-data.bin").string(), "content").empty());
+    ASSERT_TRUE(hui::save::write_atomic(other.string(), "XEX2").empty());
+    library_.state_dir = (root / "orion").string();
+    hui::library::EmulatorApp runtime;
+    runtime.key = "ps5x360";
+    runtime.systems = {"Microsoft - Xbox 360"};
+    runtime.folders = {(root / "games").string()};
+    library_.emulator.apps.push_back(std::move(runtime));
+    library_.scanned = true;
+    hui::library::Title rom;
+    rom.id = "rom-000000000abc";
+    rom.name = "Selected";
+    rom.system = "Microsoft - Xbox 360";
+    rom.path = rom.rom = file;
+    rom.source = hui::library::Source::image;
+    library_.titles.push_back(rom);
+    auto design = hui::concepts::make_library(context_);
+    send(*design, idle(), 1.1f);
+    send(*design, nav(Direction::down));
+    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::jump_prev));
+    ASSERT_TRUE(played(Cue::modal_open));
+    send(*design, nav(Direction::right));
+    send(*design, press(hui::Action::confirm), 0.0f);
+    EXPECT_TRUE(std::filesystem::exists(file));
+    hui::InputFrame held = idle();
+    held.held = hui::action_bit(hui::Action::confirm);
+    for (int frame = 0; frame < 100; ++frame)
+        send(*design, held, 0.0f);
+    for (int i = 0; i < 100 && std::filesystem::exists(game); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        send(*design, idle(), 0.0f);
+    }
+    EXPECT_FALSE(std::filesystem::exists(game));
+    EXPECT_TRUE(std::filesystem::exists(other));
+    send(*design, idle(), 0.0f);
+    expect_drawable(*design);
+    std::filesystem::remove_all(root);
+}
+
+TEST_F(LibraryDesign, PayloadFavouritesPersistAndFilterTheLocalCatalogue)
+{
+    library_.state_dir = ::testing::TempDir() + "orion-payload-favourites";
+    ASSERT_TRUE(hui::save::ensure_directory(library_.state_dir));
+    ASSERT_TRUE(hui::library::save_favourites(library_.state_dir, {}));
+    library_.scanned = true;
+    hui::library::Title payload;
+    payload.id = "elf-0123456789ab";
+    payload.name = "Local tool";
+    payload.path = library_.state_dir + "/payloads/local-tool.elf";
+    payload.source = hui::library::Source::payload;
+    library_.titles.push_back(payload);
+    auto design = hui::concepts::make_library(context_);
+    send(*design, idle(), 1.1f);
+    for (int row = 0; row < 3; ++row)
+        send(*design, nav(Direction::down));
+    send(*design, nav(Direction::right));
+    send(*design, nav(Direction::right));
+    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::jump_next));
+    EXPECT_TRUE(played(Cue::favorite_on));
+    EXPECT_EQ(hui::library::load_favourites(library_.state_dir),
+              std::vector<std::string>{payload.id});
+    send(*design, press(hui::Action::menu));
+    EXPECT_TRUE(played(Cue::tab));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::jump_next));
+    EXPECT_TRUE(played(Cue::favorite_off));
+    send(*design, press(hui::Action::jump_next));
+    EXPECT_FALSE(played(Cue::favorite_on));
+    EXPECT_TRUE(hui::library::load_favourites(library_.state_dir).empty());
+    send(*design, press(hui::Action::menu));
+    send(*design, press(hui::Action::jump_next));
+    EXPECT_TRUE(played(Cue::favorite_on));
+    send(*design, press(hui::Action::r3));
+    EXPECT_TRUE(played(Cue::modal_open));
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::modal_close));
+    send(*design, nav(Direction::right));
+    EXPECT_TRUE(played(Cue::focus));
+    expect_drawable(*design);
+    send(*design, nav(Direction::left));
+    EXPECT_TRUE(played(Cue::focus));
+}
+
+TEST_F(LibraryDesign, R2OpensNativeCheatsPageAndBackRestoresTheGame)
+{
+    auto design = with_fixture(false);
+    send(*design, press(hui::Action::jump_next));
+    EXPECT_FALSE(played(Cue::select));
+    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::jump_next));
+    EXPECT_TRUE(played(Cue::select));
+    EXPECT_FALSE(played(Cue::modal_open));
+    send(*design, nav(Direction::right));
+    EXPECT_TRUE(played(Cue::focus));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::back));
+    send(*design, press(hui::Action::west));
+    EXPECT_TRUE(played(Cue::modal_open));
+}
+
+TEST_F(LibraryDesign, Ps3SquareEditsTheSelectedProfileOnlyAfterSave)
+{
+    const std::string root = ::testing::TempDir() + "orion-ps5sx3-controller";
+    ASSERT_TRUE(hui::save::ensure_directory(root));
+    ASSERT_TRUE(hui::save::ensure_directory(root + "/game_configs"));
+    const auto path = root + "/game_configs/config_BLUS12345.yml";
+    const std::string old = "Video:\n  Resolution Scale: 100\n";
+    ASSERT_TRUE(hui::save::write_atomic(path, old).empty());
+    library_.scanned = true;
+    hui::library::EmulatorApp app;
+    app.key = "ps5sx3";
+    app.title_id = "PPSA99303";
+    app.name = "PS5SX3";
+    app.root = root;
+    app.systems = {"Sony - PlayStation 3"};
+    library_.emulator.apps.push_back(app);
+    hui::library::Title game;
+    game.id = "rom-0123456789ab";
+    game.serial = "BLUS12345";
+    game.name = "Harbor Signal";
+    game.rom = root + "/USRDIR/EBOOT.BIN";
+    game.path = game.rom;
+    game.source = hui::library::Source::image;
+    game.system = "Sony - PlayStation 3";
+    game.launcher = app.title_id;
+    library_.titles.push_back(game);
+    auto design = hui::concepts::make_library(context_);
+    send(*design, idle(), 1.1f);
+    send(*design, nav(Direction::right));
+    send(*design, nav(Direction::right));
+    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::west));
+    ASSERT_TRUE(played(Cue::modal_open));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::confirm)); // stage 125 percent
+    EXPECT_TRUE(played(Cue::toggle));
+    std::string actual;
+    ASSERT_TRUE(hui::save::read_file(path, &actual));
+    EXPECT_EQ(actual, old);
+    send(*design, press(hui::Action::back)); // cancel the draft
+    send(*design, press(hui::Action::west));
+    send(*design, press(hui::Action::confirm)); // stage 125 percent again
+    hui::orion::GameProfile profile;
+    ASSERT_TRUE(profile.open(root, game.serial, ""));
+    for (const auto &setting : profile.settings())
+        if (!setting.hidden && setting.category == hui::orion::GameSettingsCategory::graphics)
+            send(*design, nav(Direction::down));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::saved));
+    ASSERT_TRUE(hui::save::read_file(path, &actual));
+    EXPECT_EQ(actual, "Video:\n  Resolution Scale: 125\n");
+    ASSERT_TRUE(hui::save::read_file(path + ".orion.bak", &actual));
+    EXPECT_EQ(actual, old);
+    send(*design, press(hui::Action::back));
+    send(*design, press(hui::Action::confirm)); // Queues the standalone emulator menu.
+    EXPECT_TRUE(played(Cue::select));
+    EXPECT_FALSE(played(Cue::error));
+    send(*design, press(hui::Action::back)); // Cancel before handing off on the host.
+    send(*design, press(hui::Action::west));
+    EXPECT_TRUE(played(Cue::modal_open));
+}
+
+TEST_F(LibraryDesign, Ps2SquareOpensTheSharedPerGamePanel)
+{
+    library_.scanned = true;
+    hui::library::EmulatorApp app;
+    app.key = "ps5sx2";
+    app.title_id = "PPSA99203";
+    app.name = "PS5SX2";
+    app.systems = {"Sony - PlayStation 2"};
+    library_.emulator.apps.push_back(app);
+    hui::library::Title game;
+    game.id = "rom-0123456789ab";
+    game.name = "Harbor Circuit";
+    game.rom = "/orion-test/Harbor Circuit.chd";
+    game.path = game.rom;
+    game.source = hui::library::Source::image;
+    game.system = "Sony - PlayStation 2";
+    game.launcher = app.title_id;
+    library_.titles.push_back(game);
+    auto design = hui::concepts::make_library(context_);
+    send(*design, idle(), 1.1f);
+    for (int i = 0; i < 3; ++i)
+        send(*design, nav(Direction::right));
+    send(*design, press(hui::Action::confirm));
+    // Triangle must open search even with an emulator game highlighted.
+    send(*design, press(hui::Action::north));
+    ASSERT_TRUE(played(Cue::modal_open));
+    send(*design, press(hui::Action::confirm)); // Enter the keyboard's first character.
+    send(*design, press(hui::Action::back));    // Close the keyboard and keep the filter.
+    ASSERT_TRUE(played(Cue::modal_close));
+    send(*design, press(hui::Action::back));    // Clear the filter inside the PS2 library.
+    send(*design, press(hui::Action::west));
+    ASSERT_TRUE(played(Cue::modal_open));
+    expect_drawable(*design);
+    send(*design, press(hui::Action::confirm)); // Stage renderer change without touching disk.
+    EXPECT_TRUE(played(Cue::toggle));
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::modal_close));
+}
+
+TEST_F(LibraryDesign, Ps2ContentExpandsAndSavesGroupsInline)
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::path(::testing::TempDir()) / "limitless-inline-ps2";
+    fs::remove_all(root);
+    fs::create_directories(root / "settings");
+    fs::create_directories(root / "cheats");
+    fs::create_directories(root / "patches");
+    const auto profile = root / "settings/Harbor.ini";
+    ASSERT_EQ(hui::save::write_atomic(profile.string(), "Patches/Enable=Keep\n"), "");
+    ASSERT_EQ(hui::save::write_atomic((root / "cheats/SLUS-12345.pnach").string(),
+                                     "[Health]\npatch=1,EE,00000000,word,00000000\n"), "");
+    ASSERT_EQ(hui::save::write_atomic((root / "patches/SLUS-12345.pnach").string(),
+                                     "[Widescreen]\npatch=1,EE,00000000,word,00000000\n"), "");
+
+    library_.scanned = true;
+    auto &app = library_.emulator.apps.emplace_back();
+    app.key = "ps5sx2";
+    app.name = "PS5SX2";
+    app.title_id = "PPSA99203";
+    app.root = root.string();
+    app.systems = {"Sony - PlayStation 2"};
+    auto &game = library_.titles.emplace_back();
+    game.id = "rom-0123456789ab";
+    game.name = "Harbor";
+    game.rom = (root / "Harbor.chd").string();
+    game.path = game.rom;
+    game.serial = "SLUS-12345";
+    game.system = app.systems.front();
+    game.launcher = app.title_id;
+    game.source = hui::library::Source::image;
+    auto design = hui::concepts::make_library(context_);
+    send(*design, idle(), 1.1f);
+    for (int i = 0; i < 3; ++i)
+        send(*design, nav(Direction::right));
+    send(*design, press(hui::Action::confirm));
+    send(*design, press(hui::Action::west));
+    ASSERT_TRUE(played(Cue::modal_open));
+    send(*design, nav(Direction::left));
+    for (int i = 0; i < 10; ++i)
+        send(*design, nav(Direction::down));
+    send(*design, nav(Direction::right));
+    send(*design, nav(Direction::down)); // Skip the general cheat toggle.
+    send(*design, nav(Direction::down)); // Skip Download.
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::focus)); // Expanded in place, without opening a menu.
+    send(*design, nav(Direction::down));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::toggle));
+    std::string contents;
+    ASSERT_TRUE(hui::save::read_file(profile.string(), &contents));
+    EXPECT_EQ(contents, "Patches/Enable=Keep\n");
+    send(*design, nav(Direction::down));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::saved));
+    ASSERT_TRUE(hui::save::read_file(profile.string(), &contents));
+    EXPECT_NE(contents.find("Cheats/Enable=Health"), std::string::npos);
+    EXPECT_NE(contents.find("Patches/Enable=Keep"), std::string::npos);
+    send(*design, nav(Direction::left));
+    send(*design, nav(Direction::down)); // Game Patches.
+    send(*design, nav(Direction::right));
+    send(*design, nav(Direction::down)); // Skip Download.
+    send(*design, press(hui::Action::confirm));
+    ASSERT_TRUE(played(Cue::focus));
+    send(*design, nav(Direction::down));
+    send(*design, press(hui::Action::confirm));
+    ASSERT_TRUE(played(Cue::toggle));
+    send(*design, nav(Direction::down));
+    send(*design, press(hui::Action::confirm));
+    EXPECT_TRUE(played(Cue::saved));
+    ASSERT_TRUE(hui::save::read_file(profile.string(), &contents));
+    EXPECT_NE(contents.find("Patches/Enable=Widescreen"), std::string::npos);
+    EXPECT_NE(contents.find("Cheats/Enable=Health"), std::string::npos);
+    fs::remove_all(root);
+}
+
+TEST_F(LibraryDesign, HubLaunchCanBeCancelledBeforeTheHelperRuns)
+{
+    auto design = with_fixture(false);
+    send(*design, press(hui::Action::confirm));       // expand PS5
+    send(*design, press(hui::Action::confirm), 0.1f); // launch the selected game
+    EXPECT_TRUE(played(Cue::select));
+    send(*design, press(hui::Action::back));
+    EXPECT_TRUE(played(Cue::back));
+    send(*design, nav(Direction::down));
+    EXPECT_TRUE(played(Cue::focus));
+}
 
 // A title's picture loaded again is a new texture (the old number goes to
 // the next picture loaded): its cover shows the new one at once, not the
@@ -90,7 +591,7 @@ TEST_F(LibraryDesign, TheEmulatorsTabShowsBeforeAnyGame)
     app.title_id = "PPSA90171";
     library_.emulator.apps.push_back(app);
     ASSERT_TRUE(library_.emulator.systems.empty());
-    auto design = hui::concepts::make_library(context_);
+    auto design = make_management_library();
     for (int i = 0; i < 5; ++i)
     {
         send(*design, press(hui::Action::page_next));
@@ -383,7 +884,7 @@ TEST_F(LibraryDesign, CrossMovesATitleToACustomTabAndItIsRemembered)
     EXPECT_EQ(hui::orion::load_prefs(dir).last_tab, "tab:" + rpgs);
 
     // A new Library opens on that tab again.
-    auto again = hui::concepts::make_library(context_);
+    auto again = make_management_library();
     send(*again, nav(Direction::right));
     EXPECT_TRUE(played(Cue::error));
 }
@@ -606,7 +1107,7 @@ TEST_F(LibraryDesign, ATabInsideAnotherIsItsSubTab)
     EXPECT_EQ(hui::orion::load_prefs(dir).last_tab, "games");
     // A new Library opens on Media inside Games again.
     send(*design, press(hui::Action::jump_next));
-    auto again = hui::concepts::make_library(context_);
+    auto again = make_management_library();
     expect_drawable(*again);
 }
 
@@ -767,7 +1268,7 @@ TEST_F(LibraryDesign, DeletingAGameFileWantsCrossHeld)
     gba.short_name = "GBA";
     gba.games = 1;
     library_.emulator.systems.push_back(gba);
-    auto design = hui::concepts::make_library(context_);
+    auto design = make_management_library();
     // All, Games, Homebrew, Media, Favourites, Emulators: Doomed alone.
     for (int i = 0; i < 5; ++i)
         send(*design, press(hui::Action::page_next));
@@ -820,7 +1321,7 @@ TEST_F(LibraryDesign, AHelperRemovalIsAppliedWhenOrionOpens)
 
     ASSERT_TRUE(
         hui::save::write_atomic(dir + "/remove-result.txt", "home 1 PPSA90103\t\n").empty());
-    auto again = hui::concepts::make_library(context_);
+    auto again = make_management_library();
     const hui::orion::LibraryPrefs prefs = hui::orion::load_prefs(dir);
     ASSERT_EQ(prefs.hidden_titles.size(), 1u);
     EXPECT_EQ(prefs.hidden_titles.front(), "PPSA90103");
@@ -829,7 +1330,7 @@ TEST_F(LibraryDesign, AHelperRemovalIsAppliedWhenOrionOpens)
     ASSERT_TRUE(hui::save::write_atomic(dir + "/remove-result.txt",
                                         "erase 0 PPSA90104\tShadowMountPlus said no\n")
                     .empty());
-    auto third = hui::concepts::make_library(context_);
+    auto third = make_management_library();
     EXPECT_EQ(hui::orion::load_prefs(dir).hidden_titles.size(), 1u);
     expect_drawable(*third);
 }
@@ -904,7 +1405,7 @@ class LibraryWithRetroArch : public LibraryDesign
                 library_.emulator = hui::library::scan_retroarch(title, &library_.titles);
         }
         library_.scanned = true;
-        return hui::concepts::make_library(context_);
+        return make_management_library();
     }
 };
 
@@ -1050,7 +1551,7 @@ TEST_F(LibraryDesign, TriangleOpensTheKeyboardAndCircleClosesIt)
 TEST_F(LibraryDesign, AnEmptyLibraryShowsWhereItLookedAndIgnoresInput)
 {
     library_.scanned = true;
-    auto design = hui::concepts::make_library(context_);
+    auto design = make_management_library();
     send(*design, nav(Direction::right));
     EXPECT_TRUE(last_cues_.empty());
     expect_drawable(*design);

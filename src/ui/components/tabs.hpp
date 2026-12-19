@@ -38,6 +38,8 @@ enum class TabWidth : std::uint8_t
 
 struct TabBarStyle : ComponentStyle
 {
+    float focus_zoom = 0.0f; // temporary scale added on focus
+
     // ---- geometry ----
     TabKind kind = TabKind::pill;
     TabWidth width = TabWidth::fit;
@@ -158,6 +160,7 @@ class TabBar
     tween::Spring focus_amount_{1.0f, 0.0f, 1.0f};
     Pulse refusal_;
     Pulse change_;
+    FocusZoom focus_zoom_;
 };
 
 } // namespace hui::ui

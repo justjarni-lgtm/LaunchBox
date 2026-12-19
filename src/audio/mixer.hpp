@@ -67,7 +67,8 @@ class Mixer
   public:
     static constexpr std::size_t kVoices = 32;
     static constexpr std::size_t kQueue = 256;
-    static constexpr std::size_t kStreams = 2;     // music decks, for crossfades
+    static constexpr std::size_t kPreviewStream = 2;
+    static constexpr std::size_t kStreams = 3;     // two music decks and the gameplay preview
     static constexpr std::size_t kMaxGrain = 1024; // frames per render call
 
     Mixer();
@@ -174,7 +175,7 @@ class Mixer
     std::atomic<int> active_{0};
     std::atomic<std::uint64_t> dropped_{0};
     std::array<StreamRing *, kStreams> streams_{};
-    std::array<bool, kStreams> stream_on_music_{true, true};
+    std::array<bool, kStreams> stream_on_music_{true, true, false};
     std::array<float, kStreams> stream_gain_{};
     std::array<float, kStreams> stream_target_{};
     std::array<float, kStreams> stream_step_{};

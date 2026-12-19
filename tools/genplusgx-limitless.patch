@@ -1,0 +1,190 @@
+diff --git a/ps5/coreorbis/main-boot.cpp b/ps5/coreorbis/main-boot.cpp
+index 468015e..41900d2 100644
+--- a/ps5/coreorbis/main-boot.cpp
++++ b/ps5/coreorbis/main-boot.cpp
+@@ -33,6 +33,7 @@
+ #include "netfs.h"
+ 
+ #include <cstdio>
++#include <cstring>
+ #include <cstdlib>
+ #include <cstring>
+ #include <pthread.h>
+@@ -48,7 +49,7 @@
+ 
+ namespace
+ {
+-void WritePid()
++[[maybe_unused]] void WritePid()
+ {
+ 	const std::string path = OrbisRoot() + "/pid.txt";
+ 	if (FILE* f = fopen(path.c_str(), "w"))
+@@ -135,7 +136,7 @@ bool PlayGame(const std::string& rom, bool from_command_line)
+ 
+ // Once a day the helper looks for a newer release on GitHub (ProsperoUpdate.h); when there is one, it says so in a
+ // notification (Settings, SYSTEM, Updates installs it). <root>/update-check.txt holds the time of the last look.
+-void AutoCheckUpdates()
++[[maybe_unused]] void AutoCheckUpdates()
+ {
+ 	const std::string stamp = OrbisRoot() + "/update-check.txt";
+ 	long long last = 0;
+@@ -168,7 +169,7 @@ void AutoCheckUpdates()
+ 	OrbisLogClose();
+ 	fflush(stdout);
+ 	fflush(stderr);
+-	const int rc = sceSystemServiceLoadExec("exit", nullptr);
++	const int rc = sceSystemServiceLoadExec("/app0/eboot.bin", nullptr);
+ 	if (rc == 0)
+ 		for (int i = 0; i < 100; i++)
+ 			usleep(100 * 1000);
+@@ -182,7 +183,7 @@ struct Args
+ 	int status;
+ };
+ 
+-int Run(int argc, char** argv)
++int Run(int, char**)
+ {
+ 	setvbuf(stdout, nullptr, _IOLBF, 0);
+ 	crashlog::Install();
+@@ -190,29 +191,34 @@ int Run(int argc, char** argv)
+ 	OrbisLog("[boot] Genesis Plus GX PS5 %s, Genesis Plus GX %s (built %s %s), pid %d", GENPLUS_PS5_VERSION, GENPLUS_CORE_VERSION, __DATE__,
+ 		__TIME__, int(getpid()));
+ 
+-	// Covers first, as PS5SX2 (orbis_frontend_prefetch_covers, 30 s, before its jailbreak): HTTPS works here,
+-	// and after the jailbreak it failed on the console (fe_prefetch.h).
+-	const fe::PrefetchResult prefetch = fe::PrefetchCovers(30.0);
+-
+-	// out of the sandbox, like PS5SX2: before it the app sees no /data and no USB drives
+-	GENPLUS_STAGE(Boot, "jailbreak");
+-	std::string how;
+-	const bool freed = jailbreak::RequestForSelf(how);
+-	OrbisLog("[boot] jailbreak: %s", freed ? how.c_str() : "nobody answered");
++	constexpr char request[] = "/app0/genplusgx/launch-once.txt";
++	char path[4096]{}, id[32]{};
++	FILE* input = fopen(request, "r");
++	if (!input)
++		return 1;
++	const bool read = fgets(path, sizeof(path), input) != nullptr;
++	unsetenv("LIMITLESS_GENESIS_PROFILE_ID");
++	const bool has_id = read && fgets(id, sizeof(id), input);
++	if (has_id && strlen(id) == 17 && id[16] == '\n' &&
++	    strncmp(id, "rom-", 4) == 0 && strspn(id + 4, "0123456789abcdef") == 12)
++	{
++		id[16] = '\0';
++		setenv("LIMITLESS_GENESIS_PROFILE_ID", id, 1);
++	}
++	fclose(input);
++	if (unlink(request) != 0 || !read || path[0] != '/')
++		return 1;
++	char* newline = strchr(path, '\n');
++	if (!newline || strchr(path, '\r'))
++		return 1;
++	*newline = 0;
++	if (!OrbisIsFile(path))
++		return 1;
+ 	const bool have_data = OrbisPathsInit();
+-	OrbisLogOpen(); // also writes the lines above
+-	fe::SavePrefetched(prefetch);
+-	fe::RememberPrefetch(prefetch);
+-	// the shelf downloads nothing after the jailbreak (PS5SX2's download_usb_only); without one (the host
+-	// tests, no helper) it still does
+-	fe::SetShelfDownloads(!freed);
++	OrbisLogOpen();
++	fe::SetShelfDownloads(false);
+ 	if (!have_data)
+ 		OrbisLog("[boot] can't create %s: no access to /data", OrbisRoot().c_str());
+-	else
+-	{
+-		WritePid();
+-		AutoCheckUpdates();
+-	}
+ 	fe::Config().Load();
+ 
+ 	if (have_data)
+@@ -269,19 +275,7 @@ int Run(int argc, char** argv)
+ 		return 1;
+ 	}
+ 
+-	const bool from_command_line = argc > 1 && argv[1] && OrbisIsFile(argv[1]);
+-	std::string rom = from_command_line ? argv[1] : "";
+-	for (;;)
+-	{
+-		if (rom.empty())
+-			rom = fe::Shelf();
+-		if (rom.empty())
+-			break; // OPTIONS on the shelf
+-		const bool again = PlayGame(rom, from_command_line);
+-		rom.clear();
+-		if (!again)
+-			break;
+-	}
++	PlayGame(path, true);
+ 
+ 	OrbisLog("[boot] leaving");
+ 	fe::ShelfShutdown();
+diff --git a/ps5/frontend/fe_emu.cpp b/ps5/frontend/fe_emu.cpp
+index e3fad2e..4971be3 100644
+--- a/ps5/frontend/fe_emu.cpp
++++ b/ps5/frontend/fe_emu.cpp
+@@ -1566,16 +1566,29 @@ FrameResult RunFrame()
+ 
+ 	// -- hot keys (player 1)
+ 	ps5input::Poll();
+-	const uint32_t raw = ps5input::Pad(0).raw_buttons;
++	const auto& controller = ps5input::Pad(0);
++	const uint32_t raw = controller.raw_buttons;
++	uint32_t exit_buttons = raw;
++	if (controller.l2 >= 200) exit_buttons |= SCE_PAD_BUTTON_L2;
++	if (controller.r2 >= 200) exit_buttons |= SCE_PAD_BUTTON_R2;
++	constexpr uint32_t return_chord = SCE_PAD_BUTTON_L1 | SCE_PAD_BUTTON_R1 |
++	                                SCE_PAD_BUTTON_L2 | SCE_PAD_BUTTON_R2 |
++	                                SCE_PAD_BUTTON_L3 | SCE_PAD_BUTTON_R3;
++	if ((exit_buttons & return_chord) == return_chord)
++		return FrameResult::Stopped;
++
+ 	if (g.wait_release)
+ 	{
+-		g.wait_release = (raw & (SCE_PAD_BUTTON_L3 | SCE_PAD_BUTTON_R3 | SCE_PAD_BUTTON_CROSS | SCE_PAD_BUTTON_CIRCLE)) != 0;
++		g.wait_release = (raw & (SCE_PAD_BUTTON_L3 | SCE_PAD_BUTTON_R3 | SCE_PAD_BUTTON_CROSS |
++		                         SCE_PAD_BUTTON_CIRCLE | SCE_PAD_BUTTON_L1 | SCE_PAD_BUTTON_OPTIONS)) != 0;
+ 		g.prev_p1 = raw;
+ 	}
+ 	const uint32_t pressed = raw & ~g.prev_p1;
+ 	g.prev_p1 = raw;
+-	const uint32_t menu_combo = SCE_PAD_BUTTON_L3 | SCE_PAD_BUTTON_R3;
+-	if ((raw & menu_combo) == menu_combo && (pressed & menu_combo))
++	constexpr uint32_t menu_combo = SCE_PAD_BUTTON_L3 | SCE_PAD_BUTTON_R3;
++	constexpr uint32_t limitless_menu = SCE_PAD_BUTTON_L1 | SCE_PAD_BUTTON_OPTIONS;
++	if (((raw & limitless_menu) == limitless_menu && (pressed & limitless_menu)) ||
++	    ((raw & menu_combo) == menu_combo && (pressed & menu_combo)))
+ 		return FrameResult::OpenMenu;
+ 
+ 	const bool l2 = (raw & SCE_PAD_BUTTON_L2) != 0;
+diff --git a/ps5/frontend/fe_settings.cpp b/ps5/frontend/fe_settings.cpp
+index 6c1eaab..9fb53be 100644
+--- a/ps5/frontend/fe_settings.cpp
++++ b/ps5/frontend/fe_settings.cpp
+@@ -180,6 +180,9 @@ void Settings::Save() const
+ 	if (g_game_active && g_game_own)
+ 	{
+ 		// the game's keys to its own file; the global file keeps the global values of those keys
++		const auto slash = g_game_ini.find_last_of('/');
++		if (slash != std::string::npos)
++			OrbisMkdirs(g_game_ini.substr(0, slash));
+ 		SaveTo(g_game_ini, true);
+ 		Settings global = *this;
+ 		CopyGameKeys(global, g_global);
+@@ -262,6 +265,13 @@ void BeginGame(const std::string& game_ini)
+ 	g_global = Config();
+ 	Settings own = Config();
+ 	g_game_own = own.LoadFrom(game_ini);
++	if (const char* id = getenv("LIMITLESS_GENESIS_PROFILE_ID");
++	    id && strlen(id) == 16 && strncmp(id, "rom-", 4) == 0 &&
++	    strspn(id + 4, "0123456789abcdef") == 12)
++	{
++		g_game_ini = OrbisRoot() + "/game-settings/" + id + ".ini";
++		g_game_own = own.LoadFrom(g_game_ini) || g_game_own;
++	}
+ 	if (g_game_own)
+ 	{
+ 		CopyGameKeys(Config(), own);

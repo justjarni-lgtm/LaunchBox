@@ -99,6 +99,8 @@ void Shell::show(std::size_t index, bool animate)
         return;
     previous_ = current_;
     current_ = index;
+    context_.gameplay_preview_path.clear();
+    context_.background_video_path.clear();
     concepts_[current_]->enter();
     banner_ = kBannerSeconds;
     if (animate)
@@ -116,7 +118,14 @@ void Shell::set_info_open(bool open)
 
 Shell::~Shell()
 {
-    for (PictureLoad *load : {&backdrop_, &wallpaper_})
+    if (preview_audio_)
+        preview_audio_->set_paused(true);
+    for (auto *video : {&video_preview_, &background_video_})
+        video->cancel = true;
+    for (auto *video : {&video_preview_, &background_video_})
+        if (video->worker.joinable())
+            video->worker.join();
+    for (PictureLoad *load : {&backdrop_, &wallpaper_, &gameplay_preview_})
     {
         load->cancel = true; // a worker waiting for room in its queue stops
         if (load->worker.joinable())
@@ -124,17 +133,15 @@ Shell::~Shell()
     }
 }
 
-bool Shell::stream_frames(PictureLoad &load, const std::string &bytes,
-                          const library::AnimationPlan &plan, const std::string &wanted,
-                          bool bounded)
+bool Shell::stream_frames(PictureLoad &load, const std::string &wanted, bool bounded,
+                          const std::function<bool(library::Image *, int *)> &next)
 {
     // On the console the worker waits while this much is queued: the app's
     // heap is a fixed 128 MiB, and each frame leaves it once uploaded.
     constexpr std::size_t kQueued = 8u << 20;
-    library::AnimationDecoder decoder;
     library::Image frame;
     int delay = 0;
-    if (!decoder.open(bytes, plan.factor) || !decoder.next(&frame, &delay))
+    if (!next(&frame, &delay) || load.cancel.load())
         return false;
     {
         const std::lock_guard<std::mutex> lock(load.mutex);
@@ -149,7 +156,7 @@ bool Shell::stream_frames(PictureLoad &load, const std::string &bytes,
         load.frames.emplace_back(std::move(frame), delay);
     }
     int count = 1;
-    while (count < library::kAnimationFrames && !load.cancel.load() && decoder.next(&frame, &delay))
+    while (count < library::kAnimationFrames && !load.cancel.load() && next(&frame, &delay))
     {
         while (bounded && !load.cancel.load())
         {
@@ -171,22 +178,20 @@ bool Shell::stream_frames(PictureLoad &load, const std::string &bytes,
         const std::lock_guard<std::mutex> lock(load.mutex);
         load.moving_done = true;
     }
-    const std::string note = "backdrop moving: " + std::to_string(plan.width) + "x" +
-                             std::to_string(plan.height) + ", " + std::to_string(count) +
-                             " frames" + (load.cancel.load() ? " (stopped)" : "");
+    const std::string note = "Moving preview: " + std::to_string(count) + " frames";
     sys::art_trace(note.c_str());
     return true;
 }
 
 void Shell::load_picture(PictureLoad &load, const std::string &path, int version, int size,
-                         bool may_move)
+                         bool may_move, bool gameplay_clip)
 {
     const std::string wanted = path + "\n" + std::to_string(version);
     // A moving picture decodes for as long as it has frames: a new choice
     // (or none) stops it rather than waiting for it.
     if (load.busy.load() && wanted != load.decoding)
         load.cancel = true;
-    if (path.empty() || wanted == load.decoding || load.busy.load())
+    if (path.empty() || load.busy.load() || (wanted == load.decoding && !load.cancel.load()))
         return;
     if (load.worker.joinable())
         load.worker.join();
@@ -199,23 +204,43 @@ void Shell::load_picture(PictureLoad &load, const std::string &path, int version
     }
     load.busy = true;
     const bool bounded = sys::on_console();
-    const auto work = [&load, path, wanted, size, may_move, bounded]
+    const auto work = [&load, path, wanted, size, may_move, bounded, gameplay_clip]
     {
         std::string bytes;
         library::Image image;
-        const bool read = save::read_file(path, &bytes, library::kAnimationFile);
+        constexpr std::size_t kClipFileLimit = 8u << 20;
+        bool read = false;
+        if (gameplay_clip && path.ends_with(".url"))
+        {
+            std::string url;
+            if (save::read_file(path, &url, 2048))
+            {
+                while (!url.empty() && (url.back() == '\n' || url.back() == '\r'))
+                    url.pop_back();
+                if (url.starts_with("https://") &&
+                    url.find_first_of(" \t\r\n") == std::string::npos)
+                    read = sys::http_preview(url, kClipFileLimit, &bytes, load.cancel);
+            }
+        }
+        else
+            read = save::read_file(path, &bytes,
+                                   gameplay_clip ? kClipFileLimit : library::kAnimationFile);
         library::AnimationInfo info;
         library::AnimationPlan plan;
         // One that cannot fit the caps (library/animation.hpp) shows its
         // first frame, still; ORION's picture browser refuses those anyway.
+        library::AnimationDecoder decoder;
         if (read && may_move && library::probe_animation(bytes, &info) &&
             library::plan_animation(info, &plan) == library::AnimationRefusal::none &&
-            stream_frames(load, bytes, plan, wanted, bounded))
+            (!gameplay_clip || (plan.bytes <= (24u << 20) && !load.cancel.load())) &&
+            decoder.open(bytes, plan.factor) &&
+            stream_frames(load, wanted, bounded, [&](library::Image *frame, int *delay)
+                          { return decoder.next(frame, delay); }))
         {
             load.busy = false;
             return;
         }
-        const bool ok = read && library::decode_png(bytes, size, &image);
+        const bool ok = !gameplay_clip && read && library::decode_png(bytes, size, &image);
         // Which pictures came in, in the console's step log.
         const std::string note =
             "backdrop " + path +
@@ -248,6 +273,143 @@ void Shell::load_backdrop()
     // whole, so it keeps the screen's size.
     load_picture(backdrop_, context_.backdrop_path, 0, 1280, false);
     load_picture(wallpaper_, context_.wallpaper_path, context_.wallpaper_version, 1920, true);
+}
+
+void Shell::update_video_preview(const std::string &path, float dt, float seek, bool background)
+{
+    auto &video = background ? background_video_ : video_preview_;
+    auto *audio = background ? nullptr : preview_audio_;
+    const bool paused = !background && context_.gameplay_preview_paused;
+    if (video.path != path)
+    {
+        if (background)
+            context_.background_video_finished = false;
+        video.path = path;
+        video.position = 0.0f;
+        video.restart = !path.empty();
+        video.cancel = true;
+        video.presented_end = 0.0f;
+    }
+    if (path.empty())
+    {
+        if (audio)
+            audio->set_paused(true);
+        if (background)
+            context_.background_video_failed = false;
+        else
+            context_.gameplay_preview_failed = false;
+        const std::lock_guard<std::mutex> lock(video.mutex);
+        video.frames.clear();
+        return;
+    }
+
+    {
+        const std::lock_guard<std::mutex> lock(video.mutex);
+        if (seek != 0.0f && !video.restart)
+        {
+            const float end = video.duration > 0.0f ? std::max(0.0f, video.duration - 0.5f)
+                                                    : std::max(video.position, video.presented_end);
+            video.position = std::clamp(video.position + seek, 0.0f, end);
+            video.presented_end = 0.0f;
+            video.cancel = true;
+            video.restart = true;
+        }
+        if (!video.restart && !paused)
+        {
+            if (!video.frames.empty())
+            {
+                const float available = video.frames.back().timestamp;
+                // Present the first frame after a seek even if it lands just
+                // past the requested timestamp.
+                if (video.presented_end == 0.0f)
+                    video.position = std::max(video.position, video.frames.front().timestamp);
+                video.position = std::max(video.position, std::min(video.position + dt, available));
+            }
+            else if (video.presented_end > 0.0f)
+            {
+                video.position = std::min(video.position + dt, video.presented_end);
+                if (!video.busy.load() && video.position >= video.presented_end)
+                {
+                    if (background && context_.background_video_once)
+                        context_.background_video_finished = true;
+                    else
+                    {
+                        video.position = 0.0f;
+                        video.restart = true;
+                    }
+                }
+            }
+        }
+        if (!background)
+        {
+            context_.gameplay_preview_duration = video.restart ? 0.0f : video.duration;
+            context_.gameplay_preview_elapsed = video.position;
+        }
+    }
+    if (background)
+        context_.background_video_failed = !video.restart && video.failed.load();
+    else
+        context_.gameplay_preview_failed = !video.restart && video.failed.load();
+    if (audio)
+        audio->set_paused(video.restart || video.presented_end == 0.0f || paused);
+    if (!video.restart || video.busy.load())
+        return;
+
+    if (video.worker.joinable())
+        video.worker.join();
+    if (audio)
+        audio->discard_buffered();
+    {
+        const std::lock_guard<std::mutex> lock(video.mutex);
+        video.frames.clear();
+        video.duration = 0.0f;
+    }
+    video.presented_end = 0.0f;
+    video.restart = false;
+    video.cancel = false;
+    video.failed = false;
+    video.busy = true;
+    video.worker = std::thread(
+        [&video, path, start = video.position, ring = audio, background,
+         presentation = background && context_.background_video_once]
+        {
+            bool decoded = false;
+            library::VideoPreviewDecoder decoder;
+            if (decoder.open(path, video.cancel, start, ring, presentation))
+            {
+                {
+                    const std::lock_guard<std::mutex> lock(video.mutex);
+                    video.duration = decoder.duration();
+                }
+                while (!video.cancel.load())
+                {
+                    bool room = false;
+                    {
+                        const std::lock_guard<std::mutex> lock(video.mutex);
+                        room = video.frames.size() < (background ? 3u : 8u);
+                    }
+                    if (!room)
+                    {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+                        continue;
+                    }
+                    VideoFrame frame;
+                    if (!decoder.next(&frame.image, &frame.delay_ms, &frame.timestamp))
+                        break;
+                    decoded = true;
+                    const std::lock_guard<std::mutex> lock(video.mutex);
+                    if (!video.cancel.load())
+                        video.frames.push_back(std::move(frame));
+                }
+            }
+            if (!decoded && !video.cancel.load())
+            {
+                video.failed = true;
+                const auto note = "MP4 preview could not be decoded: " + path;
+                sys::art_trace(note.c_str());
+            }
+            video.busy = false;
+        });
 }
 
 void Shell::update(const InputFrame &input, float dt)
@@ -300,6 +462,39 @@ void Shell::update(const InputFrame &input, float dt)
     load_backdrop();
     // A moving background holds its first frame for reduced motion.
     wallpaper_.clock.advance(settings_.reduced_motion ? 0.0f : dt);
+    const float seek = std::exchange(context_.gameplay_preview_seek, 0.0f);
+    const bool mp4 = context_.gameplay_preview_path.ends_with(".mp4") ||
+                     context_.gameplay_preview_path.ends_with(".MP4");
+    update_video_preview(mp4 ? context_.gameplay_preview_path : std::string(), dt, seek);
+    update_video_preview(context_.background_video_path, dt * context_.background_video_speed, 0.0f,
+                         true);
+    if (mp4)
+        load_picture(gameplay_preview_, {}, 0, 640, true, true);
+    else
+    {
+        load_picture(gameplay_preview_, context_.gameplay_preview_path, 0, 640, true, true);
+        auto &preview_clock = gameplay_preview_.clock;
+        if (!context_.gameplay_preview_paused)
+            preview_clock.advance(dt);
+        float elapsed = preview_clock.into;
+        float buffered = 0.0f;
+        for (std::size_t i = 0; i < preview_clock.delays.size(); ++i)
+        {
+            const float seconds = preview_clock.delays[i] / 1000.0f;
+            buffered += seconds;
+            if (i < preview_clock.frame)
+                elapsed += seconds;
+        }
+        if (seek != 0.0f && buffered > 0.0f)
+        {
+            elapsed = std::clamp(elapsed + seek, 0.0f, std::max(0.0f, buffered - 0.001f));
+            preview_clock.frame = 0;
+            preview_clock.into = 0.0f;
+            preview_clock.advance(elapsed);
+        }
+        context_.gameplay_preview_elapsed = elapsed;
+        context_.gameplay_preview_duration = preview_clock.complete ? buffered : 0.0f;
+    }
 
     if (context_.settings_changed)
     {
@@ -447,7 +642,7 @@ void Shell::draw_chrome()
                        false, layout);
         if (!version_.empty())
         {
-            std::snprintf(text, sizeof(text), "ORION Media Center %s", version_.c_str());
+            std::snprintf(text, sizeof(text), "Limitless %s", version_.c_str());
             ui::text(chrome_, fonts_.regular, text, left, 952, 18, white.with_alpha(0.4f));
         }
         chrome_.pop_opacity();

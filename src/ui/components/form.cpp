@@ -582,6 +582,7 @@ Event Form::handle(const InputFrame &input, Feedback &feedback)
 void Form::update(float dt)
 {
     age_ += dt;
+    focus_zoom_.update(active_ ? focus_id() : -1, dt);
     // Every frame, so a style change (compact, a new row height) re-flows the
     // form by itself, with the highlight and the scroll gliding to their new
     // places.
@@ -897,7 +898,9 @@ void Form::draw(Canvas &canvas) const
                                   tween::clamp01(danger));
         }
         // The highlight is kept in content space; bring it to the screen here.
-        list.push_transform(1.0f, 0.0f, 0.0f, in.x, in.y - scroll);
+        const Rect plate = highlight_.rect(canvas.time);
+        const float zoom = focus_zoom_.scale(style.focus_zoom, style.reduced_motion || !active_);
+        list.push_transform(zoom, plate.cx(), plate.cy(), in.x, in.y - scroll);
         highlight_.draw(canvas, style, look, (0.35f + 0.65f * active) * entrance(focus_));
         list.pop_transform();
     }
@@ -913,7 +916,9 @@ void Form::draw(Canvas &canvas) const
         if (alpha <= 0.0f || rect.y > in.y + in.h || rect.y + rect.h < in.y)
             continue;
         list.push_opacity(alpha);
-        list.push_transform(1.0f, 0.0f, 0.0f, 0.0f,
+        const float zoom =
+            focus_zoom_.scale(style.focus_zoom, style.reduced_motion || !active_ || i != focus_);
+        list.push_transform(zoom, rect.cx(), rect.cy(), 0.0f,
                             style.reduced_motion ? 0.0f : 18.0f * (1.0f - arrived));
         const float focus =
             highlight_.coverage({0.0f, tops_[static_cast<std::size_t>(i)], in.w, rect.h}) * active;

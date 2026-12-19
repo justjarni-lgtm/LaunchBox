@@ -1,0 +1,238 @@
+diff --git a/src/app.c b/src/app.c
+index 2260774..1e832aa 100644
+--- a/src/app.c
++++ b/src/app.c
+@@ -46,6 +46,36 @@ static int game_count, chosen, top_row;
+ static char games_folder[200], saves_folder[200], message[200];
+ static uint32_t *px;
+ 
++#ifdef CAPY_PS5
++static char direct_profile[240];
++int sceSystemServiceLoadExec(const char *path, const char **arguments);
++
++static int read_launch(char *rom, size_t size) {
++    const char *request = "/app0/capymobile/launch-once.txt";
++    FILE *file = fopen(request, "r");
++    if (!file) return 0;
++    char id[32];
++    const int read = fgets(rom, size, file) && fgets(id, sizeof(id), file);
++    fclose(file);
++    if (unlink(request) != 0 || !read || rom[0] != '/' ||
++        strlen(id) != 17 || id[16] != '\n' || strncmp(id, "rom-", 4) ||
++        strspn(id + 4, "0123456789abcdef") != 12)
++        return 0;
++    char *newline = strchr(rom, '\n');
++    if (!newline) return 0;
++    *newline = 0;
++    const char *ext = strrchr(rom, '.');
++    struct stat info;
++    if (!ext || strcasecmp(ext, ".jar") || stat(rom, &info) || !S_ISREG(info.st_mode))
++        return 0;
++    id[16] = 0;
++    mkdir("/data/capy-mobile", 0777);
++    mkdir("/data/capy-mobile/game-settings", 0777);
++    snprintf(direct_profile, sizeof(direct_profile), "/data/capy-mobile/game-settings/%s.ini", id);
++    return 1;
++}
++#endif
++
+ // ---------- folders ----------
+ 
+ static int writable(const char *folder) {
+@@ -380,29 +410,46 @@ static const char *const screens[] = {
+ // and whether it runs at a phone's speed or as fast as the console goes.
+ typedef struct { int screen, turbo; } Choice;
+ 
+-static Choice saved_choice(const Game *game) {
+-    Choice choice = {0, 0};
+-    char path[420], line[40];
+-    snprintf(path, sizeof(path), "%s/%s.set", saves_folder, game->file);
++static void read_choice(const char *path, Choice *choice) {
++    char line[40];
+     FILE *file = fopen(path, "r");
+-    if (!file) return choice;
++    if (!file) return;
+     while (fgets(line, sizeof(line), file)) {
+         line[strcspn(line, "\r\n")] = 0;
+         for (int i = 0; i < SCREENS; ++i)
+-            if (!strncmp(line, "screen=", 7) && !strcmp(line + 7, screens[i])) choice.screen = i;
+-        if (!strcmp(line, "speed=turbo")) choice.turbo = 1;
++            if (!strncmp(line, "screen=", 7) && !strcmp(line + 7, screens[i])) choice->screen = i;
++        if (!strcmp(line, "speed=turbo")) choice->turbo = 1;
++        if (!strcmp(line, "speed=phone")) choice->turbo = 0;
++        if (!strcmp(line, "picture=full")) tall = 1;
++        if (!strcmp(line, "picture=sharp")) tall = 0;
+     }
+     fclose(file);
++}
++
++static Choice saved_choice(const Game *game) {
++    Choice choice = {0, 0};
++    tall = 0;
++    char path[420];
++    snprintf(path, sizeof(path), "%s/%s.set", saves_folder, game->file);
++    read_choice(path, &choice);
++#ifdef CAPY_PS5
++    if (direct_profile[0]) read_choice(direct_profile, &choice);
++#endif
+     return choice;
+ }
+ 
+ static void save_choice(const Game *game, Choice choice) {
+     char path[420];
+     snprintf(path, sizeof(path), "%s/%s.set", saves_folder, game->file);
+-    if (!choice.screen && !choice.turbo) { unlink(path); return; }
++#ifdef CAPY_PS5
++    if (direct_profile[0]) snprintf(path, sizeof(path), "%s", direct_profile);
++    else
++#endif
++    if (!choice.screen && !choice.turbo && !tall) { unlink(path); return; }
+     FILE *file = fopen(path, "w");
+     if (!file) return;
+-    fprintf(file, "screen=%s\nspeed=%s\n", screens[choice.screen], choice.turbo ? "turbo" : "phone");
++    fprintf(file, "screen=%s\nspeed=%s\npicture=%s\n", screens[choice.screen],
++            choice.turbo ? "turbo" : "phone", tall ? "full" : "sharp");
+     fclose(file);
+ }
+ 
+@@ -473,9 +520,12 @@ static uint32_t repeated(uint32_t pad, uint32_t previous) {
+ 
+ // ---------- the game ----------
+ 
+-static void play(Game *game) {
++static void play(Game *game, const char *selected_path) {
+     char path[400];
+-    snprintf(path, sizeof(path), "%s/%s", games_folder, game->file);
++    if (!selected_path) {
++        snprintf(path, sizeof(path), "%s/%s", games_folder, game->file);
++        selected_path = path;
++    }
+     px = begin_frame();
+     fill(0, 0, WIDTH, HEIGHT, 0x0a1018);
+     centred(WIDTH / 2, 500, 4, "STARTING...", DIM);
+@@ -487,7 +537,7 @@ static void play(Game *game) {
+              choice.turbo ? "turbo" : "phone");
+     core_screen(screens[choice.screen]);
+     core_speed(choice.turbo);
+-    if (core_load(path)) {
++    if (core_load(selected_path)) {
+         snprintf(message, sizeof(message), "%.60s DID NOT START", game->name);
+         log_line("game: it did not start: %s", core_problem());
+         return;
+@@ -499,9 +549,18 @@ static void play(Game *game) {
+     for (;;) {
+         uint32_t pad = read_buttons(), pressed = menu ? repeated(pad, previous) : pad & ~previous;
+         previous = pad;
++        const uint32_t return_chord = PAD_L1 | PAD_R1 | PAD_L2 | PAD_R2 | PAD_L3 | PAD_R3;
++        if ((pad & return_chord) == return_chord)
++            break;
+         px = begin_frame();
+         if (!menu) {
+-            if (pressed & PAD_OPTIONS) { menu = 1; item = 0; audio_quiet(); continue; }
++            const uint32_t menu_chord = PAD_L1 | PAD_OPTIONS;
++            if ((pressed & PAD_OPTIONS) || ((pad & menu_chord) == menu_chord && (pressed & menu_chord))) {
++                menu = 1;
++                item = 0;
++                audio_quiet();
++                continue;
++            }
+             core_run(phone_keys(pad));
+             ++frames;
+             if (core_ended()) break;
+@@ -526,7 +585,10 @@ static void play(Game *game) {
+                 }
+             } else if (pressed & PAD_CROSS) {
+                 if (item == MENU_RESUME) close_menu = 1;
+-                if (item == MENU_SIZE) tall = !tall;
++                if (item == MENU_SIZE) {
++                    tall = !tall;
++                    save_choice(game, (Choice){screen_was, choice.turbo});
++                }
+                 if (item == MENU_EXIT) break;
+                 if (item == MENU_RESTART) restart = close_menu = 1;
+             }
+@@ -540,7 +602,7 @@ static void play(Game *game) {
+             if (restart) {
+                 core_unload();
+                 core_screen(screens[choice.screen]);
+-                if (core_load(path)) { snprintf(message, sizeof(message), "%.60s DID NOT START", game->name); return; }
++                if (core_load(selected_path)) { snprintf(message, sizeof(message), "%.60s DID NOT START", game->name); return; }
+                 shown_w = shown_h = 0;
+             }
+             draw_game(game, 2);
+@@ -567,12 +629,20 @@ static void play(Game *game) {
+ 
+ static void *app(void *unused) {
+     (void)unused;
++#ifdef CAPY_PS5
++    char path[4096];
++    if (!read_launch(path, sizeof(path))) return NULL;
++#endif
+     int screen = screen_open();
+     if (screen) {
+         char line[80];
+         snprintf(line, sizeof(line), "Capy Mobile: the screen did not open (step %d)", -screen);
+         notify(line);
++#ifdef CAPY_PS5
++        return NULL;
++#else
+         for (;;) sleep_ms(1000);
++#endif
+     }
+     px = begin_frame();
+     fill(0, 0, WIDTH, HEIGHT, BG);
+@@ -586,7 +656,7 @@ static void *app(void *unused) {
+     const char *home = getenv("CAPY_MOBILE_HOME") ? getenv("CAPY_MOBILE_HOME") : ".";
+ #else
+     // The app's own folder on the console, /data/homebrew/<title ID>: games arrive there over FTP.
+-    const char *home = "/app0";
++    const char *home = "/data/capy-mobile";
+ #endif
+     snprintf(games_folder, sizeof(games_folder), "%s/games", home);
+     snprintf(saves_folder, sizeof(saves_folder), "%s/saves", home);
+@@ -617,6 +687,15 @@ static void *app(void *unused) {
+     audio_open();
+     core_open(saves_folder, audio_push);
+     log_line("engine: ready");
++#ifdef CAPY_PS5
++    Game direct = {0};
++    const char *leaf = strrchr(path, '/') + 1;
++    snprintf(direct.file, sizeof(direct.file), "%s", leaf);
++    const char *dot = strrchr(leaf, '.');
++    snprintf(direct.name, sizeof(direct.name), "%.*s", dot ? (int)(dot - leaf) : (int)strlen(leaf), leaf);
++    play(&direct, path);
++    return NULL;
++#endif
+     scan_games();
+     audio_status(line, sizeof(line));
+     log_line("sound: %s", line);
+@@ -637,7 +716,7 @@ static void *app(void *unused) {
+             if (chosen / COLUMNS < top_row) top_row = chosen / COLUMNS;
+             if (chosen / COLUMNS >= top_row + ROWS) top_row = chosen / COLUMNS - ROWS + 1;
+             if (pressed & PAD_CROSS) {
+-                play(&games[chosen]);
++                play(&games[chosen], NULL);
+                 previous = read_buttons() | PAD_CROSS | PAD_CIRCLE;
+                 continue;
+             }
+@@ -662,5 +741,8 @@ int main(void) {
+     pthread_attr_setstacksize(&attributes, 16u << 20);
+     if (pthread_create(&thread, &attributes, app, NULL)) app(NULL);
+     else pthread_join(thread, NULL);
++#ifdef CAPY_PS5
++    sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
++#endif
+     return 0;
+ }
+diff --git a/src/ps5/platform.c b/src/ps5/platform.c
+index 1069878..be87ed5 100644
+--- a/src/ps5/platform.c
++++ b/src/ps5/platform.c
+@@ -166,5 +166,7 @@ uint32_t read_buttons(void) {
+     memset(&state, 0, sizeof(state));
+     state.lx = state.ly = 128;
+     if (pad < 0 || scePadReadState(pad, &state) != 0) return 0;
++    if (state.l2 >= 200) state.buttons |= PAD_L2;
++    if (state.r2 >= 200) state.buttons |= PAD_R2;
+     return state.buttons | stick_buttons(state.lx, state.ly);
+ }

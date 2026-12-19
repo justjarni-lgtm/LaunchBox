@@ -135,7 +135,7 @@ Theme acrylic()
 // Controls are pills and panels have large radii: nothing on it is boxy.
 Theme orion()
 {
-    Theme t = web_dark("orion", "ORION", "Galaxy glass",
+    Theme t = web_dark("orion", "Limitless", "Galaxy glass",
                        "Star field and nebula behind frosted, glossy glass; pills and soft panels");
     t.backdrop = backdrop(BackdropMode::stars, 0x000000, 0x02040b, 0x16285e, 0x0a4a66);
     t.page = rgb(0x04050d);
